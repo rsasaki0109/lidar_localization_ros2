@@ -2,13 +2,32 @@
 
 ## Unreleased
 
-**New, opt-in: the odometry jump release of the seed correction guards.** Nothing
-turns it on by default: the node parameter, `quickstart.py` (with or without odometry
-prediction), the config generator, `param/mid360_legged.yaml` and
-`quickstart.launch.py` all keep 0 (off). Turn it on with
-`quickstart.py ... --seed-correction-odometry-jump-release-m 0.3` (it needs odometry
-prediction and the agreement release, quickstart's defaults with odometry) or the
-node parameter. The agreement release
+**Upgrading / behaviour change for anyone running `quickstart.py` with an odometry
+TF:** with odometry prediction on (discovered or `--odom-tf-prediction`) and the
+agreement release on (its default of 4 with odometry prediction), quickstart now also
+sets `seed_correction_guard_odometry_jump_release_m: 0.3`, under every profile
+(`--seed-correction-odometry-jump-release-m`; 0 without odometry prediction or with
+`--seed-correction-agreement-release-scans 0`). The seed correction guard then also
+accepts an agreeing correction that undoes a jump of the odometry itself (below). To
+get the old behaviour back:
+
+```bash
+quickstart.py ... --seed-correction-odometry-jump-release-m 0
+```
+
+An explicit flag wins; the `Settings:` line and the head of the generated parameter
+file show the value and its source. The node parameter defaults to 0 (off), and so do
+the config generator (`create_lidar_localization_config.py`),
+`param/mid360_legged.yaml` and `quickstart.launch.py` called directly. The benchmark
+suites that run with odometry get it; add the flag above to a suite's
+`quickstart_args` to compare with earlier results.
+
+**New: the odometry jump release of the seed correction guards, a quickstart default
+with odometry prediction.** The node parameter keeps 0 (off), and so do the config
+generator, `param/mid360_legged.yaml` and `quickstart.launch.py`. Quickstart turns it
+on with 0.3 when odometry prediction and the agreement release are on; set
+`seed_correction_guard_odometry_jump_release_m` on the node to use it elsewhere. It
+needs odometry prediction and the agreement release. The agreement release
 (1.13.0) lets go of an offset that accepted alignments made; an offset the odometry
 made itself (it jumps) looked like an alias to it and waited for the guards' release
 after 30 rejections, or longer when an alias took over meanwhile. With
@@ -58,9 +77,18 @@ logs finds its condition nowhere else. It still stays opt-in. On Koide 02b at
 120-155 s, 6 of 20 clean runs with it went more than 2 m off, against 1 of 24 runs of
 the same build without it, interleaved. The rule never acted in those runs, so the gate
 decided as without it. The same failure happens without it: the pose is held off while
-NDT's corrections there disagree and the odometry carries it. But why runs with it went
-off more often is not explained
+NDT's corrections there disagree and the odometry carries it
 ([docs/benchmark.md](docs/benchmark.md#re-run-live-with-the-detector-as-committed)).
+A deterministic replay explains the difference. It fed three new live runs' scans and
+logged RKO-LIO odom TF through `lidarloc_localize` with it at 0 and at 0.3, with the
+node's gate settings and odometry seeds. It shows that the rule changes nothing unless
+it releases: the replays were bit-identical scan by scan in decision, pose, seed and
+gate state, and none released. That includes a J off run that went off at 130.7 s,
+which the replay reproduced decision for decision and which goes off the same way with
+the rule on. The rule adds about 0.05-0.09 µs per scan. What differs between live runs
+is their inputs: RKO-LIO's odometry, and the scans the node drops (a gap over 1 s
+restarts the guards' warmup)
+([docs/benchmark.md](docs/benchmark.md#deterministic-replay-the-same-inputs-with-and-without-j)).
 
 **New: odometry faults in benchmark replays.** `run_benchmark.py --odom-fault ARGS`
 (or a case's `odom_fault:`) relays the odometry's TF through

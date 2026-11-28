@@ -149,9 +149,9 @@ odometry seeds), so it neither holds an imprecise global-search pose nor blocks 
 correction after the robot was carried. It gives way after 30 rejections in a row, and
 earlier to a correction that 4 rejected scans in a row agree on when it takes the pose
 back to the odometry after accepted scans slid it away (the agreement release,
-`--seed-correction-agreement-release-scans`). An opt-in odometry jump release
-(`--seed-correction-odometry-jump-release-m 0.3`) also lets it give way when the
-correction undoes a jump of the odometry itself
+`--seed-correction-agreement-release-scans`). The odometry jump release
+(`--seed-correction-odometry-jump-release-m`, 0.3 by default with odometry prediction)
+also lets it give way when the correction undoes a jump of the odometry itself
 ([below](#defaults-with-odometry-prediction)).
 
 ## Localizing on a lidar_slam_ros2 map
@@ -447,9 +447,9 @@ replays, never wrongly, and left every other run as before
 map lacks, but it let the pose slide 0.7-1.2 m off in 2 of 45 clean Go2 cross-session
 runs and 1 of 3 among parked cars, where the guards alone did not
 ([why it is not a default](benchmark.md#why-it-is-not-a-quickstart-default)).
-The odometry jump release (`--seed-correction-odometry-jump-release-m`, 0 = off by
-default, with or without odometry prediction) is opt-in too: with a value such as 0.3,
-and odometry prediction and the agreement release on, the seed correction guard also
+The odometry jump release (`--seed-correction-odometry-jump-release-m`) is on by
+default too, with 0.3, when odometry prediction and the agreement release are on (0
+turns it off; without odometry prediction it is 0). The seed correction guard then also
 accepts an agreeing correction that undoes a jump of the odometry itself (the seed
 moving that much or more between two scans beyond what the scans before predict). Re-run live
 with its detector as committed, it released 21 times on injected and real odometry

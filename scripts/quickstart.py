@@ -546,12 +546,13 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
     tuning.add_argument(
         "--seed-correction-odometry-jump-release-m",
         type=float,
-        default=0.0,
+        default=None,
         help=advanced(
-            "opt-in: with odometry prediction and the agreement release, also "
+            "with odometry prediction and the agreement release, also "
             "accept agreeing corrections the seed guards reject when they undo a "
-            "jump of the odometry of at least this many metres between two scans, "
-            "e.g. 0.3 (default 0: off; docs/benchmark.md)"
+            "jump of the odometry of at least this many metres between two scans "
+            "(0: off; default: 0.3 with odometry prediction and the agreement "
+            "release, else 0; docs/benchmark.md)"
         ),
     )
     tuning.add_argument(
