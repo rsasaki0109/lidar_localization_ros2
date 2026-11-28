@@ -271,16 +271,17 @@ other, so `inlier_ratio_distance_m` must suit the map:
 - **Istanbul, 0.5 m:** good alignments have 0.58-0.93 (5th to 95th percentile), so a
   preset that rejects above the threshold would drop a third of them at 0.8. At 1.0 m
   they have 0.93-1.00.
-- **Koide `indoor_hard_01` (an Azure Kinect in corridors and rooms), 0.2 m:** a
-  dense indoor map takes a tighter distance. From 35 to 39 s the camera sees what the
-  map does not hold: placed at the ground truth, only 8-19 % of those clouds' points
-  lie within 0.1 m of the map, yet NDT converged on each of them under the score
-  threshold and the gate accepted poses up to 1.4 m off. Every configuration tracked
-  without the inlier gate lost the sequence there. With `inlier_ratio_distance_m: 0.2`
-  and `min_inlier_ratio: 0.6` they are rejected, the odometry carries the pose over
-  them, and every configuration held it to the end (0.20 m RMSE without solution remapping, 0.08 m with
-  it). At 0.5 the run without remapping lost it again
-  ([experiments/degeneracy_remapping_koide](../experiments/degeneracy_remapping_koide/README.md#tracking)).
+- **Koide `indoor_hard_01` (an Azure Kinect in corridors and rooms), 0.2 m:** a dense
+  indoor map takes a tighter distance. From 35 to 39 s the camera sees what the map does
+  not hold: placed at the ground truth, only 8-19 % of those clouds' points lie within
+  0.1 m of the map, yet NDT converged on each of them under the score threshold and the
+  gate accepted poses up to 1.4 m off. Every configuration tracked without the inlier
+  gate lost the sequence there. With `inlier_ratio_distance_m: 0.2` and
+  `min_inlier_ratio: 0.6` they are rejected, the odometry carries the pose over them,
+  and every configuration held it to the end (0.20 m RMSE without solution remapping,
+  0.08 m with it). With `min_inlier_ratio: 0.5` the run without remapping lost it again
+  ([experiments/degeneracy_remapping_koide](../experiments/degeneracy_remapping_koide/RE
+  ADME.md#tracking)).
 
 The GTSAM backend weights a measurement by the same score, against
 `gtsam_fitness_nominal` (1.0). Both scales are 0 for a perfect
