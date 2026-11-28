@@ -58,9 +58,18 @@ logs finds its condition nowhere else. It still stays opt-in. On Koide 02b at
 120-155 s, 6 of 20 clean runs with it went more than 2 m off, against 1 of 24 runs of
 the same build without it, interleaved. The rule never acted in those runs, so the gate
 decided as without it. The same failure happens without it: the pose is held off while
-NDT's corrections there disagree and the odometry carries it. But why runs with it went
-off more often is not explained
+NDT's corrections there disagree and the odometry carries it
 ([docs/benchmark.md](docs/benchmark.md#re-run-live-with-the-detector-as-committed)).
+A deterministic replay explains the difference. It fed three new live runs' scans and
+logged RKO-LIO odom TF through `lidarloc_localize` with it at 0 and at 0.3, with the
+node's gate settings and odometry seeds. It shows that the rule changes nothing unless
+it releases: the replays were bit-identical scan by scan in decision, pose, seed and
+gate state, and none released. That includes a J off run that went off at 130.7 s,
+which the replay reproduced decision for decision and which goes off the same way with
+the rule on. The rule adds about 0.05-0.09 µs per scan. What differs between live runs
+is their inputs: RKO-LIO's odometry, and the scans the node drops (a gap over 1 s
+restarts the guards' warmup)
+([docs/benchmark.md](docs/benchmark.md#deterministic-replay-the-same-inputs-with-and-without-j)).
 
 **New: odometry faults in benchmark replays.** `run_benchmark.py --odom-fault ARGS`
 (or a case's `odom_fault:`) relays the odometry's TF through

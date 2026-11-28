@@ -2409,11 +2409,14 @@ kind happened there; the earlier J run 3 of 01a failed in the same way.
   most 1.95 m, and under 1 m in most. The J off run and the earlier main fault run
   went off this second way. In the runs that stayed on, the agreement release at
   123-133 s often took the pose back first (7 of 23 J off runs, 3 of 14 J runs).
-- **Why J runs went off more often is not explained.** 6 of 20 against 1 of 24 is
-  unlikely to be chance (Fisher's exact test, one-sided, p of about 0.03). The earlier
-  5 of 15 against 1 of 15 (p of about 0.08) points the same way. No mechanism was found. The rule did not act, and
-  no input to the gate differs between the arms except the one parameter.
-  RKO-LIO runs alone and never sees the localizer.
+- **Why J runs went off more often: chance and the live replay, not the rule.** 6 of 20
+  against 1 of 24 gives a one-sided Fisher p of about 0.03 (the earlier 5 of 15 against
+  1 of 15, about 0.08; with the three runs of the replay below, 6 of 22 against 2 of
+  25, about 0.09). No mechanism was found in the code: the rule did not act, and
+  no input to the gate differs between the arms except the one parameter. RKO-LIO runs
+  alone and never sees the localizer. A deterministic replay of the same inputs with
+  and without the rule ([below](#deterministic-replay-the-same-inputs-with-and-without-j))
+  then found no difference at all until it releases.
 
 **Decision: still opt-in.** The live re-run with the committed detector meets two of
 the three conditions for a default with odometry prediction. It made no wrong release:
@@ -2421,16 +2424,65 @@ the three conditions for a default with odometry prediction. It made no wrong re
 jump, and none in 37 clean, cross-session, obstacle and Koide runs. The fault
 recoveries hold: the steps come back within 0.3-3.4 s where it acts, and the rows that
 measured worse have no release (the EIL_Box drift rows depend on the run's map → odom).
-The third condition fails: the Koide 02b spread at 120-155 s did not go away. J runs
-went more than 2 m off there in 6 of 20 clean runs, against 1 of 24 without J on the
-same build. The rule never acted in those runs, so the gate decided as without it, and
-the same failure happens without J. But the difference in how often is not explained.
-Until it is (for example by replaying the same recorded seeds and scans through
-`lidarloc_localize` with and without the rule, so both arms get the same inputs), the
-release stays opt-in: `--seed-correction-odometry-jump-release-m 0.3` turns it on, with
-odometry prediction and the agreement release. Its gain is limited to jumps: injected
-ones, and one real one. It does not cover drifts, the 1 m step from which NDT answers
-aliases, or a Koide step where the detector misses a skipped scan.
+The third condition failed live: J runs went more than 2 m off on Koide 02b at
+120-155 s in 6 of 20 clean runs, against 1 of 24 without J on the same build. The rule
+never acted in those runs, and the same failure happens without J. The deterministic
+replay below shows that, given the same inputs, J changes nothing unless it releases,
+so the difference in how often comes from the live inputs, not from the rule. Whether
+that is enough for a default is a separate decision; until then
+`--seed-correction-odometry-jump-release-m 0.3` turns it on, with odometry prediction
+and the agreement release. Its gain is limited to jumps: injected ones, and one real
+one. It does not cover drifts, the 1 m step from which NDT answers aliases, or a Koide
+step where the detector misses a skipped scan.
+
+#### Deterministic replay: the same inputs with and without J
+
+Measured 2026-11-28 on `6ce868a`. Three more clean live Koide 02b runs on the build of
+the re-run above (two J, one J off) also logged every odom → livox_frame TF that
+RKO-LIO published (a small logger node ran beside the replay). The J off run went more than 2 m off at 130.7 s (7.0 m in the
+stretch); the J runs stayed within 1.1 and 0.9 m. A scratch driver then fed each run's
+inputs through `lidarloc_localize` (the C API's copy of the node's per-scan flow:
+`ScanTracker`, the gate, the prediction), once with J at 0 and once at 0.3. The inputs
+were the bag's `/livox/points` with the node's 1-100 m range filter, and only the scans
+the live run processed (1875-1950 of 2247). Each seed was the node's odometry seed: the
+map → odom of the last accepted scan times the logged odom TF, interpolated at the scan
+stamp. The 1-3 scans per run that the live node had to seed without odometry (its TF
+lookup timed out) got no seed here either. The driver also used the node's full gate
+configuration from the live parameter dump and the node's reset of the guards' warmup
+after an odometry-seed gap over 1 s. Each scan's decision, status, fitness, seed,
+pose and gate state was written in hexadecimal floating point.
+
+- **It reproduces the live runs.** On the J off run, all 1950 accept or reject
+  decisions match the live log, and the pose goes more than 2 m off at 130.7 s, as it
+  did live. On the first J run all 1883 match. On the second, they match until 118.8 s;
+  from there the replay went off at 137 s and the live run did not.
+- **J changes nothing unless it releases.** With J at 0 and at 0.3, the three replays
+  are bit-identical scan by scan in decision, status, fitness, seed, pose and every
+  gate state value, although J held jumps on 308-561 scans of each. None of them
+  released. The J off run that went off therefore goes off the same way with J on.
+  Replayed without the gap reset, or over all scans, the replays stay bit-identical up
+  to the first J release and only differ after it. That happened once, at 135.1-135.2 s
+  of the J off run's inputs, and it was right: 0.57 m off before, 0.09 m after. The
+  replays are deterministic: a repeat, and 1 against 4 NDT threads, are bit-identical.
+- **J does not change the timing either.** In a synthetic benchmark the gate
+  bookkeeping takes 0.37-0.41 µs per scan without J and 0.44-0.47 µs with it, against
+  a median of 15 ms wall and 63 ms CPU per scan for the registration in the replay.
+  Over 12 pairs of whole replays, the registration CPU with J was 0.92-1.09 times
+  that without it, as often lower as higher: the noise of the shared machine.
+- **What varies live is the inputs.** RKO-LIO's odometry differs from run to run:
+  between 120 and 155 s its seeds moved 6.7 m against the truth in the J off run that
+  went off, and 0.8 m in the two J runs. Live, the node also drops scans. Every run
+  lost 1-2 s of scans at about 113-118 s (and at 78 s and 237-239 s). A gap of more than
+  1 s between odometry-seeded scans restarts the guards' warmup, so the next wrong NDT
+  answer is accepted. That is the 117-119 s failure above, and whether a gap passes
+  1 s depends on timing. Without the gap reset, the replay of the J off run stayed on.
+
+The driver has limits against live. It has no global start (it starts from the live
+run's first published pose with the guards' warmup restarted), no trusted-start or
+reinitialization logic, and no IMU. The original 26 runs logged no odometry, so their
+inputs could not be replayed. The replays reproduce the live decisions only up to
+small differences that build up over time, such as a different NDT answer from the
+same seed.
 
 What this does not cover:
 
@@ -2443,8 +2495,8 @@ What this does not cover:
   run) built up over several scans and were not released.
 - A drift, a yaw-only jump (the jump is horizontal), profiles other than standalone,
   and other odometry sources.
-- Why J runs went more than 2 m off on Koide 02b at 120-155 s more often than J off
-  runs, although the rule never acted in them (see the re-run above).
+- Replays of the inputs of the original runs that went off: their odometry was not
+  logged. The deterministic replay used three new runs, one of which went off.
 
 ## Boreas with the small-computer knobs
 
