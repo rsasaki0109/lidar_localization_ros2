@@ -767,6 +767,66 @@ def quaternion_from_rpy(roll: float, pitch: float, yaw: float):
     )
 
 
+def _quaternion_multiply(a, b):
+    ax, ay, az, aw = a
+    bx, by, bz, bw = b
+    return (
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    )
+
+
+def _quaternion_rotate(q, v):
+    x, y, z, _w = _quaternion_multiply(
+        _quaternion_multiply(q, (v[0], v[1], v[2], 0.0)), (-q[0], -q[1], -q[2], q[3])
+    )
+    return (x, y, z)
+
+
+def _quaternion_normalized(q):
+    norm = math.sqrt(sum(c * c for c in q))
+    if not math.isfinite(norm) or norm <= 0.0:
+        raise ValueError("quaternion must be finite and non-zero")
+    return tuple(c / norm for c in q)
+
+
+def move_pose_by_odometry(position, yaw, odom_start, odom_end):
+    """Move a global fix from its scan to now by the odometry, in 3D.
+
+    ``position`` (x, y, z) and ``yaw`` (rad) are the fix in the map at the time of
+    ``odom_start``; ``odom_start`` and ``odom_end`` are odom -> base as
+    ``((x, y, z), (qx, qy, qz, qw))``. Map and odom are taken to differ by a
+    translation and a yaw (both gravity-aligned, as the global search assumes when it
+    levels the scan with the odometry): the position moves as by planar motion plus
+    the height change, and the orientation is the odometry's at ``odom_end`` turned
+    by that yaw. So it carries the roll and pitch the base has now, not the ones its
+    scan was levelled with, which are stale after the sensor tilted. Returns
+    ``((x, y, z), (qx, qy, qz, qw))``.
+    """
+    start_position, start_rotation = (
+        odom_start[0],
+        _quaternion_normalized(odom_start[1]),
+    )
+    end_position, end_rotation = odom_end[0], _quaternion_normalized(odom_end[1])
+    offset = _wrap_angle_rad(yaw - yaw_from_quaternion(start_rotation))
+    turn = (0.0, 0.0, math.sin(offset * 0.5), math.cos(offset * 0.5))
+    moved = _quaternion_rotate(
+        turn, tuple(e - s for e, s in zip(end_position, start_position))
+    )
+    return (
+        tuple(p + m for p, m in zip(position, moved)),
+        _quaternion_normalized(_quaternion_multiply(turn, end_rotation)),
+    )
+
+
+def yaw_from_quaternion(q) -> float:
+    """ZYX yaw (rad) of quaternion (x, y, z, w)."""
+    x, y, z, w = q
+    return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
+
+
 def global_fix_position_std(
     trusted_std_m: float,
     default_std_m: float,

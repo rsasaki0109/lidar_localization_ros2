@@ -627,7 +627,8 @@ looks good; previous-delta prediction then extrapolates the jump.
   from that scan instead of waiting for the warmup. RViz's 2D Pose Estimate (0.5 m),
   the recovery supervisor's resets, saved poses (the localizer's covariance floor is
   0.2 m) and fixes the startup could not move by odometry are not trusted and keep the
-  warmup. A trusted fix that is in fact off is corrected only at
+  warmup. The startup moves the fix to now with the odometry's roll and pitch, so a
+  sensor that tilted since the query scan does not start tilted. A trusted fix that is in fact off is corrected only at
   the guards' release (30 rejections, about 3 s at 10 Hz)
   ([benchmark.md](benchmark.md#eil_stairs--eil_box-a-right-start-pulled-onto-the-turned-room-and-the-fix)).
 - with external odometry, also enable `enable_seed_correction_window_guard` (quickstart:

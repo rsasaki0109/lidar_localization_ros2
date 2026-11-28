@@ -733,8 +733,69 @@ covariance (floor 0.2 m) and RViz (0.5 m) do not reach, not a measured accuracy 
 in the 31 live starts one refined, odometry-moved fix was 0.67 m off (and one 0.43 m
 off in a run that was repeated), and such a fix is held for 3 s. Not run: the Large
 maps settings (`go2_jeplo_low_sensor.yaml`), Koide, Boreas and HDL, where the option
-is off; their defaults do not change. The stale roll and pitch
-of a published fix (the query scan's, moved by planar odometry only) are not changed.
+is off; their defaults do not change. The stale roll and pitch of a published fix were
+changed later: [the next section](#a-late-fix-at-the-eil_box-step-down-roll-and-pitch-from-the-odometry).
+
+#### A late fix at the EIL_Box step down: roll and pitch from the odometry
+
+Measured 2026-11-28 from `d0755ed`. One run of the parked-cars stress test (EIL_Mix →
+EIL_Box, `--scenario parked --fraction 0.25 --active 20: --seed 1`, quickstart with
+RKO-LIO and `--map-distance-filter-m=0`) started 4.6 m off and stayed there (median
+4.57 m, max 4.99 m). The parked cars played no part. They appear at 20.6 s (bag time
+238.3 s), and the pose was published at 13.1 s. G2 found four views ambiguous or in
+disagreement and answered on the fifth (scan at 230.20 s, published at 230.77 s). That
+is the step down of the section above: in those 0.57 s the ground truth pitched by 33.5
+degrees. Seeds 2 and 3 and the three runs of the arm without the odometry jump release
+started at 7.1-9.6 s, before it.
+
+- **The fix was right, its attitude was not.** At its scan G2's answer was 0.17 m and
+  1.5 degrees from the ground truth. The published pose was 0.20 m off but 34 degrees
+  tilted: the startup moved it by planar odometry (x, y, yaw and the height change) and
+  kept the roll and pitch its scan had been levelled with.
+- **The warmup let the scans of the step down move it.** The first scan corrected it by
+  1.43 m with a fitness of 0.004, and the first ten moved it 4.3 m along the room.
+  The guards hold only after 5 accepts.
+- **Replayed offline** (`lidarloc_localize` with the node's gate, scans 230-262 s, the
+  ground truth as the odometry, started at 230.77 s; error at the end, 31 s later):
+
+| start pose | guards warm up (default) | guards hold from scan 1 (trusted start) |
+|---|---|---|
+| as published (34 degrees tilted) | 4.29 m (slid on scan 1) | 4.29 m (the tilted map → odom turns the odometry's motion; seeds drift 0.6 m, an alias takes over) |
+| fix moved by the odometry in 3D | 4.29 m (the same slide) | **0.03 m** (max 0.61 m; one agreement release, 0.46 → 0.04 m) |
+| the ground truth | 4.29 m (the same slide) | 0.03 m (max 0.45 m) |
+
+  Started from the ground truth at 230.0 s instead, the warm guards rejected six scans of
+  the step down and the track stayed within 0.45 m.
+
+**The change.** The startup now moves a global fix by the odometry in 3D
+(`quickstart_model.move_pose_by_odometry`). Map and odom are taken to differ by a
+translation and a yaw, as the global search assumes when it levels a scan with the
+odometry. The position moves as before; the orientation is the odometry's at
+publication, turned by that yaw. When the base did not tilt between the scan and the
+publication, the pose is the same as before. On the default settings this does not
+stop the slide: the warmup still accepts it. With `--trusted-global-start-std-m 0.1`
+it is what makes the trusted start hold a right fix through a tilt.
+
+**The agreement releases in that run** came at 32.4 s (4.78 → 4.49 m) and 100.5 s
+(4.28 → 4.67 m), with fitness 0.050 and 0.151 and inlier ratio 0.945 and 0.880, within the
+range of right scans. Both tests of the release are relative to the odometry, and the
+odometry carried the wrong pose; nothing in those scans told the wrong place from the
+right one. A trusted-start condition would not have stopped them: this start was not
+trusted, as no quickstart start is by default. The release was not changed. Its
+corrections stayed within 0.4 m in a run that was 4.3-4.8 m off from its first second.
+
+Live, from this branch (one run each): the same parked-cars job started at 18.3 s, after
+the step down (median / p95 / max 0.02 / 0.09 / 0.47 m), and with
+`--trusted-global-start-std-m=0.1` at 9.1 s, before it (0.02 / 0.14 / 0.56 m); neither
+had a release. Three cross-session cases where the release had acted
+(`--map-distance-filter-m=0`, one run each) started right at 8.6-10.4 s: EIL_Mix →
+EIL_Stairs (p95 0.15 m, max 0.45 m) released once at 112.4 s, 0.32 → 0.00 m; EIL_Box →
+EIL_Mask1 (0.10 / 0.46 m) once at 25.4 s, 0.46 → 0.03 m; EIL_Stairs → EIL_Box (0.18 /
+0.68 m) had none. Errors before a release are those of the pose published at the scan
+before.
+
+Not verified: the live start at the step down itself, since G2's retries set when the
+fix is published; the replay used the ground truth as the odometry, not RKO-LIO.
 
 ### Defaults with odometry prediction
 
@@ -2376,7 +2437,8 @@ obstacle runs, Koide `outdoor_hard_01a` and 20 clean Koide `outdoor_hard_02b` ru
 with J. There was no odometry jump release in any of them, and the emulation finds no
 scan where its condition held. One obstacle run (parked cars, seed 1) started 4.6 m off.
 That happened in global startup, before tracking and the guards, and the agreement
-release then acted twice on the wrong pose (one release neutral, one wrong). The 01a
+release then acted twice on the wrong pose (one release neutral, one wrong); see
+[A late fix at the EIL_Box step down](#a-late-fix-at-the-eil_box-step-down-roll-and-pitch-from-the-odometry). The 01a
 run went 9-11 m off in height at about 125 s (horizontal within 2 m), failed the
 fitness gate on every scan until 300 s, and then went 155 m off. No release of either
 kind happened there; the earlier J run 3 of 01a failed in the same way.
