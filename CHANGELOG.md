@@ -90,6 +90,17 @@ is their inputs: RKO-LIO's odometry, and the scans the node drops (a gap over 1 
 restarts the guards' warmup)
 ([docs/benchmark.md](docs/benchmark.md#deterministic-replay-the-same-inputs-with-and-without-j)).
 
+**Fixed: a global fix published after the sensor tilted kept the old roll and pitch.**
+The startup moved a global fix from its scan to now by planar odometry and kept the
+roll and pitch its scan was levelled with. In the EIL_Box recording the handheld rig
+pitches 33 degrees in the 0.57 s between a scan and its fix, so the published pose was
+34 degrees tilted. It now takes the roll and pitch from the odometry at publication,
+turned by the fix's yaw offset (`quickstart_model.move_pose_by_odometry`); the position
+moves as before. Nothing changes when the base did not tilt. This alone does not stop
+the slide of that start on the default settings (the guards' warmup accepts it); with
+`--trusted-global-start-std-m 0.1` a replay of it now tracks within 0.61 m instead of
+ending 4.3 m off. See docs/benchmark.md, "A late fix at the EIL_Box step down".
+
 **New: odometry faults in benchmark replays.** `run_benchmark.py --odom-fault ARGS`
 (or a case's `odom_fault:`) relays the odometry's TF through
 `tools/benchmark/odom_fault.py`, which adds a step (translation and yaw about the

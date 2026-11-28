@@ -608,6 +608,64 @@ class TestStartupPolicy(unittest.TestCase):
             self.assertAlmostEqual(actual, expected)
         self.assertAlmostEqual(motion[2], math.radians(-150.0))
 
+    def test_odometry_move_matches_planar_motion_when_level(self):
+        # Upside-down LiDAR (roll 180 deg) that only drives and turns: the 3D move
+        # is the planar one plus the height change, and keeps roll and pitch.
+        roll, pitch = math.pi, math.radians(2.0)
+        start = ((3.0, -1.0, 0.4), MODEL.quaternion_from_rpy(roll, pitch, 0.7))
+        end = ((4.5, 0.2, 0.6), MODEL.quaternion_from_rpy(roll, pitch, 1.1))
+        fix_yaw = math.radians(-150.0)
+        (x, y, z), q = MODEL.move_pose_by_odometry(
+            (10.0, 5.0, 1.0), fix_yaw, start, end
+        )
+        planar = MODEL.apply_planar_motion(
+            (10.0, 5.0, fix_yaw),
+            MODEL.planar_motion_between((3.0, -1.0, 0.7), (4.5, 0.2, 1.1)),
+        )
+        self.assertAlmostEqual(x, planar[0])
+        self.assertAlmostEqual(y, planar[1])
+        self.assertAlmostEqual(z, 1.2)
+        expected = MODEL.quaternion_from_rpy(roll, pitch, planar[2])
+        self.assertAlmostEqual(abs(sum(a * b for a, b in zip(q, expected))), 1.0)
+
+    def test_odometry_move_carries_the_tilt_since_the_scan(self):
+        # EIL_Box (handheld, upside down), bag time 230.20 -> 230.77 s: the sensor
+        # pitched 33 degrees between G2's query scan and the published fix. With the
+        # scan's roll and pitch the fix was 34 degrees off; odometry (here the ground
+        # truth) gives the attitude at publication.
+        scan = (
+            (-1.322853525, 0.156119967, 0.847442098),
+            (-0.007524744, 0.996147811, 0.001623750, 0.087351739),
+        )
+        now = (
+            (-1.683840469, 0.212022298, 0.300969416),
+            (0.037479389, 0.930384755, -0.071975917, 0.357489794),
+        )
+
+        def angle_deg(a, b):
+            dot = min(1.0, abs(sum(p * q for p, q in zip(a, b))))
+            return math.degrees(2.0 * math.acos(dot))
+
+        fix_yaw = math.radians(-179.1)
+        stale = MODEL.quaternion_from_rpy(
+            math.radians(-179.0), math.radians(8.99), fix_yaw
+        )
+        self.assertGreater(angle_deg(stale, now[1]), 30.0)
+        (x, y, z), q = MODEL.move_pose_by_odometry(
+            (-1.148, 0.142, 0.798), fix_yaw, scan, now
+        )
+        self.assertLess(angle_deg(q, now[1]), 1.0)
+        self.assertAlmostEqual(x, -1.509, places=3)
+        self.assertAlmostEqual(y, 0.198, places=3)
+        self.assertAlmostEqual(z, 0.252, places=3)
+
+    def test_odometry_move_without_motion_keeps_the_fix(self):
+        odom = ((1.0, 2.0, 0.5), MODEL.quaternion_from_rpy(0.1, -0.05, 2.0))
+        (x, y, z), q = MODEL.move_pose_by_odometry((7.0, -3.0, 0.2), -0.4, odom, odom)
+        self.assertEqual((x, y, z), (7.0, -3.0, 0.2))
+        self.assertAlmostEqual(MODEL.yaw_from_quaternion(q), -0.4)
+        self.assertAlmostEqual(sum(c * c for c in q), 1.0)
+
     def test_consensus_follows_odometry_while_moving(self):
         # Koide 02b at 1x: correct G2 fixes 45 s apart while the robot walked 50 m,
         # with a wrong fix from an aliased area in between.

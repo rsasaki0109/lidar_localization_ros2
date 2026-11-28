@@ -666,8 +666,8 @@ class StartupInitializationNode(Node):
         self.initialpose_pub.publish(msg)
         self.get_logger().debug("published map-matched saved pose for verification")
 
-    def _odom_pose(self, stamp_sec: float | None):
-        """odom -> base as (x, y, yaw, z) at ``stamp_sec`` (latest when None)."""
+    def _odom_transform(self, stamp_sec: float | None):
+        """odom -> base as ((x, y, z), (qx, qy, qz, qw)) at ``stamp_sec`` (latest when None)."""
         if self.tf_buffer is None:
             return None
         when = Time() if stamp_sec is None else Time(seconds=stamp_sec)
@@ -678,10 +678,17 @@ class StartupInitializationNode(Node):
         except TransformException as exc:
             self.last_odom_error = str(exc)
             return None
-        q = transform.rotation
-        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y**2 + q.z**2))
         t = transform.translation
-        return (t.x, t.y, yaw, t.z)
+        q = transform.rotation
+        return (t.x, t.y, t.z), (q.x, q.y, q.z, q.w)
+
+    def _odom_pose(self, stamp_sec: float | None):
+        """odom -> base as (x, y, yaw, z) at ``stamp_sec`` (latest when None)."""
+        transform = self._odom_transform(stamp_sec)
+        if transform is None:
+            return None
+        (x, y, z), rotation = transform
+        return (x, y, model.yaw_from_quaternion(rotation), z)
 
     def _odom_starts_after_latest_scan(self) -> bool:
         """True while odometry has not yet covered the newest scan.
@@ -730,27 +737,58 @@ class StartupInitializationNode(Node):
         x = float(candidate["x"])
         y = float(candidate["y"])
         yaw = math.radians(float(candidate["yaw_deg"]))
-        dz = 0.0
+        if candidate.get("z") is not None:
+            z = float(candidate["z"])
+        elif self.saved_pose is not None:
+            z = self.saved_pose.position[2]
+        elif self.latest_pose is not None:
+            z = self.latest_pose.pose.pose.position.z
+        else:
+            z = self.default_z
+        # The global search levels the scan with the base roll and pitch (an
+        # upside-down LiDAR has roll 180 deg); the pose must carry them too.
+        orientation = model.quaternion_from_rpy(
+            math.radians(float(candidate.get("roll_deg", 0.0))),
+            math.radians(float(candidate.get("pitch_deg", 0.0))),
+            yaw,
+        )
         # The candidate is where the robot was at the queried scan; move it to
-        # where odometry says the robot is now.
-        motion = (
+        # where odometry says the robot is now, with the roll and pitch the
+        # odometry has now: a sensor that tilted since the scan (a robot stepping
+        # down) must not keep the roll and pitch its scan was levelled with.
+        odom_start = (
             None
             if self.last_query_scan_stamp_sec is None
-            else self._odom_motion(self.last_query_scan_stamp_sec, None)
+            else self._odom_transform(self.last_query_scan_stamp_sec)
         )
-        if motion is not None:
-            x, y, yaw = model.apply_planar_motion((x, y, yaw), motion[0])
-            dz = motion[1]
+        odom_end = None if odom_start is None else self._odom_transform(None)
+        moved = odom_start is not None and odom_end is not None
+        if moved:
+            (x, y, z), orientation = model.move_pose_by_odometry(
+                (x, y, z), yaw, odom_start, odom_end
+            )
+            motion = model.planar_motion_between(
+                (
+                    odom_start[0][0],
+                    odom_start[0][1],
+                    model.yaw_from_quaternion(odom_start[1]),
+                ),
+                (
+                    odom_end[0][0],
+                    odom_end[0][1],
+                    model.yaw_from_quaternion(odom_end[1]),
+                ),
+            )
             self.get_logger().debug(
                 "moved the global candidate by odometry since its scan: "
-                f"{math.hypot(motion[0][0], motion[0][1]):.2f} m, "
-                f"{math.degrees(motion[0][2]):.1f} deg"
+                f"{math.hypot(motion[0], motion[1]):.2f} m, "
+                f"{math.degrees(motion[2]):.1f} deg"
             )
         position_std = model.global_fix_position_std(
             self.global_position_std,
             self.position_std,
             bool(candidate.get("registration_refined", False)),
-            motion is not None,
+            moved,
         )
         if self.global_position_std != self.position_std and (
             position_std == self.position_std
@@ -769,31 +807,17 @@ class StartupInitializationNode(Node):
         msg.pose.covariance[7] = position_std**2
         msg.pose.pose.position.x = x
         msg.pose.pose.position.y = y
-        if candidate.get("z") is not None:
-            msg.pose.pose.position.z = float(candidate["z"])
-        elif self.saved_pose is not None:
-            msg.pose.pose.position.z = self.saved_pose.position[2]
-        elif self.latest_pose is not None:
-            msg.pose.pose.position.z = self.latest_pose.pose.pose.position.z
-        else:
-            msg.pose.pose.position.z = self.default_z
-        msg.pose.pose.position.z += dz
-        # The global search levels the scan with the base roll and pitch (an
-        # upside-down LiDAR has roll 180 deg); the pose must carry them too.
+        msg.pose.pose.position.z = z
         (
             msg.pose.pose.orientation.x,
             msg.pose.pose.orientation.y,
             msg.pose.pose.orientation.z,
             msg.pose.pose.orientation.w,
-        ) = model.quaternion_from_rpy(
-            math.radians(float(candidate.get("roll_deg", 0.0))),
-            math.radians(float(candidate.get("pitch_deg", 0.0))),
-            yaw,
-        )
+        ) = orientation
         self.initialpose_pub.publish(msg)
         self.get_logger().debug(
             "published globally searched pose for verification: "
-            f"x={x:.3f} y={y:.3f} yaw={math.degrees(yaw):.1f}"
+            f"x={x:.3f} y={y:.3f} yaw={math.degrees(model.yaw_from_quaternion(orientation)):.1f}"
         )
 
     def _report(self, reason: str, level: str = "info", extra=None) -> None:
