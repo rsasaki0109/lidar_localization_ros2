@@ -43,10 +43,24 @@ never acted; those differ from v1.13.0 only by run-to-run variation, which on Ko
 more than 2 m off against 1 of 15, three of the five with no release at all before). Not covered: real (not injected) odometry
 jumps, yaw-only jumps, other odometry sources
 ([docs/benchmark.md](docs/benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
-It stays opt-in because the detector was changed after these runs (a residual taken
-back on the next scan is no jump), which was checked by replaying the logs only, and
-because the Koide 02b spread at 120-155 s is not explained; it could become a default
-after live re-runs with the detector as committed.
+Re-run live with the detector as committed (`a2b98e7`, same harness): it released 21
+times, all right. 20 of the releases came after injected faults (0.32-1.05 m to
+0.00-0.09 m off). One came at a real RKO-LIO jump of about 0.3 m on Koide 02b, taking
+the pose from 0.36 to 0.09 m. The 0.6 m steps on EIL_Box came back after 0.4-2.4 s.
+The 0.8 m step on Koide came back after 0.3 s, and the Koide diagonal step after
+1.2-2.0 s in all 3 runs. The 1 m step on EIL_Box was released in 2 of 3 runs, and the
+small EIL_Stairs steps did not go over 0.3 m within 3 s of the fault. Three EIL_Box drift runs stayed off
+for more than 30 s with no release: the drift is injected along the odom x axis, and in
+those runs it pointed along the room in the map, where NDT answers aliases. Three more J
+runs came back after 2.0-3.9 s, one of them with a right release. It never acted in 12
+cross-session, 4 obstacle and 21 clean Koide runs, and an emulation on the per-scan
+logs finds its condition nowhere else. It still stays opt-in. On Koide 02b at
+120-155 s, 6 of 20 clean runs with it went more than 2 m off, against 1 of 24 runs of
+the same build without it, interleaved. The rule never acted in those runs, so the gate
+decided as without it. The same failure happens without it: the pose is held off while
+NDT's corrections there disagree and the odometry carries it. But why runs with it went
+off more often is not explained
+([docs/benchmark.md](docs/benchmark.md#re-run-live-with-the-detector-as-committed)).
 
 **New: odometry faults in benchmark replays.** `run_benchmark.py --odom-fault ARGS`
 (or a case's `odom_fault:`) relays the odometry's TF through

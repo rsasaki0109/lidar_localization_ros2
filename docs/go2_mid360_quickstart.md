@@ -151,9 +151,9 @@ behaviour before these defaults is `--seed-correction-window-sec 0
 --seed-correction-agreement-release-scans 0`. The odometry jump release stays off
 under every setting; `--seed-correction-odometry-jump-release-m 0.3` turns it on (with
 the agreement release: the guards then also accept an agreeing correction that undoes a
-jump of the odometry itself). It is opt-in until it is re-run live with its detector as
-committed
-([why](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
+jump of the odometry itself). It stays opt-in after the live re-run: every release was right, but
+more Koide 02b runs with it went off at 120-155 s, for a reason not yet found
+([why](benchmark.md#re-run-live-with-the-detector-as-committed)).
 
 Measured with the commands on this page (default profile, RKO-LIO odometry) on the
 JEPLO Go2 and Koide replays against the old defaults (two runs per case): on the 16

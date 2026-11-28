@@ -666,9 +666,10 @@ looks good; previous-delta prediction then extrapolates the jump.
   keeps rejecting the corrections back, you can opt in to
   `seed_correction_guard_odometry_jump_release_m`, e.g. 0.3 (off by default everywhere,
   quickstart included; quickstart `--seed-correction-odometry-jump-release-m 0.3`; it
-  needs the agreement release on). It is opt-in because its detector was changed after
-  the evaluation runs and checked on their logs only, and Koide 02b went off more often
-  with it at 120-155 s for reasons not yet explained. The odometry-seeded scans are then watched for a
+  needs the agreement release on). It is opt-in: re-run live with its detector as
+  committed, every release was right. But Koide 02b went more than 2 m off at 120-155 s
+  more often with it (6 of 20 clean runs against 1 of 24). It never acted in those
+  runs, and the reason is not yet explained. The odometry-seeded scans are then watched for a
   jump: the seed's motion since the previous scan differs from what the velocity of the
   scans before predicts by at least that much (half of it on one scan and the rest on
   the next counts too). A correction beyond the guard is accepted when it agrees with
