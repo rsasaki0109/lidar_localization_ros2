@@ -271,6 +271,16 @@ other, so `inlier_ratio_distance_m` must suit the map:
 - **Istanbul, 0.5 m:** good alignments have 0.58-0.93 (5th to 95th percentile), so a
   preset that rejects above the threshold would drop a third of them at 0.8. At 1.0 m
   they have 0.93-1.00.
+- **Koide `indoor_hard_01` (an Azure Kinect in corridors and rooms), 0.2 m:** a
+  dense indoor map takes a tighter distance. From 35 to 39 s the camera sees what the
+  map does not hold: placed at the ground truth, only 8-19 % of those clouds' points
+  lie within 0.1 m of the map, yet NDT converged on each of them under the score
+  threshold and the gate accepted poses up to 1.4 m off. Every configuration tracked
+  without the inlier gate lost the sequence there. With `inlier_ratio_distance_m: 0.2`
+  and `min_inlier_ratio: 0.6` they are rejected, the odometry carries the pose over
+  them, and every configuration held it to the end (0.20 m RMSE without solution remapping, 0.08 m with
+  it). At 0.5 the run without remapping lost it again
+  ([experiments/degeneracy_remapping_koide](../experiments/degeneracy_remapping_koide/README.md#tracking)).
 
 The GTSAM backend weights a measurement by the same score, against
 `gtsam_fitness_nominal` (1.0). Both scales are 0 for a perfect
@@ -843,6 +853,7 @@ Short version:
 | Sensor / setup | Check |
 | --- | --- |
 | Livox MID-360 | [mid360_legged_jetson.md](mid360_legged_jetson.md), `check_lidar_localization_bringup.py --profile mid360` |
+| Depth camera indoors (Azure Kinect) | narrow field of view, short range: a cloud that sees one wall or what the map lacks still converges. Turn on the inlier gate with a distance that suits the dense map (`inlier_ratio_distance_m: 0.2`, `min_inlier_ratio: 0.6` on Koide `indoor_hard_01`), and in corridors solution remapping ([Pose Jumps Along a Corridor-Like Axis](#symptom-pose-jumps-along-a-corridor-like-axis)) |
 | Ouster / Velodyne / RoboSense | set `cloud_topic` and lidar `frame_id` in launch YAML |
 | Nav2 full stack | need 3D map + 2D `map_yaml` + `odom -> base_link`; see README Nav2 section |
 
