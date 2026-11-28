@@ -125,6 +125,11 @@ sequence where its clouds do not fit the map), the position RMSE drops from 0.20
 It stays opt-in: it keeps the seed's position along the directions it drops, which suits an
 odometry seed, not a coarse guess.
 
+**Docs:** the troubleshooting guide's inlier ratio section and sensor notes cover an
+indoor depth camera (Koide `indoor_hard_01`, an Azure Kinect): clouds of what the map
+lacks converge under the score threshold, and only `min_inlier_ratio` (0.6 within
+`inlier_ratio_distance_m: 0.2` there) rejects them.
+
 ## 1.13.0 - 2026-11-28
 
 **Upgrading:** two behaviours change by default, both only for `quickstart.py` with
