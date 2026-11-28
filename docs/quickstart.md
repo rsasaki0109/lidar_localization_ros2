@@ -451,15 +451,15 @@ The odometry jump release (`--seed-correction-odometry-jump-release-m`, 0 = off 
 default, with or without odometry prediction) is opt-in too: with a value such as 0.3,
 and odometry prediction and the agreement release on, the seed correction guard also
 accepts an agreeing correction that undoes a jump of the odometry itself (the seed
-moving that much or more between two scans beyond what the scans before predict). On
-injected odometry faults it released 17 times, all right, taking 0.6-0.8 m steps back
-after 0.3-2.8 s where v1.13.0 took 3-30 s (not on every step, and not on drifts), and
-it never acted on the clean replays
-([measured](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
-It is not a default because its detector was changed after those runs and checked on
-their logs only, and because more of its Koide 02b runs went more than 2 m off at
-120-155 s than v1.13.0's (5 of 15 against 1 of 15, unexplained); live re-runs with
-the detector as committed would decide that.
+moving that much or more between two scans beyond what the scans before predict). Re-run live
+with its detector as committed, it released 21 times on injected and real odometry
+jumps, all right. It took 0.6-0.8 m steps back after 0.3-3.1 s where v1.13.0 took
+3-30 s (not on every step, and not on drifts), and it never acted on the clean,
+cross-session or obstacle replays
+([measured](benchmark.md#re-run-live-with-the-detector-as-committed)). It is not a
+default because more of its clean Koide 02b runs went more than 2 m off at 120-155 s
+than runs without it (6 of 20 against 1 of 24). The rule never acted in those runs,
+and why they went off more often is not explained.
 Why, and what it costs: [the A/B evaluation](benchmark.md#defaults-with-odometry-prediction).
 It was measured with the default (standalone) profile on Livox MID-360 sensors (a Go2
 and a handheld rig) with RKO-LIO odometry; other sensors and odometry sources get the
