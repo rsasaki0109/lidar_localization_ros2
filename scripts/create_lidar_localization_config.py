@@ -311,6 +311,15 @@ def make_params(args: argparse.Namespace) -> dict[str, object]:
         )
         if getattr(args, "odom_tf_prediction", False)
         else 0,
+        # Opt-in, with the agreement release: let the guards accept agreeing
+        # corrections that undo a jump of the odometry of at least this much
+        # (docs/benchmark.md).
+        "seed_correction_guard_odometry_jump_release_m": max(
+            float(getattr(args, "seed_correction_odometry_jump_release_m", 0.0)), 0.0
+        )
+        if getattr(args, "odom_tf_prediction", False)
+        and int(getattr(args, "seed_correction_agreement_release_scans", 0)) > 0
+        else 0.0,
         # Opt-in: an initial pose whose covariance claims at most this horizontal
         # standard deviation (quickstart's confirmed global fixes) is held to the
         # odometry from the first scan, without the warmup (docs/benchmark.md).
@@ -542,6 +551,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="With --odom-tf-prediction: accept a correction the seed correction "
         "guards reject once this many in a row agree and it takes the pose back to "
         "the odometry, undoing a slide of accepted alignments (0: off).",
+    )
+    parser.add_argument(
+        "--seed-correction-odometry-jump-release-m",
+        type=float,
+        default=0.0,
+        help="With --odom-tf-prediction and --seed-correction-agreement-release-scans: "
+        "also accept such corrections when they undo a jump of the odometry of at "
+        "least this many metres between two scans (0: off).",
     )
     parser.add_argument(
         "--trusted-global-start-std-m",

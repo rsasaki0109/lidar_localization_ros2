@@ -252,9 +252,12 @@ static void check_reacquisition(const float * map, size_t n)
  * rejects the 0.6 m corrections back. With
  * seed_correction_guard_agreement_release_scans 3 the third agreeing one is
  * accepted, since it takes the pose back to the odometry; off (0), the guard
- * holds. An odometry that drifted 0.6 m instead (drift 1) is held either way:
- * that correction moves the pose away from the odometry. */
-static void check_agreement_release(const float * map, size_t n, int scans, int drift)
+ * holds. An odometry that jumped 0.6 m instead (drift 1) is held: that
+ * correction moves the pose away from the odometry; with the odometry jump
+ * release (jump 1: seed_correction_guard_odometry_jump_release_m 0.3) the
+ * third agreeing correction is accepted, since it undoes the jump. */
+static void check_agreement_release(
+  const float * map, size_t n, int scans, int drift, int jump)
 {
   lidarloc_config config = lidarloc_default_config();
   config.registration_method = "GICP_OMP";
@@ -273,6 +276,10 @@ static void check_agreement_release(const float * map, size_t n, int scans, int 
   /* The drift horizon covers the slide but not the first scans, which the NDT
    * initializer refines a few centimetres off. */
   tracking.seed_correction_guard_agreement_release_drift_sec = 0.75;
+  assert(tracking.seed_correction_guard_odometry_jump_release_m == 0.0);
+  if (jump) {
+    tracking.seed_correction_guard_odometry_jump_release_m = 0.3;
+  }
   assert(lidarloc_set_tracking(core, &tracking) == 0);
   float * scan = malloc(3 * n * sizeof(float));
   lidarloc_update update;
@@ -307,17 +314,21 @@ static void check_agreement_release(const float * map, size_t n, int scans, int 
     pose(x, y + offset, 0.0, seed);
     scan_from(map, n, truth, scan);
     assert(lidarloc_localize(core, scan, n, 0.1 * k, seed, &update) == 0);
-    printf("offset scan %d (release after %d, drift %d): accepted %d, %s\n", k, scans, drift,
-      update.accepted, update.status);
+    printf(
+      "offset scan %d (release after %d, drift %d, jump %d): accepted %d, %s\n", k, scans,
+      drift, jump, update.accepted, update.status);
     if (update.accepted) {
-      assert(strcmp(update.status, "seed_correction_guard_agreement_released") == 0);
+      assert(
+        strcmp(
+          update.status, drift ? "seed_correction_guard_odometry_jump_released" :
+          "seed_correction_guard_agreement_released") == 0);
       assert(hypot(update.pose[3] - x, update.pose[7] - y) < 0.05);
       released_at = k;
       break;
     }
     assert(strcmp(update.status, "seed_correction_guard_rejected") == 0);
   }
-  assert(released_at == (scans > 0 && !drift ? 10 + scans : 0));
+  assert(released_at == (scans > 0 && (!drift || jump) ? 10 + scans : 0));
   lidarloc_destroy(core);
   free(scan);
 }
@@ -394,9 +405,12 @@ int main(void)
   check_tracking(map, n, 0);
   check_tracking(map, n, 1);
   check_reacquisition(map, n);
-  check_agreement_release(map, n, 0, 0);
-  check_agreement_release(map, n, 3, 0);
-  check_agreement_release(map, n, 3, 1);
+  check_agreement_release(map, n, 0, 0, 0);
+  check_agreement_release(map, n, 3, 0, 0);
+  check_agreement_release(map, n, 3, 1, 0);
+  check_agreement_release(map, n, 3, 0, 1);
+  check_agreement_release(map, n, 3, 1, 1);
+  check_agreement_release(map, n, 0, 1, 1);
   check_global(map, n);
 
   lidarloc_config config = lidarloc_default_config();

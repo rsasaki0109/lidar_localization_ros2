@@ -213,6 +213,7 @@ These keys are diagnostics only — they never change acceptance behavior.
 | `seed_correction_guard_release_disagreed` | the guards' rejection streak reached `seed_correction_guard_release_rejections`, but this scan's correction disagrees with the last `seed_correction_guard_release_agreement_scans` rejected ones (opt-in) | expected while NDT flickers onto an alias during a long streak; persistent streaks mean the odometry itself drifted or the answers never settle |
 | `seed_correction_guard_rejected` | result jumped more than `seed_correction_guard_translation_m` / `_yaw_deg` from the seed (opt-in guard) | expected while an aliased match is suppressed; persistent streaks mean the seed itself drifted |
 | `seed_correction_guard_agreement_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it takes the pose back to the odometry (quickstart: 4 with odometry prediction) | expected now and then after accepted scans slid the pose; frequent releases on a static robot mean the odometry and the map disagree |
+| `seed_correction_guard_odometry_jump_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it undoes a jump of the odometry of at least `seed_correction_guard_odometry_jump_release_m` (opt-in, 0 = off by default, quickstart included) | the odometry jumped (a re-anchoring front end, a glitch); frequent releases mean the odometry jumps often, check its own logs |
 | `recovery_retry_from_last_pose_recovered` | retry from last good pose succeeded | transient glitch; usually OK |
 | `gtsam_update_rejected` | backend smoother rejected the update | often follows repeated measurement rejects |
 
@@ -647,6 +648,23 @@ looks good; previous-delta prediction then extrapolates the jump.
   held), which looks like an alias from inside the gate; those still wait for the
   guards' release
   ([benchmark.md](benchmark.md#releasing-toward-the-odometry-the-agreement-release)).
+- if the pose stays off by about the size of a jump of the odometry (the odometry's own
+  pose stepped 0.3 m or more between two scans) while `seed_correction_guard_rejected`
+  keeps rejecting the corrections back, you can opt in to
+  `seed_correction_guard_odometry_jump_release_m`, e.g. 0.3 (off by default everywhere,
+  quickstart included; quickstart `--seed-correction-odometry-jump-release-m 0.3`; it
+  needs the agreement release on). It is opt-in because its detector was changed after
+  the evaluation runs and checked on their logs only, and Koide 02b went off more often
+  with it at 120-155 s for reasons not yet explained. The odometry-seeded scans are then watched for a
+  jump: the seed's motion since the previous scan differs from what the velocity of the
+  scans before predicts by at least that much (half of it on one scan and the rest on
+  the next counts too). A correction beyond the guard is accepted when it agrees with
+  each of the last N - 1 rejected ones (the agreement release's test) and, added to the
+  jumps within `_window_sec` (5 s) and the corrections accepted since, leaves at most
+  `_tolerance_m` (0.2 m). It reports `seed_correction_guard_odometry_jump_released`. A
+  drift of the odometry, or a jump spread over more than two of its updates, is not a
+  jump; those still wait for the guards' release
+  ([benchmark.md](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
 
 ## Symptom: Tracking Does Not Recover After Leaving the Map With External Odometry
 

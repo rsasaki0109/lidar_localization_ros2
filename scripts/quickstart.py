@@ -544,6 +544,17 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ),
     )
     tuning.add_argument(
+        "--seed-correction-odometry-jump-release-m",
+        type=float,
+        default=0.0,
+        help=advanced(
+            "opt-in: with odometry prediction and the agreement release, also "
+            "accept agreeing corrections the seed guards reject when they undo a "
+            "jump of the odometry of at least this many metres between two scans, "
+            "e.g. 0.3 (default 0: off; docs/benchmark.md)"
+        ),
+    )
+    tuning.add_argument(
         "--map-distance-filter-m",
         type=float,
         default=0.0,
@@ -813,6 +824,13 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
             [
                 "--seed-correction-agreement-release-scans",
                 str(args.seed_correction_agreement_release_scans),
+            ]
+        )
+    if args.seed_correction_odometry_jump_release_m > 0.0:
+        argv.extend(
+            [
+                "--seed-correction-odometry-jump-release-m",
+                str(args.seed_correction_odometry_jump_release_m),
             ]
         )
     return config_tool.build_arg_parser().parse_args(argv)

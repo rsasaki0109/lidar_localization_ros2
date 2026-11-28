@@ -157,6 +157,19 @@ typedef struct lidarloc_tracking
   double seed_correction_guard_agreement_release_window_sec;
   double seed_correction_guard_agreement_release_drift_sec;
   double seed_correction_guard_agreement_release_drift_tolerance_m;
+  /* The odometry jump release (the node's seed_correction_guard_odometry_jump_release_*
+   * parameters; measurement_gate_policy.hpp): with
+   * seed_correction_guard_odometry_jump_release_m > 0 and the agreement release on,
+   * the seeds given to lidarloc_localize are watched for a jump of the odometry
+   * (their horizontal motion since the previous scan differs from the previous
+   * interval's by at least _m), and a scan the seed correction guard rejects is
+   * accepted when its correction agrees with the last K - 1 rejected ones and,
+   * added to the jump and the corrections accepted since (within _window_sec),
+   * leaves at most _tolerance_m: it undoes the jump. The status is then
+   * "seed_correction_guard_odometry_jump_released". 0 = off. */
+  double seed_correction_guard_odometry_jump_release_m;
+  double seed_correction_guard_odometry_jump_release_tolerance_m;
+  double seed_correction_guard_odometry_jump_release_window_sec;
 } lidarloc_tracking;
 
 typedef struct lidarloc_update

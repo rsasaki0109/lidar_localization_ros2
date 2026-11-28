@@ -589,6 +589,54 @@ void test_seed_correction_agreement_release()
   assert(!ll::isSeedCorrectionGuardRejection("seed_correction_guard_agreement_released"));
 }
 
+void test_seed_correction_odometry_jump_release()
+{
+  auto params = default_params();
+  params.enable_seed_correction_guard = true;
+  params.seed_correction_guard_translation_m = 0.3;
+  params.seed_correction_guard_release_rejections = 30;
+  params.seed_correction_guard_warmup_accepts = 5;
+  auto input = default_input();
+  input.accepted_updates_since_reset = 5;
+  input.correction_translation_m = 0.7;
+  input.consecutive_rejected_updates = 3;
+  input.odometry_jump_released = true;
+
+  // Off by default, and it needs the agreement release on.
+  auto gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_rejected");
+  params.seed_correction_guard_odometry_jump_release_m = 0.3;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_rejected");
+  params.seed_correction_guard_agreement_release_scans = 4;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  assert(gate.status_level == ll::kMeasurementGateWarn);
+  assert(gate.status_message == "seed_correction_guard_odometry_jump_released");
+  // Both releases: the agreement release's status.
+  input.agreement_released = true;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_agreement_released");
+  input.agreement_released = false;
+  // The fitness gate still applies.
+  input.fitness_score = 12.0;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "fitness_score_over_threshold_rejected");
+  input.fitness_score = 1.0;
+  // Only a scan the per-scan guard rejects is released: not one the window
+  // guard alone rejects.
+  params.enable_seed_correction_window_guard = true;
+  params.seed_correction_window_guard_translation_m = 0.3;
+  input.window_correction_translation_m = 0.6;
+  input.correction_translation_m = 0.2;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_window_guard_rejected");
+  assert(ll::isSeedCorrectionGuardEarlyRelease("seed_correction_guard_odometry_jump_released"));
+  assert(ll::isSeedCorrectionGuardEarlyRelease("seed_correction_guard_agreement_released"));
+  assert(!ll::isSeedCorrectionGuardEarlyRelease("seed_correction_guard_rejected"));
+  assert(!ll::isSeedCorrectionGuardRejection("seed_correction_guard_odometry_jump_released"));
+}
+
 int main()
 {
   test_seed_guard_warmup_counts_only_settled_accepts();
@@ -602,6 +650,7 @@ int main()
   test_seed_correction_release_agreement_holds_disagreeing_releases();
   test_seed_correction_agreement_history();
   test_seed_correction_agreement_release();
+  test_seed_correction_odometry_jump_release();
   test_param_and_input_builders_map_fields();
   test_default_ok_gate();
   test_nonfinite_fitness_is_never_accepted_or_seeded();

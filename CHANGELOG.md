@@ -2,6 +2,58 @@
 
 ## Unreleased
 
+**New, opt-in: the odometry jump release of the seed correction guards.** Nothing
+turns it on by default: the node parameter, `quickstart.py` (with or without odometry
+prediction), the config generator, `param/mid360_legged.yaml` and
+`quickstart.launch.py` all keep 0 (off). Turn it on with
+`quickstart.py ... --seed-correction-odometry-jump-release-m 0.3` (it needs odometry
+prediction and the agreement release, quickstart's defaults with odometry) or the
+node parameter. The agreement release
+(1.13.0) lets go of an offset that accepted alignments made; an offset the odometry
+made itself (it jumps) looked like an alias to it and waited for the guards' release
+after 30 rejections, or longer when an alias took over meanwhile. With
+`seed_correction_guard_odometry_jump_release_m` > 0 and the agreement release on, the
+odometry-seeded scans are watched for a jump: the seed's horizontal motion since the
+previous scan differs from what the velocity of the scans before predicts by at least
+that much (a residual of half of it is held and added to the next scan's, since a scan
+stamped between two odometry updates sees part of the step). A correction beyond the
+per-scan guard is accepted when it agrees with the last K - 1 rejected ones (the
+agreement release's test) and, added to the jumps within
+`seed_correction_guard_odometry_jump_release_window_sec` (5 s) and the corrections
+accepted since, leaves at most `_tolerance_m` (0.2 m). It reports
+`seed_correction_guard_odometry_jump_released` (warn), must pass the fitness gate, and
+lives in `ScanTracker`, so the node and `lidarloc_localize` (from the seeds the caller
+passes) share it. With 0 the gate makes the same decisions as before.
+`lidarloc_tracking` gained three fields at its end (0 = off from
+`lidarloc_default_tracking`), so C API callers must rebuild.
+
+Measured on replays with injected odometry faults (Go2 JEPLO and Koide
+`outdoor_hard_02b`, RKO-LIO, 3 runs per fault, against v1.13.0): it released 17 times,
+all right (each put the pose within 0.1 m of the truth). The 0.6 m steps on EIL_Box
+came back after 0.4-2.4 s instead of 3.1-8.7 s (twice not within 30 s), the 0.8 m
+steps after 0.3 s (Koide) and 0.5-2.8 s (EIL_Stairs) instead of 3.0 and 3.0-3.7 s; on
+the Koide 0.6 m and diagonal steps it released in 1 and 2 runs of 3 and recovery was
+about as on v1.13.0.
+Drifts are not jumps: the Koide drift came back after 4.9-5.1 s against 4.5-4.9 s (no
+release there), and two small steps on EIL_Stairs went over 0.3 m in 2 of 3 runs
+against 1 and 0. A 1 m step on EIL_Box, from which NDT answers aliases, is mostly not
+helped. On the 15 cross-session cases, Koide clean and the obstacle stress runs it
+never acted; those differ from v1.13.0 only by run-to-run variation, which on Koide
+02b at 120-155 s was large (5 of the 15 runs of that sequence, clean and with faults,
+more than 2 m off against 1 of 15, three of the five with no release at all before). Not covered: real (not injected) odometry
+jumps, yaw-only jumps, other odometry sources
+([docs/benchmark.md](docs/benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
+It stays opt-in because the detector was changed after these runs (a residual taken
+back on the next scan is no jump), which was checked by replaying the logs only, and
+because the Koide 02b spread at 120-155 s is not explained; it could become a default
+after live re-runs with the detector as committed.
+
+**New: odometry faults in benchmark replays.** `run_benchmark.py --odom-fault ARGS`
+(or a case's `odom_fault:`) relays the odometry's TF through
+`tools/benchmark/odom_fault.py`, which adds a step (translation and yaw about the
+robot) or a drift from a given time and logs the offset (`odom_fault.csv`)
+([docs/benchmark.md](docs/benchmark.md#odometry-faults-in-a-replay)).
+
 ## 1.13.0 - 2026-11-28
 
 **Upgrading:** two behaviours change by default, both only for `quickstart.py` with

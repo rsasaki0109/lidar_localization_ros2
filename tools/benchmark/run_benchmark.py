@@ -20,8 +20,15 @@ TOPIC_raw and the injector republishes it as TOPIC, which quickstart and global
 localization read. Odometry reads TOPIC as well unless its arguments name
 TOPIC_raw. The injector's per-scan log is obstacles.csv in the run directory.
 
+With ``--odom-fault ARGS`` (or a case's ``odom_fault: [ARGS]``), the odometry
+publishes its TF as ``odom_raw -> odom_raw_base`` (launch arguments ``odom_frame`` and
+``base_frame``, so it must give its extrinsics as parameters) and odom_fault.py
+republishes it as ``odom -> BASE`` (the case's ``odom_fault_base_frame``, default
+livox_frame) with a step or a drift (its ``--at`` counts from the bag's first stamp);
+the offset it applied is logged to odom_fault.csv in the run directory.
+
 usage: run_benchmark.py SUITE.yaml --out DIR [--repeats N] [--case NAME ...]
-                        [--inject ARGS]
+                        [--inject ARGS] [--odom-fault ARGS]
        run_benchmark.py SUITE.yaml --out DIR --evaluate-only
 """
 
@@ -51,6 +58,9 @@ ODOMETRY_TF_TIMEOUT_SEC = 30.0
 # Quickstart starts this long after the bag (or later, once the odom TF is seen).
 QUICKSTART_DELAY_SEC = 3.0
 INVALID_FILE = "invalid.txt"
+# With an odometry fault, the odometry publishes its TF under these frames.
+ODOM_FAULT_INPUT_FRAME = "odom_raw"
+ODOM_FAULT_INPUT_CHILD = "odom_raw_base"
 
 
 def expand(value, suite_dir: Path):
@@ -233,6 +243,32 @@ def injector_command(case: dict, run_dir: Path, extra: list[str]) -> list[str] |
     ]
 
 
+def odom_fault_command(
+    case: dict, run_dir: Path, extra: list[str], bag_start: float
+) -> list[str] | None:
+    """The odom_fault.py command for CASE, or None without an odometry fault."""
+    args = [str(arg) for arg in case.get("odom_fault", [])] + list(extra)
+    if not args or not case.get("odometry_launch"):
+        return None
+    return [
+        sys.executable,
+        str(TOOL_DIR / "odom_fault.py"),
+        "--bag-start",
+        f"{bag_start:.6f}",
+        "--input-frame",
+        ODOM_FAULT_INPUT_FRAME,
+        "--input-child",
+        ODOM_FAULT_INPUT_CHILD,
+        "--output-frame",
+        str(case.get("odom_frame", "odom")),
+        "--output-child",
+        str(case.get("odom_fault_base_frame", "livox_frame")),
+        "--log",
+        str(run_dir / "odom_fault.csv"),
+        *args,
+    ]
+
+
 def inject_topic(case: dict) -> str:
     return str(case.get("inject_topic", case["topics"][0]))
 
@@ -243,16 +279,17 @@ def run_once(
     domain_id: int,
     quickstart_cmd: list[str],
     inject: list[str] | None = None,
+    odom_fault: list[str] | None = None,
 ) -> str | None:
     """Run the case once; return why the run is invalid, or None."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    for stale in (INVALID_FILE, "quickstart.yaml", "obstacles.csv"):
+    for stale in (INVALID_FILE, "quickstart.yaml", "obstacles.csv", "odom_fault.csv"):
         (run_dir / stale).unlink(missing_ok=True)
     env = dict(os.environ)
     env["ROS_DOMAIN_ID"] = str(domain_id)
     env.setdefault("ROS_AUTOMATIC_DISCOVERY_RANGE", "LOCALHOST")
     bag = Path(case["bag"])
-    _, duration = bag_start_and_duration(bag)
+    bag_start, duration = bag_start_and_duration(bag)
     offset = float(case.get("start_offset_sec", 0.0))
     rate = float(case.get("rate", 1.0))
     played = played_duration(case, duration)
@@ -268,6 +305,8 @@ def run_once(
         env,
     )
     odometry = None
+    fault = odom_fault_command(case, run_dir, list(odom_fault or []), bag_start)
+    fault_relay = None
     if case.get("odometry_launch"):
         odometry = start(
             [
@@ -276,10 +315,20 @@ def run_once(
                 *shlex.split(case["odometry_launch"]),
                 "use_sim_time:=true",
                 *case["odometry_args"],
+                *(
+                    [
+                        f"odom_frame:={ODOM_FAULT_INPUT_FRAME}",
+                        f"base_frame:={ODOM_FAULT_INPUT_CHILD}",
+                    ]
+                    if fault
+                    else []
+                ),
             ],
             run_dir / "odometry.log",
             env,
         )
+    if fault:
+        fault_relay = start(fault, run_dir / "odom_fault.log", env)
     injection = injector_command(case, run_dir, list(inject or []))
     injector = None
     if injection:
@@ -334,7 +383,7 @@ def run_once(
         )
     if invalid is None:
         time.sleep(5.0)
-    for process in (play, quickstart, odometry, injector, recorder):
+    for process in (play, quickstart, odometry, fault_relay, injector, recorder):
         stop(process)
     if invalid:
         (run_dir / INVALID_FILE).write_text(invalid + "\n", encoding="utf-8")
@@ -424,6 +473,13 @@ def main(argv=None) -> int:
         "'--scenario crowd --fraction 0.25'",
     )
     parser.add_argument(
+        "--odom-fault",
+        default="",
+        metavar="ARGS",
+        help="odom_fault.py arguments for every case with odometry, e.g. "
+        "'--at 60 --step-x 0.6'",
+    )
+    parser.add_argument(
         "--play-duration",
         type=float,
         default=0.0,
@@ -460,6 +516,7 @@ def main(argv=None) -> int:
                     args.domain_id,
                     shlex.split(args.quickstart),
                     shlex.split(args.inject),
+                    shlex.split(args.odom_fault),
                 )
             reason = invalid_reason(run_dir)
             if reason:

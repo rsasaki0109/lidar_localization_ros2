@@ -138,6 +138,9 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("seed_correction_guard_agreement_release_window_sec", 1.0);
   declare_parameter("seed_correction_guard_agreement_release_drift_sec", 5.0);
   declare_parameter("seed_correction_guard_agreement_release_drift_tolerance_m", 0.25);
+  declare_parameter("seed_correction_guard_odometry_jump_release_m", 0.0);
+  declare_parameter("seed_correction_guard_odometry_jump_release_tolerance_m", 0.2);
+  declare_parameter("seed_correction_guard_odometry_jump_release_window_sec", 5.0);
   declare_parameter("enable_rejected_seed_update", false);
   declare_parameter("rejected_seed_update_min_rejections", 0);
   declare_parameter("rejected_seed_update_max_fitness", 10.0);

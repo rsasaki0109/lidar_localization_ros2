@@ -148,7 +148,12 @@ Without odometry prediction they keep 3.0 m and off. quickstart prints
 the values it uses, with their source, on its `Settings:` line. Explicit flags win; the
 behaviour before these defaults is `--seed-correction-window-sec 0
 --global-nms-radius-m 3 --global-consensus-near-alias-samples 0
---seed-correction-agreement-release-scans 0`.
+--seed-correction-agreement-release-scans 0`. The odometry jump release stays off
+under every setting; `--seed-correction-odometry-jump-release-m 0.3` turns it on (with
+the agreement release: the guards then also accept an agreeing correction that undoes a
+jump of the odometry itself). It is opt-in until it is re-run live with its detector as
+committed
+([why](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
 
 Measured with the commands on this page (default profile, RKO-LIO odometry) on the
 JEPLO Go2 and Koide replays against the old defaults (two runs per case): on the 16

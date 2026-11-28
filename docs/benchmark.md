@@ -904,6 +904,33 @@ with 1. Set `expect_odometry: false` in a suite or case to measure a launched od
 without requiring it. Results before this check (up to #346) include runs that started
 without odometry in about 1 in 10 runs; the tables above name them.
 
+### Odometry faults in a replay
+
+`--odom-fault ARGS` (or a case's `odom_fault: [ARGS]`) injects a fault into the
+odometry the localizer reads. The odometry then publishes its TF as
+`odom_raw -> odom_raw_base` (the launch arguments `odom_frame` and `base_frame`, so it
+must take its extrinsics from parameters, as the RKO-LIO suites do) and
+`tools/benchmark/odom_fault.py` republishes each transform as `odom -> livox_frame`
+(the case's `odom_fault_base_frame`) moved by the fault, about the robot's position
+when the fault starts:
+
+- `--at SEC` (from the bag's first stamp) `--step-x M --step-y M --step-yaw-deg DEG`:
+  the odometry jumps and keeps the offset;
+- `--drift-speed M_S --drift-heading-deg DEG --drift-yaw-rate-deg DEG_S --duration SEC`:
+  the offset grows for that long, then is held.
+
+```bash
+python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/koide_outdoor.yaml \
+  --out results/koide_step --case outdoor_hard_02b --odom-fault '--at 145 --step-y 0.8'
+```
+
+The offset applied at each odometry stamp is in `odom_fault.csv` in the run directory.
+Both frames are renamed on purpose: with only the odom frame renamed, the sensor frame
+has two parents on /tf (`odom_raw` and `odom`), the localizer's lookups alternate between
+them, and the odometry seeds were 2-7 times less accurate on Koide (median error of the
+seed's motion between two scans 0.03-0.10 m against 0.014 m). Relayed this way it is
+0.015 m, as without the relay.
+
 Datasets:
 
 - JEPLO (Unitree Go2): <https://huggingface.co/datasets/ASIG-Lab/JEPLO-Dataset>
@@ -2073,7 +2100,250 @@ What this does not cover:
   accepted within 5 s add up to more, and a steady alias pointing back along them could
   pass the drift test.
 - Profiles other than standalone, and odometry jumps on demand (the jump relay of the
-  release agreement's section), were not run.
+  release agreement's section), were not run. Injected odometry jumps and drifts are
+  measured in [the next section](#releasing-toward-an-odometry-jump-the-odometry-jump-release).
+
+### Releasing toward an odometry jump: the odometry jump release
+
+The agreement release [above](#releasing-toward-the-odometry-the-agreement-release)
+lets go of an offset that accepted alignments made. It cannot let go of one the odometry
+made: when the odometry jumps, every correction back moves the pose away from the
+odometry, as an alias does. `seed_correction_guard_odometry_jump_release_m` (quickstart
+`--seed-correction-odometry-jump-release-m`; 0, off, by default everywhere) releases
+those when the odometry's own motion shows the jump. It lives in `ScanTracker`, so the
+node and `lidarloc_localize` share it, and it needs the agreement release on (its
+agreement test is shared).
+
+**Reproducing it.** `tools/benchmark/odom_fault.py` (run by `run_benchmark.py
+--odom-fault`, see [Odometry faults](#odometry-faults-in-a-replay)) moves the odom TF
+of a replay by a step or a drift. Measured 2026-11-28 from `d626aa7` (v1.13.0), Jazzy,
+4 vCPUs, replay at 1x, RKO-LIO odometry with odometry prediction (so the window guard
+and the agreement release are on), standalone profile, the suites of the agreement
+release's A/B. Eleven faults, 3 runs each, on two Go2 pairs and Koide `outdoor_hard_02b`,
+at times when the track was right and the guards armed (the steps are in the odom
+frame; their map-frame direction depends on the run's map -> odom). The main results
+are in the **main** columns of the table below:
+
+- **A step of 0.6-0.8 m held the pose off for 3-30 s.** The per-scan guard rejects the
+  corrections back; they agree scan after scan (the true correction, ±0.05 m), but the
+  drift test fails, so only the guards' release after 30 rejections in a row lets go,
+  3.0 s after the step at the earliest. On EIL_Mix → EIL_Box the release came at
+  3.1-8.7 s, and in 2 of 3 runs of the 0.6 m sideways step not within 30 s: at 2-3 s
+  after the step NDT began to answer an alias 1-1.5 m the other way along the room, the
+  release agreement then refused the disagreeing answers, and the pose went 1.25 and
+  2.54 m off. On Koide the release came at 2.7-7.9 s.
+- **A step of 1.0 m is mostly not this problem.** From 1 m off along the EIL_Box room,
+  NDT answers the truth on a third of the scans (27-44 of 114-128 rejected in 15 s) and
+  aliases on the rest (1.6 m off at the median, up to 3.7 m), so the answers rarely
+  agree; the guards hold for 14.8 s, or more than 30 s.
+- **A drift of 0.3 m/s for 3 s is caught by the window guard and released at 3.9-4.9 s**
+  by the guards' release (the agreement test holds, since the drift has ended by then).
+  A step of 0.4-0.5 m with or without 5 degrees of yaw was mostly taken back within the
+  guards' limits by accepted scans (0.26-0.43 m at most).
+
+**The signals.** The `/alignment_status` and a per-scan log of the seed, the result,
+the fitness and inlier ratio at both (one more nearest-neighbour pass on scans with a
+correction over 0.2 m, logging only) were kept for the 33 main fault runs, 4 runs
+among synthetic obstacles and 18 clean runs (the cross-session suite and Koide, one or
+two each). A rejected correction is *right*
+when it would have put the pose within 0.2 m of the truth and closer than the seed, and
+*wrong* (an alias) when it would have put it more than 0.3 m off and farther, as in
+#359.
+
+- **Agreement alone takes aliases.** Replaying the agreement test (4 scans, 0.15 m,
+  2 degrees, 1 s) on the rejected corrections: 3 right and 8 wrong in the clean runs, 186
+  right and 48 wrong in the fault runs, and 9 wrong in 4 runs among synthetic obstacles
+  (parked cars and a crowd on EIL_Mix → EIL_Box, `dynamic_obstacles.yaml`).
+- **Fitness and inlier ratio at the corrected pose against the seed do not separate
+  them.** Of the guard-rejected corrections over 0.3 m, the right ones improved the
+  fitness by a factor of 2.2 at the median on the Go2 (1.25 on Koide), the wrong ones by
+  1.8 (1.2); a factor of 1.5 or more and an inlier ratio at least 0.02 higher held for
+  556 of 1,372 right and 1,149 of 2,307 wrong ones. The EIL_Box alias at 51-52 s fits
+  better than the truth (0.003 against 0.02-0.03), and a 0.6 m offset in a room keeps
+  most points within the 0.5 m inlier distance (0.95-0.98 at the seed against
+  0.96-0.98).
+- **The direction does not separate them either.** The aliases lie along the EIL_Box
+  room, and so does any odometry step with a component along it.
+- **The odometry's own increment does.** Between two scans the odometry seed moves as
+  the robot does; a jump shows as motion the velocity of the scans before does not
+  predict. Seeds are interpolated between the odometry's updates, so a step usually
+  shows half on one scan and half on the next. Counted that way (a residual of at least
+  0.15 m held and added to the next, 0.3 m in all), the 18 clean runs had 125 jumps (94
+  of them on Koide: fast handheld motion, skipped scans) and the obstacle runs 44, but in
+  none of them did 4 rejected corrections agree on undoing them. Replayed with the rule
+  below, the clean and obstacle runs release nothing and the fault runs release 17
+  times, all right (with a 0.25 m jump or a 0.25 m tolerance, 16 and 19, also all
+  right; 0.3 m and 0.2 m are the tighter pair). Taking each jump separately instead of
+  their sum missed the split steps (12 right); taking the better of the two released
+  wrongly once when replayed on a J run's log (a 1 m step answered 1.2 m off).
+
+**The rule.** For every odometry-seeded scan the horizontal motion of the seed since the
+previous scan (from the previous seed, or the accepted pose when that scan was
+accepted) is compared with the motion the previous interval's velocity predicts. A
+residual of at least half of `seed_correction_guard_odometry_jump_release_m` is held
+and added to the next scan's; a residual, or such a sum, of at least
+`seed_correction_guard_odometry_jump_release_m` (0.3 m) is a jump and does not update
+the velocity. A scan not seeded from odometry, or more than 0.5 s after the previous
+one, starts the velocity over. A scan the per-scan guard rejects for a horizontal
+correction beyond its limit is accepted when
+
+- its correction agrees with each of the last K - 1 rejected ones (the agreement
+  release's test: `seed_correction_guard_agreement_release_scans` K,
+  `_translation_m`, `_yaw_deg`, `_window_sec`), and
+- added to the jumps within `seed_correction_guard_odometry_jump_release_window_sec`
+  (5 s) and to the corrections accepted since the first of them, it leaves at most
+  `seed_correction_guard_odometry_jump_release_tolerance_m` (0.2 m): it undoes what the
+  odometry jumped.
+
+The released scan must pass the fitness gate and reports
+`seed_correction_guard_odometry_jump_released`; as after the agreement release, the
+guards stay armed, the window guard counts from it, and the jumps and the held
+corrections are forgotten. With 0 the gate makes the same decisions as before (the
+detector is not run). A drift is not a jump and is not released this way.
+
+After the J runs, one case of the detector was changed: a held residual that the next
+scan takes back (a seed out by 0.15-0.3 m and back) updated the velocity with the way
+back, which made the next two scans look like jumps of about twice its size. Neither of
+those two intervals updates the velocity now. Replayed on the logs of all 86 runs
+(clean, obstacle, main and J), the changed detector releases at the same 17 scans of
+the main fault runs and nowhere else, as before; the J runs below were not repeated
+with it.
+
+**Results.** Same harness and settings; **J** adds
+`--seed-correction-odometry-jump-release-m=0.3` to the quickstart's defaults with
+odometry, against **main** (v1.13.0, those defaults). Per run: when the error went over
+0.3 m within 3 s of the fault, the seconds until it was back under 0.3 m for 2 s ("-":
+it did not go over; ">30": not within 30 s); the seconds over 0.3 m and the largest
+error within 30 s of the fault; the J releases within those 30 s:
+
+| fault | case | main: back after / off (s) / max (m) | J: back after / off (s) / max (m) | J releases |
+|---|---|---|---|---|
+| step 0.6 m x at 45 s | EIL_Mix → EIL_Box | 8.7, 3.1, 8.2 / 8.6, 3.0, 8.1 / 0.68, 0.64, 0.67 | 1.5, 2.4, 0.4 / 1.4, 2.3, 0.3 / 0.63, 0.61, 0.60 | 3 right |
+| step 0.6 m y at 45 s | EIL_Mix → EIL_Box | >30, >30, 3.0 / 29.9, 29.9, 2.9 / 2.54, 1.25, 0.62 | 0.5, 0.5, - / 0.6, 0.7, 1.1 / 0.61, 0.61, 0.47 | 3 right |
+| step 1 m x at 70 s | EIL_Mix → EIL_Box | 14.8, 14.8, >30 / 14.7, 14.9, 29.8 / 1.10, 1.10, 1.81 | 14.8, 3.5, 15.1 / 14.7, 3.6, 15.0 / 1.05, 1.04, 1.16 | 1 right |
+| step 0.8 m x at 50 s | EIL_Box → EIL_Stairs | 3.0, 3.0, 3.7 / 3.7, 2.9, 4.3 / 0.84, 0.85, 0.85 | 2.8, 0.5 / 3.2, 1.0 / 0.88, 0.85 | 2 right |
+| step 0.5 m x at 100 s | EIL_Mix → EIL_Stairs | -, -, 2.0 / 0.3, 0.2, 0.4 / 0.31, 0.43, 0.36 | 2.0, 1.9, - / 0.4, 0.7, 0.3 / 0.36, 0.42, 0.43 | 0 |
+| drift 0.3 m/s for 3 s at 45 s | EIL_Mix → EIL_Box | 3.9, 3.9, 4.0 / 2.5, 1.9, 2.3 / 0.63, 0.64, 0.62 | 3.9, 2.0, 4.0 / 1.9, 0.5, 2.1 / 0.64, 0.39, 0.66 | 1 right |
+| step 0.4 m x, 5° at 60 s | EIL_Mix → EIL_Stairs | -, -, - / 0.0, 0.0, 0.0 / 0.30, 0.26, 0.26 | 1.8, -, 1.8 / 0.4, 0.0, 1.7 / 0.33, 0.29, 0.45 | 1 right |
+| step 0.6 m x at 95 s | Koide 02b | 4.4, 4.2, 4.3 / 5.8, 7.6, 5.5 / 0.50, 0.54, 0.68 | 3.8, 3.8, 4.5 / 4.1, 6.7, 6.3 / 0.67, 0.66, 0.64 | 1 right |
+| step 0.8 m y at 145 s | Koide 02b | 3.0, 3.0, 3.0 / 2.9, 2.9, 2.9 / 0.86, 0.86, 0.89 | 0.3, 0.3, 0.3 / 0.2, 0.2, 0.2 / 0.87, 0.87, 0.86 | 3 right |
+| drift 0.3 m/s for 3 s at 265 s | Koide 02b | 4.5, 4.6, 4.9 / 2.9, 2.9, 2.9 / 0.73, 0.73, 0.72 | 4.9, 4.9, 5.1 / 3.6, 3.4, 3.5 / 0.72, 0.74, 0.73 | 0 |
+| step (-0.5, 0.3) m at 30 s | Koide 02b | 5.5, 2.7, 7.9 / 5.2, 2.9, 7.0 / 0.62, 0.41, 0.67 | 5.4, 2.0, 3.0 / 5.1, 1.7, 2.2 / 0.66, 0.60, 0.60 | 2 right |
+
+- **The steps it is for come back within a second or two.** A 0.6 m step on EIL_Box
+  came back after 0.4-2.4 s (main 3.1-8.7 s and twice not within 30 s), 0.8 m on
+  Koide after 0.3 s in all 3 runs (main 3.0 s), the 0.8 m step on EIL_Box → EIL_Stairs
+  after 0.5 and 2.8 s (main 3.0-3.7 s). Every release put the pose within 0.1 m of the
+  truth: 17 releases in the J fault runs, from 0.32-1.01 m to 0.01-0.08 m, none
+  wrong. Each arm had 34 fault runs; the table has those that started right (one J and
+  one main run of the 0.8 m step did not start, so each got a fourth; one J run of the
+  EIL_Box drift started 4.5 m off, so it got a fourth as well).
+- **It does not always act.** On Koide the scans are skipped under load (one in 2-4 at
+  times) and the handheld motion is fast, so the velocity misses some steps or finds
+  extra jumps; the 0.6 m step was released once in 3 runs (3.8-4.5 s, main 4.2-4.4 s)
+  and the diagonal step in 2 of 3 (back after 2.0 and 3.0 s; main 2.7-7.9 s). A 1 m step on EIL_Box was released once in 3 runs
+  (3.5 s against 14.8 s), when NDT happened to answer the truth.
+- **Drift is not released, and was not faster.** The 0.3 m/s drift on EIL_Box came back
+  at 3.9-4.0 s, as on main, by the guards' release; one run released at 2.0 s (the
+  odometry's walking jitter plus the drift added up to a jump, and the corrections
+  undid it, 0.32 to 0.02 m). The Koide drift came back later than on main: after
+  4.9-5.1 s against 4.5-4.9 s, 3.4-3.6 s off against 2.9 s, with no release in any
+  of its runs (so the gate decided as on main, and the difference is run-to-run).
+- **Where J measured worse.** Besides the Koide drift: the 0.5 m step on
+  EIL_Mix → EIL_Stairs went over 0.3 m in 2 of 3 J runs (back after 1.9-2.0 s, max
+  0.36-0.42 m) against 1 of 3 on main (2.0 s), with no release; the 0.4 m step with
+  5 degrees went over 0.3 m in 2 of 3 J runs (1.8 s each, max 0.45 m) against none on
+  main, where accepted scans took it back within the guard; the one release there (run
+  3, 0.41 to 0.01 m) ended its stretch. The 0.6 m step on Koide reached 0.64-0.67 m
+  against 0.50-0.68 m.
+
+**Clean runs and stress.** The 15 cross-session cases (3 runs each), Koide clean
+(3 runs per sequence) and the obstacle runs of the agreement release's stress table,
+**J** against **main** (v1.13.0 with its quickstart defaults; both builds with the
+same per-scan logging, all runs on 2026-11-28).
+Initialized / wrong start / manual pose, p95 / max horizontal error in m over the runs
+that started, and the releases in J's runs (A: agreement release, J: odometry jump
+release, labelled against the ground truth):
+
+| case (map → scans) | main | J | main: p95 / max | J: p95 / max | J's releases |
+|---|---|---|---|---|---|
+| Long_Stairs → Outdoor2 | 3 / 0 / 0 | 3 / 0 / 0 | 0.04 / 0.07 | 0.04 / 0.07 | 0 |
+| EIL_Mix → EIL_Box | 3 / 0 / 0 | 3 / 0 / 0 | 0.08-0.09 / 0.30-0.43 | 0.09-0.10 / 0.28-0.44 | 0 |
+| EIL_Mix → EIL_Stairs | 3 / 0 / 0 | 3 / 0 / 0 | 0.12 / 0.46-0.53 | 0.13-0.19 / 0.35-1.94 | 2 A, right |
+| EIL_Mix → EIL_Mask1 | 3 / 0 / 0 | 3 / 0 / 0 | 0.06 / 0.16-0.22 | 0.06 / 0.20-0.22 | 0 |
+| EIL_Mix → EIL_Mask2 | 3 / 0 / 0 | 3 / 0 / 0 | 0.05-0.06 / 0.09-0.48 | 0.05 / 0.08-0.20 | 0 |
+| EIL_Box → EIL_Mix | 3 / 1 / 0 | 3 / 1 / 0 | 0.08-0.17 / 0.39-1.87 | 0.08-0.34 / 0.29-1.84 | 2 A, right |
+| EIL_Box → EIL_Stairs | 3 / 0 / 0 | 2 / 0 / 1 | 0.14-0.15 / 0.39-0.59 | 0.14-0.15 / 0.41-0.42 | 0 |
+| EIL_Box → EIL_Mask1 | 3 / 0 / 0 | 3 / 0 / 0 | 0.30-0.42 / 0.46-0.48 | 0.09-0.10 / 0.33-0.41 | 1 A, right |
+| EIL_Stairs → EIL_Box | 3 / 0 / 0 | 3 / 0 / 0 | 0.13-0.15 / 0.34-0.40 | 0.12 / 0.34 | 3 A, right |
+| Long_Stairs → EIL_Box | 3 / 0 / 0 | 2 / 0 / 1 | 0.20-0.21 / 0.35-0.73 | 0.20-0.21 / 0.37-0.85 | 0 |
+| Long_Stairs → EIL_Stairs | 2 / 0 / 1 | 2 / 0 / 1 | 0.25-0.70 / 0.37-0.93 | 0.28-0.71 / 0.62-0.93 | 1 A, right |
+| Long_Stairs → EIL_Mask1 | 0 / 0 / 3 | 0 / 0 / 3 | - | - | 0 |
+| EIL_Box → EIL_Box | 3 / 0 / 0 | 3 / 0 / 0 | 0.05-0.48 / 0.19-1.40 | 0.05-0.06 / 0.19-0.36 | 0 |
+| EIL_Stairs → EIL_Stairs | 3 / 0 / 0 | 3 / 0 / 0 | 0.06 / 0.30-0.37 | 0.06-0.33 / 0.43-1.48 | 0 |
+| EIL_Mix → EIL_Mix | 3 / 0 / 0 | 3 / 0 / 0 | 0.05 / 0.24-0.28 | 0.05 / 0.27-0.29 | 0 |
+| **cross-session, 45 runs** | 41 / 1 / 4 | 39 / 1 / 6 | stretches over 0.3 m for more than 1 s: 5 (16.7 s) | 8 (22.5 s) | 9 A, right |
+| Koide outdoor_hard_01a | 3 / 0 / 0 | 3 / 0 / 0 | 1.14-4.00 / 2.14-4.40 | 0.88-233.97 / 1.59-266.02 | 0 |
+| Koide outdoor_hard_02b | 3 / 0 / 0 | 3 / 0 / 0 | 0.30-0.37 / 1.44 | 0.38-27.04 / 1.45-38.35 | 0 |
+| Go2 parked cars (3 seeds) | 3 / 0 / 0 | 3 / 0 / 0 | 0.08-0.09 / 0.21-0.42 | 0.09-0.10 / 0.36-0.45 | 0 |
+| Go2 crowd 40% (1 seed) | 1 / 0 / 0 | 1 / 0 / 0 | 0.12 / 0.23 | 0.15 / 0.51 | 0 |
+
+- **It never acted on a clean or stress run.** No odometry jump release in the 45
+  cross-session, 6 Koide and 4 obstacle runs. With none, the gate decides every scan
+  as without the rule, so these runs differ from main only by run-to-run variation,
+  and so does every value outside main's range: the wrong start on EIL_Box → EIL_Mix
+  (one in each arm, G2's), the manual poses (J 6 against 4, all the initial global
+  search), EIL_Mix → EIL_Stairs max 1.94 m and EIL_Stairs → EIL_Stairs 1.48 m once
+  each, and 8 stretches off (22.5 s) against 5 (16.7 s).
+- **Koide lost two clean J runs, without a release.** On 01a run 3 the localizer
+  rejected scan after scan from 218 s with the fitness in the thousands, and at 230 s
+  the RKO-LIO seeds themselves were 259 m off (max 266 m). On 02b run 2 the pose went
+  from 0.4 m off at 120 s to 3.5 m at 135 s and 7.5 m at 155 s, the odometry drifting
+  while the guards rejected the corrections back (38 m max). The same stretch of 02b
+  (120-155 s) took 5 of the 15 J runs of that sequence over 2 m (this clean run and
+  the 0.6 m, 0.6 m, diagonal step and drift fault runs at 124-151 s) against 1 of 15
+  on main (the drift fault run at 123 s). Three of the five J runs had no release of
+  any kind before it, so the gate there decided as main's does; the other two had
+  released 35 s and 117 s before, with the pose within 0.1 m afterwards. Main's runs reach
+  0.4-0.9 m on that stretch as well; that more J runs went off there is not explained
+  by the rule, but it is not ruled out either.
+
+**CPU.** The detector keeps one reference pose, a velocity and the jumps of the last
+5 s: within the noise of a synthetic benchmark of the gate and its state (200,000
+scans, 0.21-0.30 against 0.19-0.27 µs per scan over several runs). No point cloud is
+touched.
+
+**Decision: opt-in.** The rule for a default with odometry was #359's: no new wrong
+pose or wrong release, no clean case worse beyond main's spread, fewer or shorter
+stretches off where it acts. J released 17 times, all right, only in fault runs, and
+never in a clean or stress run, so it changed no decision there; the values outside
+main's range in those runs, Koide's included, are run-to-run. Where it acted the pose
+was back 0.3-3.8 s after the fault (main: 2.7 s to more than 30 s, see the table),
+and where it measured worse (the Koide drift, two small steps on EIL_Stairs) it had not
+acted or its one release ended the stretch. It is nevertheless not a default, in
+quickstart or anywhere else (`--seed-correction-odometry-jump-release-m 0.3` turns it
+on), for two reasons: the detector was changed after these runs (a residual taken back
+on the next scan is no jump) and that change was checked by replaying their logs, not
+by new runs; and on Koide 02b more J runs went more than 2 m off at 120-155 s than main
+runs (5 of 15 against 1 of 15), three of them with no release before it, which is not
+explained. It could become a default with odometry prediction after live re-runs with
+the detector as committed that settle the Koide 02b spread. Its gain is limited to
+jumps, and shown on injected ones only: not on drifts, not on the 1 m step from which
+NDT answers aliases, and on the Koide 0.6 m step in 1 run of 3.
+
+What this does not cover:
+
+- The thresholds (0.3 m, 0.2 m, 5 s) were chosen on the logs of the clean runs and of
+  the main fault runs, then measured on the J runs of the same faults, robot, sites and
+  odometry (Livox MID-360 on a Go2 and a handheld rig, RKO-LIO). An odometry that jumps
+  in smaller steps, or over more than two of its updates, is not seen as a jump.
+- Real odometry jumps: the faults are injected steps. RKO-LIO's own jumps on the stair
+  module (0.3-0.5 m back and forth, 1.9 m once at 93 s of EIL_Mix → EIL_Stairs in a J
+  run) built up over several scans and were not released.
+- A drift, a yaw-only jump (the jump is horizontal), profiles other than standalone,
+  and other odometry sources.
+- The detector as committed (a residual taken back on the next scan is no jump) was
+  checked by replaying the logs, not by new runs.
 
 ## Boreas with the small-computer knobs
 

@@ -164,6 +164,39 @@ class TestRunBenchmark(unittest.TestCase):
             rb.injector_command({"topics": ["/a"], "gt": "g"}, Path("r"), [])
         )
 
+    def test_odom_fault_relays_the_renamed_odometry_tf(self):
+        case = {"odometry_launch": "pkg odom.launch.py", "odom_fault": ["--at", "5"]}
+        command = rb.odom_fault_command(case, Path("run"), ["--step-x", "0.5"], 100.0)
+        self.assertEqual(command[1], str(rb.TOOL_DIR / "odom_fault.py"))
+        self.assertEqual(
+            command[2:],
+            [
+                "--bag-start",
+                "100.000000",
+                "--input-frame",
+                "odom_raw",
+                "--input-child",
+                "odom_raw_base",
+                "--output-frame",
+                "odom",
+                "--output-child",
+                "livox_frame",
+                "--log",
+                str(Path("run") / "odom_fault.csv"),
+                "--at",
+                "5",
+                "--step-x",
+                "0.5",
+            ],
+        )
+        case["odom_fault_base_frame"] = "base_link"
+        self.assertIn("base_link", rb.odom_fault_command(case, Path("r"), [], 0.0))
+        # None without fault arguments or without an odometry to relay.
+        self.assertIsNone(
+            rb.odom_fault_command({"odometry_launch": "p"}, Path("r"), [], 0.0)
+        )
+        self.assertIsNone(rb.odom_fault_command({}, Path("r"), ["--at", "1"], 0.0))
+
     def test_play_duration_caps_the_replay_from_the_offset(self):
         self.assertEqual(rb.played_duration({}, 300.0), 300.0)
         self.assertEqual(rb.played_duration({"start_offset_sec": 20.0}, 300.0), 280.0)

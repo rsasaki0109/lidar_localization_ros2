@@ -1,7 +1,8 @@
 // What lidar_localization remembers from scan to scan, without ROS: the
 // prediction state (the last accepted pose, the predicted pose, the motion
 // between them) and the measurement gate's own state (settled accepts since a
-// reset, the windowed seed correction guard, the release agreement), with the
+// reset, the windowed seed correction guard, the release agreement, the
+// agreement and odometry jump releases), with the
 // operations the node runs on them for every scan. Also the scoring of one
 // alignment (scoreAlignment).
 //
@@ -47,6 +48,8 @@ public:
   SeedCorrectionAgreementHistory seed_correction_agreement_history;
   SeedCorrectionWindow accepted_correction_history;
   bool last_gate_agreement_released{false};
+  // Odometry jump release: the jumps of the odometry seeds.
+  OdometryJumpHistory odometry_jump_history;
 
   // Starts over at a pose (an initial pose, a reinitialization).
   void reset(const Eigen::Matrix4f & pose_matrix, double stamp_sec);
@@ -66,6 +69,11 @@ public:
   Eigen::Matrix4f previousDeltaMotionAt(
     double stamp_sec, double previous_delta_max_extrapolation_sec) const;
 
+  // The scan's seed before its alignment, for the odometry jump release:
+  // odometry_seeded when it is the odometry's prediction.
+  void observeSeed(
+    const Eigen::Matrix4f & seed_matrix, double stamp_sec, bool odometry_seeded,
+    const MeasurementGateParamConfig & gate_config);
   // How far the attempt's seed is from the last accepted pose, in distance,
   // yaw and time.
   void fillSeedMetrics(AlignmentAttempt & attempt, double scan_stamp_sec) const;

@@ -163,6 +163,7 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
       seed_correction_release_history_.clear();
       scan_tracker_.seed_correction_agreement_history.clear();
       scan_tracker_.accepted_correction_history.clear();
+      scan_tracker_.odometry_jump_history.clear();
     }
     last_odom_seed_stamp_sec_ = scan_stamp_sec;
   }
@@ -237,6 +238,12 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
       selected_seed.init_guess = odom_tf_prediction;
       break;
   }
+
+  scan_tracker_.observeSeed(
+    selected_seed.init_guess, scan_stamp_sec,
+    seed_decision.source == lidar_localization::RegistrationSeedSource::kOdomTfPrediction &&
+    !scan_seeded_from_reacquisition_,
+    measurement_gate_config_);
 
   if (seed_decision.ignored_non_finite_imu_prediction) {
     RCLCPP_WARN(
