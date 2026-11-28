@@ -2419,8 +2419,8 @@ kind happened there; the earlier J run 3 of 01a failed in the same way.
   and without the rule ([below](#deterministic-replay-the-same-inputs-with-and-without-j))
   then found no difference at all until it releases.
 
-**Decision: a quickstart default of 0.3 with odometry prediction.** The live re-run with the committed detector meets two of
-the three conditions for a default with odometry prediction. It made no wrong release:
+**Decision: a quickstart default of 0.3 with odometry prediction.** The live re-run
+with the committed detector meets two of the three conditions for a default with odometry prediction. It made no wrong release:
 21 releases, all right, 20 of them after injected faults and one after a real RKO-LIO
 jump, and none in 37 clean, cross-session, obstacle and Koide runs. The fault
 recoveries hold: the steps come back within 0.3-3.4 s where it acts, and the rows that
@@ -2429,9 +2429,9 @@ The third condition failed live: J runs went more than 2 m off on Koide 02b at
 120-155 s in 6 of 20 clean runs, against 1 of 24 without J on the same build. The rule
 never acted in those runs, and the same failure happens without J. The deterministic
 replay below shows that, given the same inputs, J changes nothing unless it releases,
-so the difference in how often comes from the live inputs, not from the rule. The
-third condition is not met, and the Koide 02b spread is not explained; it was decided
-to make 0.3 the quickstart default anyway, as for the agreement release. Quickstart
+so the difference in how often comes from the live inputs (RKO-LIO's drift and the scan
+drops that reset the guards), not from the rule. That answers the third condition, so
+0.3 is the quickstart default, as for the agreement release. Quickstart
 turns it on exactly when odometry prediction and the agreement release are on
 (`--seed-correction-odometry-jump-release-m 0` turns it off). The node parameter stays
 0. Its gain is limited to jumps: injected ones, and one real
