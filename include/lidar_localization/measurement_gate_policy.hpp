@@ -112,6 +112,26 @@ struct MeasurementGateParams
   double seed_correction_guard_agreement_release_window_sec{1.0};
   double seed_correction_guard_agreement_release_drift_sec{5.0};
   double seed_correction_guard_agreement_release_drift_tolerance_m{0.25};
+  // Odometry jump release.  The agreement release's drift condition only lets
+  // go of an offset that accepted alignments made; when the odometry itself
+  // jumps, the seeds move away from the map and every correction back is a
+  // move away from the odometry, as an alias is.  With odometry_jump_release_m
+  // > 0 (and agreement_release_scans K > 0), the odometry-seeded scans are
+  // watched for a jump: the seed's horizontal motion since the previous scan
+  // differs from the motion the previous interval's velocity predicts by at
+  // least odometry_jump_release_m.  A scan the per-scan guard rejects for a
+  // horizontal correction beyond its limit is then accepted when its
+  // correction agrees with the last K - 1 corrections the guards rejected (as
+  // for the agreement release) and undoes such a jump: added to the jump and
+  // to the corrections accepted since, within
+  // odometry_jump_release_window_sec of it, it leaves at most
+  // odometry_jump_release_tolerance_m (horizontal norm, map frame).  A slow
+  // drift is not a jump and is not released this way.  The released scan
+  // must pass the fitness gate and reports
+  // seed_correction_guard_odometry_jump_released.  0 disables this.
+  double seed_correction_guard_odometry_jump_release_m{0.0};
+  double seed_correction_guard_odometry_jump_release_tolerance_m{0.2};
+  double seed_correction_guard_odometry_jump_release_window_sec{5.0};
 
   bool enable_rejected_seed_update{false};
   int rejected_seed_update_min_rejections{0};
@@ -141,6 +161,10 @@ struct MeasurementGateInput
   // and takes the pose back to the odometry (the agreement release); read only
   // when a guard trips.
   bool agreement_released{false};
+  // Whether this scan's correction agrees with the latest guard-rejected ones
+  // and undoes a recent odometry jump (the odometry jump release); read only
+  // when the per-scan guard trips.
+  bool odometry_jump_released{false};
 };
 
 struct MeasurementGateParamConfig : MeasurementGateParams
@@ -476,6 +500,163 @@ private:
   std::deque<Entry> entries_;
 };
 
+// Horizontal jumps of the odometry seeds, for the odometry jump release. The
+// seed's motion since the previous scan (from the previous seed, or from the
+// accepted pose when that scan was accepted: the odometry seeds move with
+// it) is compared with the motion the velocity of the intervals before
+// predicts. An odometry that jumps between two of its own updates moves a scan
+// stamped between them only part of the way, so a jump can show over two
+// scans: a residual of at least half of min_jump_m is held (the velocity is
+// not updated with it) and added to the next scan's; a residual, or such a
+// sum, of at least min_jump_m is a jump, kept for window_sec; a held residual
+// the next one takes back is not, and neither interval updates the velocity.
+// What the jumps within the window left is their sum plus the corrections
+// accepted since the first of them (a jump the odometry made in steps adds
+// up). A scan not seeded from odometry, or more than kMaxIntervalSec after the
+// previous one, starts the velocity over.
+class OdometryJumpHistory
+{
+public:
+  static constexpr double kMaxIntervalSec = 0.5;
+
+  void clear()
+  {
+    jumps_.clear();
+    have_reference_ = false;
+    have_velocity_ = false;
+    pending_ = false;
+  }
+
+  // An odometry-seeded scan (or, with odometry_seeded false, any other scan).
+  void observe(
+    double stamp_sec, double seed_x, double seed_y, bool odometry_seeded, double min_jump_m,
+    double window_sec)
+  {
+    if (
+      !odometry_seeded || !std::isfinite(stamp_sec) || !std::isfinite(seed_x) ||
+      !std::isfinite(seed_y))
+    {
+      have_reference_ = false;
+      have_velocity_ = false;
+      pending_ = false;
+      return;
+    }
+    const double dt = stamp_sec - reference_stamp_sec_;
+    if (have_reference_ && dt > 0.0 && dt <= kMaxIntervalSec) {
+      const double dx = seed_x - reference_x_;
+      const double dy = seed_y - reference_y_;
+      bool update_velocity = true;
+      if (have_velocity_ && min_jump_m > 0.0) {
+        const double rx = dx - velocity_x_ * dt;
+        const double ry = dy - velocity_y_ * dt;
+        const double sum_x = pending_ ? pending_x_ + rx : rx;
+        const double sum_y = pending_ ? pending_y_ + ry : ry;
+        if (std::hypot(sum_x, sum_y) >= min_jump_m) {
+          jumps_.push_back({stamp_sec, sum_x, sum_y, 0.0, 0.0});
+          pending_ = false;
+          update_velocity = false;
+        } else if (!pending_ && std::hypot(rx, ry) >= 0.5 * min_jump_m) {
+          pending_ = true;
+          pending_x_ = rx;
+          pending_y_ = ry;
+          update_velocity = false;
+        } else {
+          // A held residual that the next one took back (a seed out and
+          // back) is no jump; this interval carries the way back and is not
+          // the robot's velocity either.
+          if (pending_) {
+            update_velocity = false;
+          }
+          pending_ = false;
+        }
+      }
+      if (update_velocity) {
+        velocity_x_ = dx / dt;
+        velocity_y_ = dy / dt;
+        have_velocity_ = true;
+      }
+    } else {
+      have_velocity_ = false;
+      pending_ = false;
+    }
+    reference_x_ = seed_x;
+    reference_y_ = seed_y;
+    reference_stamp_sec_ = stamp_sec;
+    have_reference_ = true;
+    while (!jumps_.empty() && stamp_sec - jumps_.front().stamp_sec > window_sec) {
+      jumps_.pop_front();
+    }
+  }
+
+  // The scan observed last was accepted at (pose_x, pose_y), correcting its
+  // seed by (dx, dy): the next seed moves on from there, and what the jumps
+  // left shrinks by the correction.
+  void accept(double pose_x, double pose_y, double dx, double dy)
+  {
+    if (!std::isfinite(pose_x) || !std::isfinite(pose_y) || !std::isfinite(dx) ||
+      !std::isfinite(dy))
+    {
+      clear();
+      return;
+    }
+    if (have_reference_) {
+      reference_x_ = pose_x;
+      reference_y_ = pose_y;
+    }
+    for (auto & jump : jumps_) {
+      jump.accepted_dx += dx;
+      jump.accepted_dy += dy;
+    }
+  }
+
+  void clearJumps() {jumps_.clear();}
+
+  // The horizontal norm of what the jumps within window_sec before stamp_sec
+  // left, plus a correction (dx, dy); infinity without a jump.
+  double remainingNormWith(double stamp_sec, double dx, double dy, double window_sec) const
+  {
+    bool any = false;
+    double sum_x = dx;
+    double sum_y = dy;
+    for (const auto & jump : jumps_) {
+      if (jump.stamp_sec <= stamp_sec && stamp_sec - jump.stamp_sec <= window_sec) {
+        if (!any) {
+          sum_x += jump.accepted_dx;
+          sum_y += jump.accepted_dy;
+          any = true;
+        }
+        sum_x += jump.dx;
+        sum_y += jump.dy;
+      }
+    }
+    return any ? std::hypot(sum_x, sum_y) : std::numeric_limits<double>::infinity();
+  }
+
+  std::size_t size() const {return jumps_.size();}
+
+private:
+  struct Jump
+  {
+    double stamp_sec;
+    double dx;
+    double dy;
+    // Corrections accepted since the jump.
+    double accepted_dx;
+    double accepted_dy;
+  };
+  std::deque<Jump> jumps_;
+  bool have_reference_{false};
+  bool have_velocity_{false};
+  bool pending_{false};
+  double pending_x_{0.0};
+  double pending_y_{0.0};
+  double reference_x_{0.0};
+  double reference_y_{0.0};
+  double reference_stamp_sec_{0.0};
+  double velocity_x_{0.0};
+  double velocity_y_{0.0};
+};
+
 inline bool isSeedCorrectionGuardRejection(const std::string & status_message)
 {
   return status_message == "seed_correction_guard_rejected" ||
@@ -485,6 +666,16 @@ inline bool isSeedCorrectionGuardRejection(const std::string & status_message)
 
 constexpr const char * kSeedCorrectionGuardAgreementReleased =
   "seed_correction_guard_agreement_released";
+constexpr const char * kSeedCorrectionGuardOdometryJumpReleased =
+  "seed_correction_guard_odometry_jump_released";
+
+// Whether a scan was accepted by the agreement release or the odometry jump
+// release.
+inline bool isSeedCorrectionGuardEarlyRelease(const std::string & status_message)
+{
+  return status_message == kSeedCorrectionGuardAgreementReleased ||
+         status_message == kSeedCorrectionGuardOdometryJumpReleased;
+}
 
 // Odometry seeds more than this far apart in time bridge a gap (a stalled or
 // restarted front end, a covered sensor): the seed may be far off afterwards.
@@ -532,8 +723,14 @@ inline MeasurementGateDecision evaluateMeasurementGate(
   const bool agreement_release =
     params.seed_correction_guard_agreement_release_scans > 0 && input.agreement_released &&
     per_scan_tripped;
+  // The odometry jump release lets such a correction through as well.
+  const bool odometry_jump_release =
+    !agreement_release && params.seed_correction_guard_agreement_release_scans > 0 &&
+    params.seed_correction_guard_odometry_jump_release_m > 0.0 &&
+    input.odometry_jump_released && per_scan_tripped;
+  const bool early_release = agreement_release || odometry_jump_release;
   if (
-    !agreement_release &&
+    !early_release &&
     guard_released && (per_scan_tripped || window_tripped) &&
     params.seed_correction_guard_release_agreement_scans > 0 && !input.release_agreed)
   {
@@ -543,14 +740,14 @@ inline MeasurementGateDecision evaluateMeasurementGate(
     return gate;
   }
 
-  if (!agreement_release && per_scan_tripped && !guard_released) {
+  if (!early_release && per_scan_tripped && !guard_released) {
     gate.status_level = kMeasurementGateWarn;
     gate.status_message = "seed_correction_guard_rejected";
     gate.reject_measurement = true;
     return gate;
   }
 
-  if (!agreement_release && window_tripped && !guard_released) {
+  if (!early_release && window_tripped && !guard_released) {
     gate.status_level = kMeasurementGateWarn;
     gate.status_message = "seed_correction_window_guard_rejected";
     gate.reject_measurement = true;
@@ -559,9 +756,10 @@ inline MeasurementGateDecision evaluateMeasurementGate(
 
   const bool threshold_exceeded = input.fitness_score > gate.effective_score_threshold;
   if (!threshold_exceeded && !gate.borderline_seed_gate_active) {
-    if (agreement_release) {
+    if (early_release) {
       gate.status_level = kMeasurementGateWarn;
-      gate.status_message = kSeedCorrectionGuardAgreementReleased;
+      gate.status_message = agreement_release ?
+        kSeedCorrectionGuardAgreementReleased : kSeedCorrectionGuardOdometryJumpReleased;
     }
     return gate;
   }

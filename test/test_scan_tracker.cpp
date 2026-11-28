@@ -1,5 +1,6 @@
 // ScanTracker's measurement gate over a sequence of scans: the agreement
-// release of the seed correction guards (seed_correction_guard_agreement_release_*).
+// release of the seed correction guards (seed_correction_guard_agreement_release_*)
+// and the odometry jump release (seed_correction_guard_odometry_jump_release_*).
 // Each scan is aligned from an odometry seed (the tracked pose moved by the
 // odometry, which is right here unless a test says otherwise); the
 // registration's answer is given, and the scan is accepted or rejected as the
@@ -69,6 +70,7 @@ Step scan(
   const auto correction = ll::computeAlignmentCorrectionMetrics(seed, result);
   attempt.correction_translation_m = correction.translation_m;
   attempt.correction_yaw_deg = correction.yaw_deg;
+  tracker.observeSeed(seed, stamp_sec, true, config);
   tracker.gate_scan_stamp_sec = stamp_sec;
   tracker.fillSeedMetrics(attempt, stamp_sec);
   const auto gate = tracker.evaluateGate(attempt, config);
@@ -341,6 +343,249 @@ void test_off_keeps_no_state()
   assert(tracker.accepted_correction_history.size() == 0);
 }
 
+ll::MeasurementGateParamConfig jumpConfig(double jump_m)
+{
+  auto config = gateConfig(4);
+  config.seed_correction_guard_odometry_jump_release_m = jump_m;
+  config.seed_correction_guard_odometry_jump_release_tolerance_m = 0.2;
+  config.seed_correction_guard_odometry_jump_release_window_sec = 5.0;
+  return config;
+}
+
+// The odometry jumps 0.6 m sideways between two scans while the pose was right;
+// the registration keeps answering the truth. The agreement release holds that
+// (it moves the pose away from the odometry); the odometry jump release accepts
+// the fourth agreeing answer, which undoes the jump.
+void test_agreeing_corrections_that_undo_an_odometry_jump_are_released()
+{
+  for (const double jump_m : {0.0, 0.3}) {
+    const auto config = jumpConfig(jump_m);
+    ll::ScanTracker tracker;
+    Track t = track(tracker, config);
+    t.offset = 0.6;
+    int released_at = 0;
+    for (int k = 1; k <= 8; ++k) {
+      t.advance();
+      const auto step = scan(tracker, config, t.stamp, t.seed(), t.truth());
+      if (step.accepted) {
+        assert(step.status == "seed_correction_guard_odometry_jump_released");
+        released_at = k;
+        break;
+      }
+      assert(step.status == "seed_correction_guard_rejected");
+    }
+    if (jump_m == 0.0) {
+      assert(released_at == 0);
+      assert(tracker.odometry_jump_history.size() == 0);
+      continue;
+    }
+    assert(released_at == 4);
+    assert(std::abs(tracker.prediction.last_accepted_pose_matrix(1, 3)) < 1e-5);
+    // The jump is resolved and forgotten, and the guards hold again.
+    assert(tracker.odometry_jump_history.size() == 0);
+    assert(tracker.seed_correction_agreement_history.size() == 0);
+    t.offset = 0.0;
+    t.advance();
+    auto step = scan(tracker, config, t.stamp, t.seed(), pose(t.x, 0.02));
+    assert(step.accepted && step.status == "ok");
+    t.advance();
+    step = scan(tracker, config, t.stamp, t.seed(), pose(t.x, 0.6));
+    assert(!step.accepted && step.status == "seed_correction_guard_rejected");
+  }
+}
+
+// Without a jump of the odometry, a steady alias 0.6 m away stays rejected.
+void test_a_steady_alias_without_a_jump_is_held()
+{
+  const auto config = jumpConfig(0.3);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  for (int k = 1; k <= 20; ++k) {
+    t.advance();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), pose(t.x + 0.6, 0.0));
+    assert(!step.accepted && step.status == "seed_correction_guard_rejected");
+  }
+  assert(tracker.odometry_jump_history.size() == 0);
+}
+
+// The odometry jumped, but the registration agrees on a place that does not
+// undo the jump (0.6 m along x, the jump was along y): held.
+void test_corrections_that_do_not_undo_the_jump_are_held()
+{
+  const auto config = jumpConfig(0.3);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.offset = 0.6;
+  for (int k = 1; k <= 12; ++k) {
+    t.advance();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), pose(t.x + 0.6, t.offset));
+    assert(!step.accepted && step.status == "seed_correction_guard_rejected");
+  }
+  assert(tracker.odometry_jump_history.size() == 1);
+}
+
+// A jump older than the window does not count: the agreeing answers that come
+// later are held.
+void test_old_jumps_expire()
+{
+  auto config = jumpConfig(0.3);
+  config.seed_correction_guard_odometry_jump_release_window_sec = 0.5;
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.offset = 0.6;
+  // Six scans in 0.6 s the registration answers far off (not agreeing with the
+  // truth), then the truth.
+  for (int k = 1; k <= 12; ++k) {
+    t.advance();
+    const auto answer = k <= 6 ? pose(t.x + 2.0 + 0.3 * k, 0.0) : t.truth();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), answer);
+    assert(!step.accepted);
+  }
+}
+
+// A drift of the odometry is not a jump: 0.03 m a scan sideways, first while
+// each scan pulls the pose back to the truth, then while every scan is
+// rejected (the registration answers 2 m away) and the offset grows to 0.6 m.
+void test_a_drift_is_not_a_jump()
+{
+  const auto config = jumpConfig(0.3);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  for (int k = 1; k <= 10; ++k) {
+    t.advance();
+    t.offset = 0.03;
+    assert(scan(tracker, config, t.stamp, t.seed(), t.truth()).accepted);
+  }
+  t.offset = 0.0;
+  for (int k = 1; k <= 20; ++k) {
+    t.advance();
+    t.offset += 0.03;
+    assert(!scan(tracker, config, t.stamp, t.seed(), pose(t.x + 2.0, 0.0)).accepted);
+  }
+  assert(tracker.odometry_jump_history.size() == 0);
+}
+
+// The jump detector on its own: the velocity, a jump, accepted corrections, and
+// what starts it over.
+void test_odometry_jump_history()
+{
+  ll::OdometryJumpHistory history;
+  double x = 0.0;
+  double stamp = 0.0;
+  for (int k = 0; k < 5; ++k) {
+    history.observe(stamp, x, 0.0, true, 0.3, 5.0);
+    stamp += 0.1;
+    x += 0.1;
+  }
+  assert(history.size() == 0);
+  // 0.4 m sideways on top of the motion: a jump, and the velocity stays.
+  history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  assert(history.size() == 1);
+  assert(std::abs(history.remainingNormWith(stamp, 0.0, -0.4, 5.0)) < 1e-9);
+  stamp += 0.1;
+  x += 0.1;
+  history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  assert(history.size() == 1);
+  // An accepted correction of 0.1 m back shrinks what the jump left.
+  history.accept(x, 0.3, 0.0, -0.1);
+  assert(std::abs(history.remainingNormWith(stamp, 0.0, -0.3, 5.0)) < 1e-9);
+  // Before the jump, after the window, and without one: nothing to undo.
+  assert(std::isinf(history.remainingNormWith(stamp - 0.15, 0.0, -0.3, 5.0)));
+  assert(std::isinf(history.remainingNormWith(stamp + 6.0, 0.0, -0.3, 5.0)));
+  // A scan not seeded from odometry starts the velocity over: the next seed,
+  // however far, is not a jump.
+  history.clearJumps();
+  history.observe(stamp + 0.1, x, 0.3, false, 0.3, 5.0);
+  history.observe(stamp + 0.2, x + 5.0, 0.3, true, 0.3, 5.0);
+  history.observe(stamp + 0.3, x + 5.1, 0.3, true, 0.3, 5.0);
+  assert(history.size() == 0);
+  // So does a gap of more than 0.5 s.
+  history.observe(stamp + 1.0, x + 9.0, 0.3, true, 0.3, 5.0);
+  history.observe(stamp + 1.1, x + 9.1, 0.3, true, 0.3, 5.0);
+  assert(history.size() == 0);
+}
+
+// A jump between two odometry updates moves the scan stamped between them only
+// part of the way: half of it shows on one scan, the rest on the next. The two
+// count as one jump; two opposite halves (noise) do not.
+void test_a_jump_over_two_scans_counts_once()
+{
+  ll::OdometryJumpHistory history;
+  double x = 0.0;
+  double stamp = 0.0;
+  for (int k = 0; k < 5; ++k) {
+    history.observe(stamp, x, 0.0, true, 0.3, 5.0);
+    stamp += 0.1;
+    x += 0.1;
+  }
+  history.observe(stamp, x, 0.2, true, 0.3, 5.0);
+  assert(history.size() == 0);
+  stamp += 0.1;
+  x += 0.1;
+  history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  assert(history.size() == 1);
+  assert(history.remainingNormWith(stamp, 0.0, -0.4, 5.0) < 1e-9);
+  // The velocity is the one before the jump: the next scan is no jump.
+  stamp += 0.1;
+  x += 0.1;
+  history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  assert(history.size() == 1);
+  history.clearJumps();
+  // 0.2 m one way, then 0.2 m back: no jump, and the way back is not taken
+  // for the velocity, so the scans after it are no jump either.
+  stamp += 0.1;
+  x += 0.1;
+  history.observe(stamp, x, 0.6, true, 0.3, 5.0);
+  stamp += 0.1;
+  x += 0.1;
+  history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  assert(history.size() == 0);
+  for (int k = 0; k < 5; ++k) {
+    stamp += 0.1;
+    x += 0.1;
+    history.observe(stamp, x, 0.4, true, 0.3, 5.0);
+  }
+  assert(history.size() == 0);
+}
+
+// An odometry that jumps 0.35 m twice, 0.5 s apart, left 0.7 m: a correction
+// undoes the two together.
+void test_jumps_in_steps_add_up()
+{
+  ll::OdometryJumpHistory history;
+  double x = 0.0;
+  double stamp = 0.0;
+  double y = 0.0;
+  for (int k = 0; k < 15; ++k) {
+    if (k == 5 || k == 10) {
+      y += 0.35;
+    }
+    history.observe(stamp, x, y, true, 0.3, 5.0);
+    stamp += 0.1;
+    x += 0.1;
+  }
+  assert(history.size() == 2);
+  const double last = stamp - 0.1;
+  assert(history.remainingNormWith(last, 0.0, -0.7, 5.0) < 1e-9);
+  assert(std::abs(history.remainingNormWith(last, 0.0, -0.35, 5.0) - 0.35) < 1e-9);
+  // Once the first is beyond the window, only the second counts.
+  assert(history.remainingNormWith(last + 4.55, 0.0, -0.35, 5.0) < 1e-9);
+}
+
+// A reset forgets the jumps.
+void test_reset_clears_the_jumps()
+{
+  const auto config = jumpConfig(0.3);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.offset = 0.6;
+  t.advance();
+  assert(!scan(tracker, config, t.stamp, t.seed(), t.truth()).accepted);
+  assert(tracker.odometry_jump_history.size() == 1);
+  tracker.reset(t.truth(), t.stamp);
+  assert(tracker.odometry_jump_history.size() == 0);
+}
+
 }  // namespace
 
 int main()
@@ -355,6 +600,15 @@ int main()
   test_accepted_scans_in_between_move_the_corrections();
   test_reset_clears_the_corrections();
   test_off_keeps_no_state();
+  test_agreeing_corrections_that_undo_an_odometry_jump_are_released();
+  test_a_steady_alias_without_a_jump_is_held();
+  test_corrections_that_do_not_undo_the_jump_are_held();
+  test_old_jumps_expire();
+  test_a_drift_is_not_a_jump();
+  test_odometry_jump_history();
+  test_a_jump_over_two_scans_counts_once();
+  test_jumps_in_steps_add_up();
+  test_reset_clears_the_jumps();
   std::printf("scan tracker tests passed\n");
   return 0;
 }

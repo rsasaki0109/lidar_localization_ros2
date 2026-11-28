@@ -230,9 +230,18 @@ Open items after v1.13.0:
   rule and the agreement release: the 15 cross-session cases started 40 of 45 runs, none
   wrong, and 5 needed a manual pose (Long_Stairs → EIL_Mask1 and EIL_Stairs, where
   every view is ambiguous); the replayed G2 starts still give 41 wrong of 889 on pairs
-  whose answers agree on the turned room or a place 1.5-2 m along it. The guards do not
-  help when the odometry itself jumps, and the agreement release does not release
-  toward an offset the odometry made. G2 `bbs3d` does not help with rooms aliased by 180
+  whose answers agree on the turned room or a place 1.5-2 m along it. By default the
+  guards still do not let go of an offset the odometry made. The opt-in odometry jump
+  release (`seed_correction_guard_odometry_jump_release_m`, quickstart
+  `--seed-correction-odometry-jump-release-m 0.3`) releases toward an odometry jump of
+  0.3 m or more between two scans; it becomes a default candidate after live re-runs
+  with its detector as committed and an explanation of the Koide 02b spread at
+  120-155 s. Even with it, a drift of the odometry while the guards hold, a jump built
+  up over several of its updates (RKO-LIO's own on the stair module), and a 1 m step
+  along the EIL_Box room, from which NDT answers aliases, wait for the guards'
+  release
+  ([docs/benchmark.md](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
+  G2 `bbs3d` does not help with rooms aliased by 180
   degrees ([docs/benchmark.md](benchmark.md#releasing-toward-the-odometry-the-agreement-release),
   [docs/benchmark.md](benchmark.md#why-tracking-slid-along-the-room-and-the-fix)).
 - **People and vehicles the map lacks.** The opt-in map-distance prefilter

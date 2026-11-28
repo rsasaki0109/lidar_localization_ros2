@@ -352,6 +352,12 @@ lidarloc_tracking lidarloc_default_tracking(void)
   t.enable_degeneracy_remapping = remapping.enable ? 1 : 0;
   t.degeneracy_remapping_weak_ratio = remapping.weak_ratio;
   t.degeneracy_remapping_min_horizontal_constraint = remapping.min_horizontal_constraint;
+  t.seed_correction_guard_odometry_jump_release_m =
+    g.seed_correction_guard_odometry_jump_release_m;
+  t.seed_correction_guard_odometry_jump_release_tolerance_m =
+    g.seed_correction_guard_odometry_jump_release_tolerance_m;
+  t.seed_correction_guard_odometry_jump_release_window_sec =
+    g.seed_correction_guard_odometry_jump_release_window_sec;
   return t;
 }
 
@@ -386,6 +392,12 @@ int lidarloc_set_tracking(lidarloc_core * core, const lidarloc_tracking * tracki
     t.seed_correction_guard_agreement_release_drift_sec;
   core->gate.seed_correction_guard_agreement_release_drift_tolerance_m =
     t.seed_correction_guard_agreement_release_drift_tolerance_m;
+  core->gate.seed_correction_guard_odometry_jump_release_m =
+    t.seed_correction_guard_odometry_jump_release_m;
+  core->gate.seed_correction_guard_odometry_jump_release_tolerance_m =
+    t.seed_correction_guard_odometry_jump_release_tolerance_m;
+  core->gate.seed_correction_guard_odometry_jump_release_window_sec =
+    t.seed_correction_guard_odometry_jump_release_window_sec;
   core->retry = lidar_localization::RecoveryRetryFromLastPoseParams{};
   core->retry.enable = t.enable_recovery_retry_from_last_pose != 0;
   core->retry.min_rejections = t.recovery_retry_from_last_pose_min_rejections;
@@ -597,6 +609,8 @@ int lidarloc_localize(
         tracker.previousDeltaMotionAt(stamp_sec, tracking.previous_delta_max_extrapolation_sec);
     }
     const Eigen::Matrix4f bridged = init_guess;
+    tracker.observeSeed(
+      bridged, stamp_sec, seed != nullptr && update->seeded_from_reacquisition == 0, core->gate);
     core->engine.setSource(source);
     init_guess = core->engine.refineSeedWithNdtInitializer(source, init_guess);
     fromMatrix(init_guess, update->seed);

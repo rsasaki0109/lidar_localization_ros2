@@ -1057,6 +1057,10 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_run_benchmark.py
   )
   add_test(
+    NAME odom_fault
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_odom_fault.py
+  )
+  add_test(
     NAME tum_trajectory_to_pose_reference_csv
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_tum_trajectory_to_pose_reference_csv.py
   )

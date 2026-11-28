@@ -14,6 +14,23 @@ void ScanTracker::reset(const Eigen::Matrix4f & pose_matrix, double stamp_sec)
   seed_correction_agreement_history.clear();
   accepted_correction_history.clear();
   last_gate_agreement_released = false;
+  odometry_jump_history.clear();
+}
+
+void ScanTracker::observeSeed(
+  const Eigen::Matrix4f & seed_matrix, double stamp_sec, bool odometry_seeded,
+  const MeasurementGateParamConfig & gate_config)
+{
+  if (
+    gate_config.seed_correction_guard_odometry_jump_release_m <= 0.0 ||
+    gate_config.seed_correction_guard_agreement_release_scans <= 0)
+  {
+    return;
+  }
+  odometry_jump_history.observe(
+    stamp_sec, seed_matrix(0, 3), seed_matrix(1, 3), odometry_seeded,
+    gate_config.seed_correction_guard_odometry_jump_release_m,
+    gate_config.seed_correction_guard_odometry_jump_release_window_sec);
 }
 
 void ScanTracker::acceptMeasurement(
@@ -44,6 +61,15 @@ void ScanTracker::acceptMeasurement(
     accepted_correction_history.add(
       stamp_sec, last_gated_correction_map_dx, last_gated_correction_map_dy,
       gate_config.seed_correction_guard_agreement_release_drift_sec);
+    if (gate_config.seed_correction_guard_odometry_jump_release_m > 0.0) {
+      odometry_jump_history.accept(
+        accepted_pose_matrix(0, 3), accepted_pose_matrix(1, 3), last_gated_correction_map_dx,
+        last_gated_correction_map_dy);
+      if (last_gate_agreement_released) {
+        // The offset is resolved; a jump before it does not count again.
+        odometry_jump_history.clearJumps();
+      }
+    }
   }
   last_gate_agreement_released = false;
 }
@@ -100,7 +126,7 @@ void ScanTracker::recordReleaseHistory(
   if (release_scans > 0) {
     const double dx = attempt.final_transformation(0, 3) - attempt.init_guess(0, 3);
     const double dy = attempt.final_transformation(1, 3) - attempt.init_guess(1, 3);
-    if (gate.status_message == kSeedCorrectionGuardAgreementReleased) {
+    if (isSeedCorrectionGuardEarlyRelease(gate.status_message)) {
       seed_correction_agreement_history.clear();
     } else if (!gate.reject_measurement) {
       if (attempt.has_converged) {
@@ -183,6 +209,20 @@ MeasurementGateDecision ScanTracker::gateDecision(
       gate_config.seed_correction_guard_agreement_release_translation_m,
       gate_config.seed_correction_guard_agreement_release_yaw_deg,
       gate_config.seed_correction_guard_agreement_release_window_sec);
+    if (gate_config.seed_correction_guard_odometry_jump_release_m > 0.0) {
+      input.odometry_jump_released =
+        std::hypot(dx, dy) > gate_config.seed_correction_guard_translation_m &&
+        odometry_jump_history.remainingNormWith(
+        gate_scan_stamp_sec, dx, dy,
+        gate_config.seed_correction_guard_odometry_jump_release_window_sec) <=
+        gate_config.seed_correction_guard_odometry_jump_release_tolerance_m &&
+        seed_correction_agreement_history.agrees(
+        gate_scan_stamp_sec, dx, dy, signedCorrectionYawDeg(attempt),
+        static_cast<std::size_t>(release_scans - 1),
+        gate_config.seed_correction_guard_agreement_release_translation_m,
+        gate_config.seed_correction_guard_agreement_release_yaw_deg,
+        gate_config.seed_correction_guard_agreement_release_window_sec);
+    }
   }
   return evaluateMeasurementGate(makeMeasurementGateParams(gate_config), input);
 }
@@ -197,8 +237,7 @@ MeasurementGateDecision ScanTracker::evaluateGate(
   last_gated_correction_map_dy = attempt.has_converged ?
     attempt.final_transformation(1, 3) - attempt.init_guess(1, 3) : 0.0;
   auto decision = gateDecision(attempt, gate_config);
-  last_gate_agreement_released =
-    decision.status_message == kSeedCorrectionGuardAgreementReleased;
+  last_gate_agreement_released = isSeedCorrectionGuardEarlyRelease(decision.status_message);
   return decision;
 }
 

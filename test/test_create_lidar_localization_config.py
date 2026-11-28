@@ -176,6 +176,31 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
             0,
         )
 
+    def test_odometry_jump_release_is_opt_in_with_the_agreement_release(self):
+        key = "seed_correction_guard_odometry_jump_release_m"
+        on = {
+            "odom_tf_prediction": True,
+            "seed_correction_agreement_release_scans": 4,
+        }
+        self.assertEqual(config_tool.make_params(args(**on))[key], 0.0)
+        self.assertEqual(
+            config_tool.make_params(
+                args(**on, seed_correction_odometry_jump_release_m=0.3)
+            )[key],
+            0.3,
+        )
+        # Without the agreement release, or without odometry seeding, it is off.
+        for off in (
+            {"odom_tf_prediction": True},
+            {"seed_correction_agreement_release_scans": 4},
+        ):
+            self.assertEqual(
+                config_tool.make_params(
+                    args(**off, seed_correction_odometry_jump_release_m=0.3)
+                )[key],
+                0.0,
+            )
+
     def test_map_distance_filter_is_opt_in(self):
         self.assertEqual(config_tool.make_params(args())["map_distance_filter_m"], 0.0)
         self.assertEqual(
