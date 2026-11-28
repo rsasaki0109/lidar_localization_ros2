@@ -55,21 +55,54 @@ design: median 0.039 m off, 0.078 by the Hessian, 0.119 with the surfaces; p99 1
 0.95. It assumes the seed is right along the direction the scan cannot see, so it is for
 an odometry seed, not for a guess.
 
-## Tracking: the sequence defeats every configuration
+## Tracking
 
-Tracked from the first cloud, the localizer lost the sequence in every configuration
-tried, with or without remapping, with an exact odometry (`SCALE` 1.0) or one 5 % long:
-RMSE 4-37 m, and which configuration did least badly changed with the guards' settings
-(without the window guard, remapping by the surfaces with the long odometry ended at 0.51
-m RMSE; with it, at 21 m). Once a cloud is accepted metres off nothing brings the pose
-back, so these runs say nothing about remapping. All of them first went more than 1 m off
-36 s in, where the sensor turns at 49 deg/s (median; 96 deg/s at p90) against 34 deg/s
-before; the replay does not deskew.
+### Without an inlier gate, every configuration lost the sequence
+
+Tracked from the first cloud with the gate's default score threshold alone, the localizer
+lost the sequence in every configuration tried, with or without remapping, with an exact
+odometry (`SCALE` 1.0) or one 5 % long: RMSE 4-37 m. All of them first went more than 1 m
+off 36 s in.
+
+The cause is not the motion (the Azure Kinect is a time-of-flight camera, so a cloud has
+no sweep to deskew) but the clouds. From 35 to 39 s they do not fit the map anywhere near
+the ground truth: placed at the ground-truth pose, the median distance of their points to
+the map is 0.45-0.58 m (0.03 m before and after) and only 8-19 % lie within 0.1 m of it;
+ICP from the ground truth finds no pose that fits either (median 0.28-0.49 m), and the
+ground truth of the neighbouring clouds fits no better, so it is not a time offset. The
+sensor sees what the map does not hold there. NDT still converged on each of those clouds
+somewhere, with a fitness under the score threshold, and the gate accepted poses up to
+1.4 m off even from a seed 2 cm from the truth (the per-scan run above).
+
+### With one, every configuration held it
+
+`replay.c` takes the gate's inlier settings from the environment: `INLIER_DISTANCE_M`
+(`inlier_ratio_distance_m`, 0.5 by default) and `MIN_INLIER_RATIO` (`min_inlier_ratio`,
+0 by default: off). With an inlier within 0.2 m and at least 60 % of them, those clouds
+are rejected and the odometry carries the pose over them. Position RMSE (max), m:
+
+| remapping | exact odometry | odometry 5 % long |
+|---|---|---|
+| without the inlier gate, any | 4-37 (lost) | 4-37 (lost) |
+| off | 0.201 (1.27) | 0.239 (1.30) |
+| by the Hessian (`weak_ratio` 0.05) | 0.085 (0.43) | 0.180 (1.31) |
+| and the map's surfaces (`min_horizontal_constraint` 0.02) | **0.080** (0.79) | **0.145** (0.97) |
+
+Every run ends within 5 cm of the truth. The gate's settings matter: at 0.2 m and 50 %
+the run without remapping lost the sequence again (2.7 m RMSE, ending 12 m off) while the
+one with remapping by the surfaces held (0.124 m); at 0.3 m and 70 % both held (0.200 and
+0.081 m).
 
 ## Conclusion
 
 On recorded data, remapping does what it did in simulation: it keeps NDT from moving a
 good seed along directions the scan does not constrain, and the map's surfaces find more
-of those directions than the Hessian alone. It stays opt-in: it trusts the seed along those
-directions, which is right for an odometry seed and wrong for a coarse guess, and this
-sequence gives no tracking result to justify turning it on by default.
+of those directions than the Hessian alone. Tracking `indoor_hard_01` it more than halves
+the error (0.20 to 0.08 m with an exact odometry, 0.24 to 0.15 m with one 5 % long).
+
+What decided whether the sequence could be tracked at all, though, is the inlier gate:
+clouds of what the map does not hold converge somewhere under the score threshold, and
+only `min_inlier_ratio` tells them apart (see the troubleshooting guide's inlier ratio).
+Remapping stays opt-in: it trusts the seed along the directions it drops, which is right
+for an odometry seed and wrong for a coarse guess, and one sequence is not enough to
+change a default.

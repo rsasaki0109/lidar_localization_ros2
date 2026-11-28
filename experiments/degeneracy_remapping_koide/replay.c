@@ -103,6 +103,11 @@ int main(int argc, char ** argv)
   config.enable_local_map_crop = 0;
   config.ndt_num_threads = 1;
   config.scan_max_range = 10.0;
+  /* INLIER_DISTANCE_M: a point within this of the map is an inlier. */
+  const char * inlier_distance = getenv("INLIER_DISTANCE_M");
+  if (inlier_distance) {
+    config.inlier_ratio_distance_m = atof(inlier_distance);
+  }
   char error[256] = {0};
   lidarloc_core * core = lidarloc_create(&config, error, sizeof(error));
   if (!core) {
@@ -126,6 +131,11 @@ int main(int argc, char ** argv)
   tracking.enable_degeneracy_remapping = remap;
   tracking.degeneracy_remapping_min_horizontal_constraint = min_hc;
   tracking.scan_period_sec = 0.2;
+  /* MIN_INLIER_RATIO: the gate rejects a scan with fewer inliers than this. */
+  const char * min_inlier = getenv("MIN_INLIER_RATIO");
+  if (min_inlier) {
+    tracking.min_inlier_ratio = atof(min_inlier);
+  }
   lidarloc_set_tracking(core, &tracking);
 
   size_t offset = 0, k = 0, accepted = 0, remapped = 0;
