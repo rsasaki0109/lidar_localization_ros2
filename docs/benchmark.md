@@ -2109,7 +2109,8 @@ The agreement release [above](#releasing-toward-the-odometry-the-agreement-relea
 lets go of an offset that accepted alignments made. It cannot let go of one the odometry
 made: when the odometry jumps, every correction back moves the pose away from the
 odometry, as an alias does. `seed_correction_guard_odometry_jump_release_m` (quickstart
-`--seed-correction-odometry-jump-release-m`; 0, off, by default everywhere) releases
+`--seed-correction-odometry-jump-release-m`; 0, off, as the node default, and 0.3 in
+quickstart with odometry prediction and the agreement release) releases
 those when the odometry's own motion shows the jump. It lives in `ScanTracker`, so the
 node and `lidarloc_localize` share it, and it needs the agreement release on (its
 agreement test is shared).
@@ -2418,7 +2419,7 @@ kind happened there; the earlier J run 3 of 01a failed in the same way.
   and without the rule ([below](#deterministic-replay-the-same-inputs-with-and-without-j))
   then found no difference at all until it releases.
 
-**Decision: still opt-in.** The live re-run with the committed detector meets two of
+**Decision: a quickstart default of 0.3 with odometry prediction.** The live re-run with the committed detector meets two of
 the three conditions for a default with odometry prediction. It made no wrong release:
 21 releases, all right, 20 of them after injected faults and one after a real RKO-LIO
 jump, and none in 37 clean, cross-session, obstacle and Koide runs. The fault
@@ -2428,10 +2429,12 @@ The third condition failed live: J runs went more than 2 m off on Koide 02b at
 120-155 s in 6 of 20 clean runs, against 1 of 24 without J on the same build. The rule
 never acted in those runs, and the same failure happens without J. The deterministic
 replay below shows that, given the same inputs, J changes nothing unless it releases,
-so the difference in how often comes from the live inputs, not from the rule. Whether
-that is enough for a default is a separate decision; until then
-`--seed-correction-odometry-jump-release-m 0.3` turns it on, with odometry prediction
-and the agreement release. Its gain is limited to jumps: injected ones, and one real
+so the difference in how often comes from the live inputs, not from the rule. The
+third condition is not met, and the Koide 02b spread is not explained; it was decided
+to make 0.3 the quickstart default anyway, as for the agreement release. Quickstart
+turns it on exactly when odometry prediction and the agreement release are on
+(`--seed-correction-odometry-jump-release-m 0` turns it off). The node parameter stays
+0. Its gain is limited to jumps: injected ones, and one real
 one. It does not cover drifts, the 1 m step from which NDT answers aliases, or a Koide
 step where the detector misses a skipped scan.
 

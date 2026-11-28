@@ -266,12 +266,14 @@ NOT_GIVEN = {
     "global_nms_radius_m": None,
     "global_consensus_near_alias_samples": None,
     "seed_correction_agreement_release_scans": None,
+    "seed_correction_odometry_jump_release_m": None,
 }
 OLD_DEFAULTS = {
     "seed_correction_window_sec": 0.0,
     "global_nms_radius_m": 3.0,
     "global_consensus_near_alias_samples": 0,
     "seed_correction_agreement_release_scans": 0,
+    "seed_correction_odometry_jump_release_m": 0.0,
 }
 
 
@@ -291,6 +293,7 @@ class TestOdometrySettings(unittest.TestCase):
                 "global_nms_radius_m": 1.5,
                 "global_consensus_near_alias_samples": 3,
                 "seed_correction_agreement_release_scans": 4,
+                "seed_correction_odometry_jump_release_m": 0.3,
             },
         )
         self.assertEqual(self.sources(settings), {MODEL.SETTING_FROM_ODOMETRY_DEFAULT})
@@ -302,6 +305,8 @@ class TestOdometrySettings(unittest.TestCase):
                 "global_consensus_near_alias_samples=3 (default with odometry "
                 "prediction)",
                 "seed_correction_agreement_release_scans=4 (default with odometry "
+                "prediction)",
+                "seed_correction_odometry_jump_release_m=0.3 (default with odometry "
                 "prediction)",
             ],
         )
@@ -336,6 +341,20 @@ class TestOdometrySettings(unittest.TestCase):
             ]
         )
         self.assertIsNone(MODEL.validate_startup_params(params))
+
+    def test_jump_release_default_needs_the_agreement_release(self):
+        jump = "seed_correction_odometry_jump_release_m"
+        settings = MODEL.resolve_odometry_settings(
+            dict(NOT_GIVEN, seed_correction_agreement_release_scans=0), True
+        )
+        self.assertEqual(settings[jump].value, 0.0)
+        self.assertEqual(settings[jump].source, MODEL.SETTING_FROM_DEFAULT)
+        # An explicit value is kept.
+        settings = MODEL.resolve_odometry_settings(
+            dict(NOT_GIVEN, seed_correction_agreement_release_scans=0, **{jump: 0.5}),
+            True,
+        )
+        self.assertEqual(settings[jump].value, 0.5)
 
 
 class TestStartupPolicy(unittest.TestCase):

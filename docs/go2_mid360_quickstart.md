@@ -148,10 +148,11 @@ Without odometry prediction they keep 3.0 m and off. quickstart prints
 the values it uses, with their source, on its `Settings:` line. Explicit flags win; the
 behaviour before these defaults is `--seed-correction-window-sec 0
 --global-nms-radius-m 3 --global-consensus-near-alias-samples 0
---seed-correction-agreement-release-scans 0`. The odometry jump release stays off
-under every setting; `--seed-correction-odometry-jump-release-m 0.3` turns it on (with
-the agreement release: the guards then also accept an agreeing correction that undoes a
-jump of the odometry itself). It stays opt-in after the live re-run: every release was right, but
+--seed-correction-agreement-release-scans 0 --seed-correction-odometry-jump-release-m 0`.
+Quickstart also turns on the odometry jump release
+(`--seed-correction-odometry-jump-release-m 0.3`) when odometry prediction and the
+agreement release are on: the guards then also accept an agreeing correction that
+undoes a jump of the odometry itself. Every release in the live re-run was right, but
 more Koide 02b runs with it went off at 120-155 s, for a reason not yet found
 ([why](benchmark.md#re-run-live-with-the-detector-as-committed)).
 

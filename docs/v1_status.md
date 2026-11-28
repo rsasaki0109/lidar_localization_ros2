@@ -231,13 +231,14 @@ Open items after v1.13.0:
   wrong, and 5 needed a manual pose (Long_Stairs → EIL_Mask1 and EIL_Stairs, where
   every view is ambiguous); the replayed G2 starts still give 41 wrong of 889 on pairs
   whose answers agree on the turned room or a place 1.5-2 m along it. By default the
-  guards still do not let go of an offset the odometry made. The opt-in odometry jump
+  guards still do not let go of an offset the odometry made. The odometry jump
   release (`seed_correction_guard_odometry_jump_release_m`, quickstart
-  `--seed-correction-odometry-jump-release-m 0.3`) releases toward an odometry jump of
-  0.3 m or more between two scans; re-run live with its detector as committed, it
-  released 21 times, all right, and never on a clean replay. It stays opt-in until the
-  Koide 02b spread at 120-155 s is explained: 6 of 20 clean runs with it went more than
-  2 m off there, against 1 of 24 without it, although it never acted in them. Even with it, a drift of the odometry while the guards hold, a jump built
+  `--seed-correction-odometry-jump-release-m`, 0.3 by default with odometry prediction
+  and the agreement release) releases toward an odometry jump of 0.3 m or more between
+  two scans; re-run live with its detector as committed, it released 21 times, all
+  right, and never on a clean replay. The Koide 02b spread at 120-155 s is not
+  explained: 6 of 20 clean runs with it went more than 2 m off there, against 1 of 24
+  without it, although it never acted in them. Even with it, a drift of the odometry while the guards hold, a jump built
   up over several of its updates (RKO-LIO's own on the stair module), and a 1 m step
   along the EIL_Box room, from which NDT answers aliases, wait for the guards'
   release

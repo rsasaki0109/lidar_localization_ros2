@@ -323,18 +323,23 @@ def detect_sim_time(typed_topics: Sequence[tuple[str, str]]) -> bool:
 # the 1.5 m radius was evaluated only together with odometry, so without it all
 # keep the values of v1.12.0. The agreement release acts on the seed correction
 # guards, which only odometry prediction turns on
-# (docs/benchmark.md#releasing-toward-the-odometry-the-agreement-release).
+# (docs/benchmark.md#releasing-toward-the-odometry-the-agreement-release). The
+# odometry jump release needs odometry prediction and the agreement release, and
+# defaults on exactly when both are on
+# (docs/benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release).
 DEFAULT_SETTINGS: dict[str, float | int] = {
     "seed_correction_window_sec": 0.0,
     "global_nms_radius_m": 3.0,
     "global_consensus_near_alias_samples": 0,
     "seed_correction_agreement_release_scans": 0,
+    "seed_correction_odometry_jump_release_m": 0.0,
 }
 ODOMETRY_DEFAULT_SETTINGS: dict[str, float | int] = {
     "seed_correction_window_sec": 2.0,
     "global_nms_radius_m": 1.5,
     "global_consensus_near_alias_samples": 3,
     "seed_correction_agreement_release_scans": 4,
+    "seed_correction_odometry_jump_release_m": 0.3,
 }
 SETTING_FROM_COMMAND_LINE = "command line"
 SETTING_FROM_ODOMETRY_DEFAULT = "default with odometry prediction"
@@ -370,6 +375,14 @@ def resolve_odometry_settings(
             resolved[name] = ResolvedSetting(given, SETTING_FROM_COMMAND_LINE)
         else:
             resolved[name] = ResolvedSetting(default, source)
+    # The odometry jump release needs the agreement release: with that at 0 its
+    # default is off too, as it has no effect.
+    jump = "seed_correction_odometry_jump_release_m"
+    if (
+        explicit.get(jump) is None
+        and resolved["seed_correction_agreement_release_scans"].value <= 0
+    ):
+        resolved[jump] = ResolvedSetting(DEFAULT_SETTINGS[jump], SETTING_FROM_DEFAULT)
     return resolved
 
 
