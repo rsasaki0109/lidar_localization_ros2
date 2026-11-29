@@ -263,8 +263,8 @@ was converted from its first 1.5 GB, not from the checked whole file.
 
 The quickstart with odometry tracks the handheld Koide run while synthetic people walk
 around the sensor. The people are not in the map and take 26-32% of the points of each
-scan. The GIF shows 12 s of the run at 1×, from 48 s to 60 s, 5-17 s after the crowd
-appears.
+scan. The GIF shows 10 s of the run at 1×, from 49 s to 59 s, 6-16 s after the crowd
+appears, from a camera that follows behind and above the sensor.
 
 **Data:** [Hard Point Cloud Localization Dataset](https://zenodo.org/records/10122133)
 (Koide et al., CC BY 4.0), sequence `outdoor_hard_02b` on `map_outdoor_hard.ply`, with
@@ -283,8 +283,10 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
    restarting the seed guards' warmup
    ([benchmark](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
    One 4-core machine, ROS 2 Jazzy.
-2. **Render:** `tools/readme_media/render_crowd_localization.py`, 720 × 405 px, 10 fps,
-   48-colour palette (ffmpeg `palettegen` / `paletteuse`), 120 frames, 12 s, 6.5 MB.
+2. **Render:** `tools/readme_media/render_crowd_localization.py` (`--view chase`, its
+   default; `--view top` draws a fixed top view), 720 × 405 px, 8 fps, 32-colour
+   palette without dithering (ffmpeg `palettegen` / `paletteuse`), 80 frames, 10 s,
+   7.1 MB. A software renderer in numpy, on the CPU.
 
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
@@ -296,8 +298,8 @@ python3 tools/readme_media/render_crowd_localization.py \
   --gt $KOIDE_ROOT/gt/traj_lidar_outdoor_hard_02.txt \
   --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
             --scenario crowd --fraction 0.25 --active 40: --seed 1" \
-  --start 48 --end 60 --speed 1 --elevation 35 --margin 4 --scan-points 5000 \
-  --map-leaf 0.25 --colors 48 \
+  --start 49 --end 59 --speed 1 --fps 8 --chase-back 11 --chase-up 5.5 --chase-ahead 5 \
+  --scan-points 8000 --map-leaf 0.35 --map-radius 30 --colors 32 \
   --caption "Koide outdoor_hard_02b (CC BY 4.0), injected crowd; quickstart, RKO-LIO odometry" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
@@ -311,16 +313,20 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   rendered scan the number of person points matched the run's log.
 - Each frame is the scan nearest to its time, drawn at `/pcl_pose` (interpolated
   linearly between two published poses). Yellow points are the real returns the
-  localizer kept, pink points the people; 5000 real returns per scan are drawn, all the
-  people's. Where the scan lands on the map, yellow lies on the map's walls and trees.
-- The map is blue-grey, darker near the ground and lighter higher up, thinned to 0.25 m,
-  without points more than 8 m above the ground.
-  The cyan line is every published pose in the window; the white dashes are the ground
-  truth. The view is fixed, fitted to the path with a 4 m margin.
+  localizer kept, pink points the people; 8000 real returns per scan are drawn, all the
+  people's. Where the scan lands on the map, yellow lies on the map's trunks and canopy.
+- The map is coloured by height over the ground (blue, teal, pale green), thinned to
+  0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
+  the camera are smaller and fade into the background.
+- The camera is 11 m behind the sensor and 5.5 m above the ground, looking at the
+  ground 5 m ahead of it, with a 70-degree field of view. It turns with the direction
+  of travel over ±1.5 s of the published path, smoothed; this is display only.
+- The cyan line is every published pose in the window; the white dashes are the ground
+  truth.
 - The error is the horizontal distance to the ground truth at the scan; the share is the
   people's share of that scan's points.
 
-**Result:** in the window, 0.06 m median and 0.15 m maximum horizontal error. The whole
+**Result:** in the window, 0.06 m median and 0.14 m maximum horizontal error. The whole
 run: 0.11 m median, 0.47 m p95, 1.49 m maximum (the maximum is at 88 s, in the
 85-89 s stretch where the clean runs reach 1.45 m too).
 

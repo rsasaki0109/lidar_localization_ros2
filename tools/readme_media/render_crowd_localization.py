@@ -3,7 +3,7 @@
 
 The GIF follows a ``tools/benchmark/run_benchmark.py --inject`` run of the
 dynamic-obstacle stress test (``tools/benchmark/suites/dynamic_obstacles.yaml``):
-the map in grey, the scan the localizer received drawn at the published pose,
+the map, the scan the localizer received drawn at the published pose,
 with the injected people in a strong colour, the estimated path against the
 dashed ground truth, and the time, the error and the crowd's share of the points.
 
@@ -14,10 +14,14 @@ arguments and the first stamp the run's injector saw (row 1 of its
 ``obstacles.csv``), and gets the clouds the localizer was given. It checks that
 the obstacle point counts match the run's ``obstacles.csv``.
 
-Display choices: the view is fixed, fitted to the published path in the window;
-map points more than ``--map-z-max`` over the ground are left out and the map is thinned to
-``--map-leaf``; scans are subsampled for drawing (every person point is kept);
-poses between two published ones are interpolated linearly.
+Display choices: ``--view chase`` (the default) is a perspective camera behind and
+above the published pose, turned with the smoothed direction of travel, drawn by a
+software renderer (points sorted by depth, sized and fogged by it, map coloured by
+height and cropped to ``--map-radius``); ``--view top`` is a fixed 3/4 view fitted
+to the published path in the window. Map points more than ``--map-z-max`` over the
+ground are left out and the map is thinned to ``--map-leaf``; scans are subsampled
+for drawing (every person point is kept); poses between two published ones are
+interpolated linearly.
 
 usage: render_crowd_localization.py --map MAP --bag BAG --topic TOPIC
            --run RUN_DIR --gt GT.tum --inject "ARGS" --start S --end S --out OUT.gif
@@ -29,7 +33,10 @@ from __future__ import annotations
 import argparse
 import math
 import shlex
+import shutil
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -158,6 +165,91 @@ def map_canvas(cam: FixedCamera, points: np.ndarray, ground_z: float) -> np.ndar
     return canvas
 
 
+class ChaseCamera:
+    """Perspective view from behind and above a moving point, looking ahead of it."""
+
+    def __init__(self, back_m: float, up_m: float, ahead_m: float, fov_deg: float):
+        self.back, self.up, self.ahead = back_m, up_m, ahead_m
+        self.focal = (W / 2) / math.tan(math.radians(fov_deg) / 2)
+        self.center = np.array([W / 2, TOP + (H - TOP - BOTTOM) / 2 - 20])
+        self.eye = np.zeros(3)
+        self.axes = np.eye(3)
+
+    def follow(self, position: np.ndarray, yaw: float, ground_z: float) -> None:
+        heading = np.array([math.cos(yaw), math.sin(yaw), 0.0])
+        self.eye = position - self.back * heading
+        self.eye[2] = ground_z + self.up
+        target = position + self.ahead * heading
+        target[2] = ground_z + 0.5
+        forward = target - self.eye
+        forward /= np.linalg.norm(forward)
+        right = np.cross(forward, [0.0, 0.0, 1.0])
+        right /= np.linalg.norm(right)
+        self.axes = np.stack([right, np.cross(right, forward), forward])
+
+    def project(self, xyz: np.ndarray):
+        """Screen pixels and depth along the view; points behind come out NaN."""
+        local = (xyz - self.eye) @ self.axes.T
+        depth = local[:, 2]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            scale = np.where(depth > 0.5, self.focal / depth, np.nan)
+        uv = np.stack([local[:, 0] * scale, -local[:, 1] * scale], axis=1) + self.center
+        return uv, depth
+
+
+# Map colour by height over the ground, low to high: deep blue, teal, pale green.
+HEIGHT_RAMP = np.array(
+    [[70, 90, 160], [50, 135, 185], [55, 185, 170], [150, 220, 150], [230, 242, 205]],
+    dtype=np.float32,
+)
+
+
+def chase_map_canvas(
+    cam: ChaseCamera, points: np.ndarray, ground_z: float, fog_m: float
+):
+    canvas = np.zeros((H * SS, W * SS, 3), dtype=np.float32)
+    canvas[:] = BG
+    uv, depth = cam.project(points)
+    ok = np.isfinite(uv).all(axis=1)
+    ok &= (uv[:, 0] > -4) & (uv[:, 0] < W + 4) & (uv[:, 1] > TOP - 4) & (uv[:, 1] < H)
+    uv, depth, z = uv[ok], depth[ok], points[ok, 2]
+    order = np.argsort(-depth)
+    uv, depth, z = uv[order], depth[order], z[order]
+    t = np.clip((z - ground_z) / 7.0, 0.0, 1.0) * (len(HEIGHT_RAMP) - 1)
+    i = np.minimum(t.astype(int), len(HEIGHT_RAMP) - 2)
+    color = HEIGHT_RAMP[i] + (HEIGHT_RAMP[i + 1] - HEIGHT_RAMP[i]) * (t - i)[:, None]
+    fog = np.clip(1.0 - (depth - 8.0) / fog_m, 0.3, 1.0)[:, None]
+    color = color * fog + np.asarray(BG, dtype=np.float32) * (1.0 - fog)
+    # Near points larger: far first, so near ones are drawn over them.
+    for lo, hi, size in ((25.0, np.inf, 2), (10.0, 25.0, 3), (-np.inf, 10.0, 4)):
+        m = (depth >= lo) & (depth < hi)
+        rgl.splat(canvas, uv[m], color[m], 0.8, size)
+    return canvas
+
+
+def front(uv: np.ndarray) -> list:
+    """Runs of consecutive projected points in front of the camera."""
+    runs, run = [], []
+    for p in uv:
+        if np.isfinite(p).all() and -200 < p[0] < W + 200 and -200 < p[1] < H + 200:
+            run.append(p)
+        elif run:
+            runs.append(np.array(run))
+            run = []
+    if run:
+        runs.append(np.array(run))
+    return [r for r in runs if len(r) > 1]
+
+
+def heading_at(traj: np.ndarray, t: float, span: float = 1.5) -> float | None:
+    """Direction of travel around t, from the positions span seconds either side."""
+    a, b = rgl.pose_at(traj, t - span)[:2, 3], rgl.pose_at(traj, t + span)[:2, 3]
+    d = b - a
+    if np.hypot(*d) < 0.3:
+        return None
+    return math.atan2(d[1], d[0])
+
+
 def build(args) -> list:
     t0 = rgl.bag_start(args.bag)
     est = np.loadtxt(args.run / "est.tum", ndmin=2)
@@ -178,12 +270,17 @@ def build(args) -> list:
 
     gt_win = gt[(gt[:, 0] >= t_from) & (gt[:, 0] <= t_to)]
     est_win = est[(est[:, 0] >= t_from) & (est[:, 0] <= t_to)]
-    cam = FixedCamera(est_win[:, 1:4], args.margin, args.azimuth, args.elevation)
     ground_z = float(np.median(gt_win[:, 3])) - injector.sensor_height
-    box = np.all((map_pts >= cam.lo - 40.0) & (map_pts <= cam.hi + 40.0), axis=1)
-    local = map_pts[box]
-    local = local[local[:, 2] < ground_z + args.map_z_max]
-    base = map_canvas(cam, local, ground_z)
+    if args.view == "top":
+        cam = FixedCamera(est_win[:, 1:4], args.margin, args.azimuth, args.elevation)
+        box = np.all((map_pts >= cam.lo - 40.0) & (map_pts <= cam.hi + 40.0), axis=1)
+        local = map_pts[box]
+        local = local[local[:, 2] < ground_z + args.map_z_max]
+        base = map_canvas(cam, local, ground_z)
+    else:
+        cam = ChaseCamera(args.chase_back, args.chase_up, args.chase_ahead, args.fov)
+        near = map_pts[map_pts[:, 2] < ground_z + args.map_z_max]
+        yaw = None
     rng = np.random.default_rng(0)
     frames, mismatched, errors, shares = [], 0, [], []
     frame_times = np.arange(t_from, t_to, args.speed / args.fps)
@@ -211,24 +308,38 @@ def build(args) -> list:
         err = float(np.linalg.norm(pose[:2, 3] - truth[:2, 3]))
         errors.append(err)
         shares.append(share)
-        canvas = base.copy()
+        if args.view == "top":
+            canvas = base.copy()
+        else:
+            # The view follows the smoothed direction of travel (display only).
+            target = heading_at(est, stamp)
+            if yaw is None:
+                yaw = target if target is not None else 0.0
+            elif target is not None:
+                yaw += 0.1 * math.remainder(target - yaw, 2 * math.pi)
+            cam.follow(pose[:3, 3], yaw, ground_z)
+            crop = np.hypot(*(near[:, :2] - pose[:2, 3]).T) < args.map_radius
+            canvas = chase_map_canvas(cam, near[crop], ground_z, args.fog)
         world = kept @ pose[:3, :3].T + pose[:3, 3]
-        rgl.splat(canvas, cam.project(world)[0], SCAN, 0.95, 3)
+        uv = cam.project(world)[0]
+        rgl.splat(canvas, uv[np.isfinite(uv).all(axis=1)], SCAN, 0.95, args.scan_size)
         if len(crowd):
             people = crowd @ pose[:3, :3].T + pose[:3, 3]
-            rgl.splat(canvas, cam.project(people)[0], CROWD, 0.95, 3)
+            uv = cam.project(people)[0]
+            rgl.splat(canvas, uv[np.isfinite(uv).all(axis=1)], CROWD, 0.95, 3)
         img = rgl.to_image(canvas)
         draw = ImageDraw.Draw(img)
         e = est_win[est_win[:, 0] <= stamp]
-        if len(e) > 1:
-            draw.line([tuple(p) for p in cam.project(e[:, 1:4])[0]], fill=EST, width=3)
+        for run in front(cam.project(e[:, 1:4])[0]):
+            draw.line([tuple(p) for p in run], fill=EST, width=3)
         g = gt_win[gt_win[:, 0] <= stamp]
-        if len(g) > 1:
-            rgl.dashed(
-                draw, cam.project(g[::2, 1:4])[0], GT_COLOR, dash=5, gap=4, width=1
-            )
+        for run in front(cam.project(g[::2, 1:4])[0]):
+            rgl.dashed(draw, run, GT_COLOR, dash=5, gap=4, width=1)
         u, v = cam.project(pose[None, :3, 3])[0][0]
-        draw.ellipse([u - 5, v - 5, u + 5, v + 5], outline=(0, 0, 0), fill=EST, width=1)
+        if math.isfinite(u) and math.isfinite(v):
+            draw.ellipse(
+                [u - 5, v - 5, u + 5, v + 5], outline=(0, 0, 0), fill=EST, width=1
+            )
         rgl.bars(
             draw,
             args.title,
@@ -243,6 +354,7 @@ def build(args) -> list:
             anchor="ra",
         )
         legend_y = H - BOTTOM - 22
+        map_legend = MAP_HIGH if args.view == "top" else HEIGHT_RAMP[2]
         rgl.label(
             draw, (12, legend_y), "people", color=tuple(int(c) for c in CROWD), size=12
         )
@@ -252,7 +364,11 @@ def build(args) -> list:
         rgl.label(draw, (114, legend_y), "estimate", color=EST, size=12)
         rgl.label(draw, (184, legend_y), "truth (dashed)", color=GT_COLOR, size=12)
         rgl.label(
-            draw, (290, legend_y), "map", color=tuple(int(c) for c in MAP_HIGH), size=12
+            draw,
+            (290, legend_y),
+            "map",
+            color=tuple(int(c) for c in map_legend),
+            size=12,
         )
         frames.append(img)
     print(
@@ -262,6 +378,31 @@ def build(args) -> list:
         file=sys.stderr,
     )
     return frames
+
+
+def encode(frames, out: Path, colors: int, fps: int, dither: str) -> None:
+    """GIF through ffmpeg's palettegen / paletteuse (as render_global_localization)."""
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        for i, img in enumerate(frames):
+            img.save(tmp / f"f{i:04d}.png")
+        src = ["-framerate", str(fps), "-i", str(tmp / "f%04d.png")]
+        palette = tmp / "palette.png"
+        ff = ["ffmpeg", "-v", "error", "-y"]
+        subprocess.run(
+            [*ff, *src, "-vf", f"palettegen=max_colors={colors}", str(palette)],
+            check=True,
+        )
+        use = "paletteuse=dither=" + (
+            "bayer:bayer_scale=4" if dither == "bayer" else "none"
+        )
+        use += ":diff_mode=rectangle"
+        subprocess.run(
+            [*ff, *src, "-i", str(palette), "-lavfi", use, "-loop", "0", str(out)],
+            check=True,
+        )
+    finally:
+        shutil.rmtree(tmp)
 
 
 def main(argv=None) -> int:
@@ -279,7 +420,15 @@ def main(argv=None) -> int:
     ap.add_argument("--caption", default="")
     ap.add_argument("--speed", type=float, default=2.0, help="run s per GIF s")
     ap.add_argument("--fps", type=int, default=10)
-    ap.add_argument("--margin", type=float, default=6.0, help="view margin, m")
+    ap.add_argument("--view", choices=("chase", "top"), default="chase")
+    ap.add_argument("--chase-back", type=float, default=10.0, help="m behind")
+    ap.add_argument("--chase-up", type=float, default=5.0, help="m above the ground")
+    ap.add_argument("--chase-ahead", type=float, default=4.0, help="look-at, m ahead")
+    ap.add_argument("--fov", type=float, default=70.0, help="horizontal, degrees")
+    ap.add_argument("--map-radius", type=float, default=35.0, help="chase map crop, m")
+    ap.add_argument("--fog", type=float, default=35.0, help="chase fog depth, m")
+    ap.add_argument("--scan-size", type=int, default=3, help="scan point size")
+    ap.add_argument("--margin", type=float, default=6.0, help="top view margin, m")
     ap.add_argument("--azimuth", type=float, default=-90.0)
     ap.add_argument("--elevation", type=float, default=35.0)
     ap.add_argument("--map-leaf", type=float, default=0.2)
@@ -287,6 +436,7 @@ def main(argv=None) -> int:
     ap.add_argument("--scan-range", type=float, default=40.0)
     ap.add_argument("--scan-points", type=int, default=9000)
     ap.add_argument("--colors", type=int, default=128)
+    ap.add_argument("--dither", choices=("bayer", "none"), default="none")
     ap.add_argument("--stills", default="", help="frame numbers to save as PNG")
     args = ap.parse_args(argv)
 
@@ -294,8 +444,7 @@ def main(argv=None) -> int:
     for index in filter(None, args.stills.split(",")):
         if int(index) < len(frames):
             frames[int(index)].save(args.out.with_name(f"{args.out.stem}_{index}.png"))
-    rgl.FPS = args.fps
-    rgl.encode(frames, args.out, args.colors)
+    encode(frames, args.out, args.colors, args.fps, args.dither)
     size = args.out.stat().st_size / 1e6
     print(
         f"{args.out}: {len(frames)} frames, {len(frames) / args.fps:.1f} s, {size:.1f} MB",
