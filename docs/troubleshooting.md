@@ -294,7 +294,7 @@ scored 0.35-0.38, 0.89-0.90 and 0.55 m 3D RMSE, against 0.45-0.47, 0.93-0.97 and
 
 ## Symptom: Tracking Is Lost Among People and Vehicles (Dynamic Obstacles)
 
-People, cars and trucks that are not in the map reach the localizer in three ways
+People, cars and trucks that are not in the map reach the localizer in these ways
 ([benchmark: dynamic obstacles](benchmark.md#dynamic-obstacles)):
 
 - **The inlier-ratio gate rejects good alignments.** With `min_inlier_ratio`, the
@@ -315,6 +315,12 @@ People, cars and trucks that are not in the map reach the localizer in three way
   a small room, which searches from its own plane up (`--global-z-min 0`) and sees
   almost nothing above people, started in 1 of 6 runs at 11-15% and none above
   ([benchmark](benchmark.md#g2-startup-among-obstacles)).
+- **A slow scan disarmed the seed guards (fixed).** With odometry, a scan among people
+  can take 1-2 s to align. The node used to count the scans it dropped meanwhile as an
+  odometry gap and restart the guards' warmup; the dragged alignments after it then
+  went through. On Koide 02b with a crowd on 29% of the points this lost every run. A
+  gap the localizer makes itself no longer counts
+  ([below](#symptom-pose-jumps-along-a-corridor-like-axis)).
 
 **What helps while tracking: the map-distance prefilter.** It aligns only the scan
 points within `map_distance_filter_m` of the map at the predicted pose, so the
@@ -631,6 +637,17 @@ looks good; previous-delta prediction then extrapolates the jump.
   sensor that tilted since the query scan does not start tilted. A trusted fix that is in fact off is corrected only at
   the guards' release (30 rejections, about 3 s at 10 Hz)
   ([benchmark.md](benchmark.md#eil_stairs--eil_box-a-right-start-pulled-onto-the-turned-room-and-the-fix)).
+- with odometry prediction, the warmup also starts over when two scans seeded by the
+  odometry are more than 1 s apart: the odometry may have stalled or jumped in between.
+  The node then logs `odometry seed gap of ... s (the localizer waited ... s for this
+  scan): the seed correction guards warm up again`. A gap the localizer makes itself
+  does not count. When one scan takes it 1-2 s to align (among people or vehicles the
+  map lacks), it drops the scans that come in meanwhile and takes the next one at once;
+  the odometry has no gap there. Only a wait of more than 1 s for the scan, or a scan in
+  between without an odometry seed, restarts the warmup. Before this, a slow scan in a
+  crowd disarmed the guards, and the dragged alignments after it (0.4-2.7 m each) kept
+  them disarmed until the track was lost
+  ([benchmark.md](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 - with external odometry, also enable `enable_seed_correction_window_guard` (quickstart:
   `--seed-correction-window-sec 2`) when the slide happens over several scans, each one
   within the guard: it rejects a scan when the corrections accepted within

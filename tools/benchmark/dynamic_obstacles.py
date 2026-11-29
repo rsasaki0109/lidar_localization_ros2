@@ -12,6 +12,11 @@ Obstacles are boxes standing on the ground:
 
   pedestrian 0.5 x 0.5 x 1.7 m, car 4.5 x 1.8 x 1.5 m, truck or bus 10 x 2.5 x 3 m
 
+With ``--person-shape human`` a pedestrian is a body of boxes instead: two legs, a
+torso, shoulders, two arms and a head, 1.6-1.8 m tall and 0.9-1.1 times as wide (from
+the seed), legs and arms swinging in step with its walk (standing people do not
+swing). It is cast and sampled like a box; a ray stops at the nearest part.
+
 They are placed in the ground-truth (= map) frame from the ground-truth trajectory, and
 rendered by ray casting from the sensor:
   * every real point whose ray hits an obstacle before it is removed (occlusion);
@@ -42,6 +47,7 @@ filter of ``--count-leaf`` (the localizer's), the obstacles shown and the time t
 usage: dynamic_obstacles.py --input T_raw --output T --gt GT.tum --scenario S
                             [--fraction F] [--seed N] [--pattern P] [--map MAP]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
+                            [--person-shape box|human]
 """
 
 from __future__ import annotations
@@ -79,6 +85,11 @@ class Obstacle:
     y: float
     ground_z: float
     yaw: float
+    # A pedestrian's body for --person-shape human (the box ignores them): height,
+    # width scale, and the walking phase in radians (None: standing still).
+    stature: float = 1.7
+    build: float = 1.0
+    stride: float | None = None
 
     @property
     def size(self) -> tuple[float, float, float]:
@@ -173,6 +184,17 @@ def _episode(seed, salt, index, stamp, start, length):
     ), start + phase + episode * length
 
 
+def _body(seed: int, salt: int, index: int) -> tuple[float, float]:
+    """(stature, build) of pedestrian INDEX, from its own stream: drawing them does
+    not change any placement."""
+    rng = _rng(seed, 7, salt, index)
+    return float(rng.uniform(1.6, 1.8)), float(rng.uniform(0.9, 1.1))
+
+
+# A full walking cycle (two steps) covers this distance.
+STRIDE_CYCLE_M = 1.4
+
+
 def scenario_obstacles(
     scenario: str,
     stamp: float,
@@ -196,6 +218,7 @@ def scenario_obstacles(
             walk = rng.uniform(-math.pi, math.pi)
             speed = rng.uniform(0.5, 1.5)
             dt = stamp - (spawn + 0.5 * length)
+            stature, build = _body(seed, 1, i)
             out.append(
                 Obstacle(
                     "pedestrian",
@@ -207,6 +230,9 @@ def scenario_obstacles(
                     + speed * dt * math.sin(walk),
                     centre[2],
                     walk,
+                    stature,
+                    build,
+                    2.0 * math.pi * speed * (stamp - spawn) / STRIDE_CYCLE_M,
                 )
             )
         return out
@@ -307,6 +333,7 @@ def scenario_obstacles(
                     base[1] + s * ahead + c * lateral,
                     base[2],
                     yaw,
+                    *_body(seed, 4, i),
                 )
             )
         return out
@@ -329,6 +356,7 @@ def scenario_obstacles(
                     base[1] + radius * math.sin(bearing),
                     base[2],
                     rng.uniform(-math.pi, math.pi),
+                    *_body(seed, 5, i),
                 )
             )
         return out
@@ -432,6 +460,118 @@ def box_in_sensor(obstacle: Obstacle, rotation: np.ndarray, position: np.ndarray
         rotation.T @ yaw,
         np.array([length / 2, width / 2, height / 2]),
     )
+
+
+@dataclass(frozen=True)
+class Compound:
+    """A body made of boxes: rays stop at the nearest part; BOUND (a box holding every
+    part) gives the azimuth span and reach used to cast them."""
+
+    bound: tuple
+    parts: tuple
+
+
+# Leg and arm swing at full stride, radians.
+SWING_RAD = math.radians(25.0)
+
+
+def human_parts(obstacle: Obstacle) -> list[tuple[np.ndarray, np.ndarray, np.ndarray]]:
+    """(centre, rotation, half extents) of each body part in the person's frame (x
+    along the walk, z up from the ground): two legs, a torso, shoulders, two arms and
+    a head. Legs and arms swing in opposite phase while walking."""
+    h, w = obstacle.stature, obstacle.build
+    swing = 0.0 if obstacle.stride is None else SWING_RAD * math.sin(obstacle.stride)
+    leg, torso, neck, head = 0.48 * h, 0.30 * h, 0.04 * h, 0.13 * h
+    arm = 0.34 * h
+    shoulder_z = leg + torso
+
+    def pitched(pivot, angle, length, half_xy):
+        c, s = math.cos(angle), math.sin(angle)
+        rot = np.array([[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]])
+        centre = np.asarray(pivot) + rot @ np.array([0.0, 0.0, -length / 2])
+        return centre, rot, np.array([half_xy[0], half_xy[1], length / 2])
+
+    hip_y, arm_y = 0.10 * w, 0.24 * w
+    parts = [
+        pitched([0.0, hip_y, leg], swing, leg, (0.08, 0.08)),
+        pitched([0.0, -hip_y, leg], -swing, leg, (0.08, 0.08)),
+        (
+            np.array([0.0, 0.0, leg + torso / 2]),
+            np.eye(3),
+            np.array([0.12, 0.19 * w, torso / 2]),
+        ),
+        (
+            np.array([0.0, 0.0, shoulder_z - 0.04]),
+            np.eye(3),
+            np.array([0.11, 0.23 * w, 0.05]),
+        ),
+        pitched([0.0, arm_y, shoulder_z - 0.02], -swing, arm, (0.05, 0.05)),
+        pitched([0.0, -arm_y, shoulder_z - 0.02], swing, arm, (0.05, 0.05)),
+        (
+            np.array([0.0, 0.0, shoulder_z + neck + head / 2]),
+            np.eye(3),
+            np.array([0.10, 0.08, head / 2]),
+        ),
+    ]
+    return parts
+
+
+def human_in_sensor(obstacle: Obstacle, rotation: np.ndarray, position: np.ndarray):
+    """The person as a Compound of boxes in the sensor frame."""
+    c, s = math.cos(obstacle.yaw), math.sin(obstacle.yaw)
+    yaw = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+    base = np.array([obstacle.x, obstacle.y, obstacle.ground_z])
+    parts = tuple(
+        (rotation.T @ (base + yaw @ centre - position), rotation.T @ yaw @ rot, half)
+        for centre, rot, half in human_parts(obstacle)
+    )
+    h = obstacle.stature
+    bound = (
+        rotation.T @ (base + np.array([0.0, 0.0, h / 2]) - position),
+        rotation.T @ yaw,
+        np.array([0.45, 0.42, h / 2 + 0.05]),
+    )
+    return Compound(bound, parts)
+
+
+def obstacle_in_sensor(
+    obstacle: Obstacle, rotation: np.ndarray, position: np.ndarray, person_shape="box"
+):
+    """A box, or with PERSON_SHAPE "human" a pedestrian's body, in the sensor frame."""
+    if obstacle.kind == "pedestrian" and person_shape == "human":
+        return human_in_sensor(obstacle, rotation, position)
+    return box_in_sensor(obstacle, rotation, position)
+
+
+def bound_of(shape):
+    return shape.bound if isinstance(shape, Compound) else shape
+
+
+def shape_distance(dirs: np.ndarray, shape) -> np.ndarray:
+    """Distance along each unit ray to a box or the nearest part of a Compound."""
+    if not isinstance(shape, Compound):
+        return ray_box_distance(dirs, shape)
+    t = np.full(len(dirs), np.inf, dtype=np.float32)
+    # Only the rays that reach the bound can reach a part.
+    hit = np.flatnonzero(np.isfinite(ray_box_distance(dirs, shape.bound)))
+    if len(hit):
+        # Every part at once: one product gives the rays in each part's frame.
+        rotations = np.concatenate([p[1] for p in shape.parts], axis=1)  # (3, 3P)
+        n_parts = len(shape.parts)
+        d = (dirs[hit].astype(np.float32) @ rotations.astype(np.float32)).reshape(
+            len(hit), n_parts, 3
+        )
+        d[np.abs(d) < 1e-9] = 1e-9
+        o = -np.stack([p[0] @ p[1] for p in shape.parts]).astype(np.float32)
+        half = np.stack([p[2] for p in shape.parts]).astype(np.float32)
+        inv = 1.0 / d
+        t1, t2 = (-half - o) * inv, (half - o) * inv
+        lo, hi = np.minimum(t1, t2), np.maximum(t1, t2)
+        near = np.maximum(np.maximum(lo[..., 0], lo[..., 1]), lo[..., 2])
+        far = np.minimum(np.minimum(hi[..., 0], hi[..., 1]), hi[..., 2])
+        dist = np.where((far >= near) & (near > 0.0), near, np.inf)
+        t[hit] = dist.min(axis=1)
+    return t
 
 
 def ray_box_distance(dirs: np.ndarray, box) -> np.ndarray:
@@ -635,13 +775,13 @@ def render(
         dirs = xyz / ranges[:, None]
     azimuth = np.arctan2(xyz[:, 1], xyz[:, 0])
     elevation = np.arcsin(np.clip(np.nan_to_num(dirs[:, 2]), -1.0, 1.0))
-    windows = [azimuth_window(box) for box in boxes]
-    reaches = [box_reach(box) for box in boxes]
+    windows = [azimuth_window(bound_of(box)) for box in boxes]
+    reaches = [box_reach(bound_of(box)) for box in boxes]
     # Each box's own rays, half the leaf apart at its centre or half its far side,
     # whichever is farther: its surface is thinned to that leaf anyway.
     ray_sets, owners = [], []
     for j, (box, window, reach) in enumerate(zip(boxes, windows, reaches)):
-        typical = max(float(np.linalg.norm(box[0])), 0.5 * reach[1])
+        typical = max(float(np.linalg.norm(bound_of(box)[0])), 0.5 * reach[1])
         spacing = 0.5 * obstacle_leaf / typical if obstacle_leaf > 0.0 else 0.0
         rays_j = pattern.rays(window, rng, len(xyz), spacing, (reach[2], reach[3]))
         ray_sets.append(rays_j)
@@ -689,12 +829,12 @@ def render(
         idx = real_index.select(window)
         idx = idx[valid[idx] & (ranges[idx] > near)]
         idx = idx[(elevation[idx] >= bottom) & (elevation[idx] <= top)]
-        t = ray_box_distance(dirs[idx], box) if len(idx) else np.zeros(0)
+        t = shape_distance(dirs[idx], box) if len(idx) else np.zeros(0)
         idx, t = idx[np.isfinite(t)], t[np.isfinite(t)]
         # Every ray, of this box or another, that this box may catch.
         ridx = ray_index.select(window)
         ridx = ridx[(ray_el[ridx] >= bottom) & (ray_el[ridx] <= top)]
-        rt = ray_box_distance(rays[ridx], box) if len(ridx) else np.zeros(0)
+        rt = shape_distance(rays[ridx], box) if len(ridx) else np.zeros(0)
         return (idx, t), (ridx[np.isfinite(rt)], rt[np.isfinite(rt)])
 
     real_hit = np.full(len(xyz), np.inf)
@@ -887,7 +1027,8 @@ class Injector:
             if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
             and placement_ok(o, position[:2], self.occupancy)
         ]
-        boxes = [box_in_sensor(o, rotation, position) for o in obstacles]
+        shape = getattr(self.args, "person_shape", "box")
+        boxes = [obstacle_in_sensor(o, rotation, position, shape) for o in obstacles]
         rng = _rng(self.args.seed, 99, round(stamp * 1000))
         rendered = render(
             xyz,
@@ -913,6 +1054,13 @@ def parse_args(argv=None):
     parser.add_argument("--scenario", required=True, choices=SCENARIOS)
     parser.add_argument("--fraction", type=float, help="obstacle share of the points")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--person-shape",
+        choices=("box", "human"),
+        default="box",
+        help="pedestrians as 0.5 x 0.5 x 1.7 m boxes (the default), or as a body: "
+        "legs, torso, shoulders, arms and head, 1.6-1.8 m tall, walking",
+    )
     parser.add_argument("--pattern", default="rings:-25:15:128:0.2")
     parser.add_argument("--obstacle-leaf", type=float, default=0.0)
     parser.add_argument("--count-leaf", type=float, default=0.0)

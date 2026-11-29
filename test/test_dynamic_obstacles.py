@@ -286,3 +286,72 @@ def test_injector_passes_scans_outside_the_trajectory_and_window():
     assert injector.process(107.0, xyz) == (None, [])
     rendered, obstacles = injector.process(110.0, xyz)
     assert rendered is not None and rendered.shown == len(obstacles) > 0
+
+
+def _person(x=5.0, stride=None):
+    return dyn.Obstacle("pedestrian", x, 0.0, 0.0, 0.0, 1.7, 1.0, stride)
+
+
+def test_human_body_is_hit_where_a_person_is_and_not_between_the_legs():
+    sensor = np.array([0.0, 0.0, 1.0])
+    body = dyn.human_in_sensor(_person(), np.eye(3), sensor)
+    box = dyn.box_in_sensor(_person(), np.eye(3), sensor)
+
+    def toward(z):
+        d = np.array([[5.0, 0.0, z - 1.0]])
+        return d / np.linalg.norm(d, axis=1)[:, None]
+
+    # The torso at 1.1 m and the head at 1.55 m face the sensor 0.1-0.12 m before x = 5.
+    for z in (1.1, 1.55):
+        t = dyn.shape_distance(toward(z), body)[0]
+        assert np.isfinite(t) and 4.8 < t * toward(z)[0, 0] < 5.0
+    # Between the legs at 0.3 m a box is hit and the body is not; nor is 1.85 m.
+    assert np.isfinite(dyn.shape_distance(toward(0.3), box)[0])
+    assert np.isinf(dyn.shape_distance(toward(0.3), body)[0])
+    assert np.isinf(dyn.shape_distance(toward(1.85), body)[0])
+
+
+def test_human_parts_stay_in_the_bound_while_walking():
+    signs = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)])
+    for stride in (None, 0.0, math.pi / 2, -math.pi / 2):
+        body = dyn.human_in_sensor(_person(stride=stride), np.eye(3), np.zeros(3))
+        centre, rotation, half = body.bound
+        for c, r, h in body.parts:
+            corners = c + (signs * h) @ r.T
+            local = (corners - centre) @ rotation
+            assert (np.abs(local) <= half + 1e-6).all()
+    # The legs swing when walking.
+    standing = dyn.human_parts(_person())
+    walking = dyn.human_parts(_person(stride=math.pi / 2))
+    assert not np.allclose(standing[0][0], walking[0][0])
+
+
+def test_crowd_bodies_are_seeded_and_do_not_move_the_crowd():
+    traj = _straight_trajectory()
+    a = dyn.scenario_obstacles("crowd", 105.0, traj, 3, 1.0, count=20)
+    b = dyn.scenario_obstacles("crowd", 105.0, traj, 3, 1.0, count=20)
+    assert a == b
+    assert all(1.6 <= o.stature <= 1.8 and 0.9 <= o.build <= 1.1 for o in a)
+    assert all(o.stride is not None for o in a)
+    assert len({o.stature for o in a}) > 1
+
+
+def test_render_samples_a_human_body_with_fewer_points_than_its_box():
+    xyz = _ring_scan()
+    pattern = dyn.RayPattern.parse("rings:-15:15:31:1")
+    person = dyn.Obstacle("pedestrian", 0.0, 4.0, -1.0, 0.0, 1.7, 1.0, 0.3)
+    counts = []
+    for shape in ("box", "human"):
+        body = dyn.obstacle_in_sensor(person, np.eye(3), np.zeros(3), shape)
+        rendered = dyn.render(
+            xyz, [body], pattern, np.random.default_rng(0), None, 0.0, 0.5, 100.0
+        )
+        assert len(rendered.obstacle_points) > 0
+        assert not rendered.keep.all()
+        counts.append(len(rendered.obstacle_points))
+    assert counts[1] < counts[0]
+    # Vehicles keep their box.
+    car = dyn.Obstacle("car", 10.0, 0.0, 0.0, 0.0)
+    assert not isinstance(
+        dyn.obstacle_in_sensor(car, np.eye(3), np.zeros(3), "human"), dyn.Compound
+    )

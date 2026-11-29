@@ -1498,6 +1498,8 @@ map-distance prefilter that fixes the tracking failures
 Measured 2026-11-26 on `main` at `2ad59eb` and on this change, Jazzy, 4 vCPUs, one run
 per cell; the G2 startups [below](#g2-startup-among-obstacles) later that day, 3 seeds
 per cell.
+Re-measured on 2026-11-29 with the quickstart defaults of then, and a fix for the Koide
+crowd losses ([below](#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
 The Koide runs of the first measurement placed every obstacle 1.2 m too high: the
 injector took the sensor height from the scan, and the upright MID-360 1.3 m up sees no
@@ -1526,6 +1528,9 @@ margin but no accuracy. The stress test below goes further.
 boxes into the replayed scans online: pedestrians (0.5 x 0.5 x 1.7 m), cars
 (4.5 x 1.8 x 1.5 m) and trucks or buses (10 x 2.5 x 3 m). The bag plays the cloud as
 `TOPIC_raw`; the injector republishes it as `TOPIC`, so no rewritten bag is kept.
+With `--person-shape human` (added 2026-11-29; the default stays `box`, so the numbers
+here repeat) a pedestrian is a body of boxes: legs, torso, shoulders, arms and head,
+1.6-1.8 m tall, legs and arms swinging as it walks. It is cast and sampled like a box.
 
 - **Placement** comes from the ground truth and depends only on the seed, the scenario and
   the time. With `--map`, obstacles that cut map structure (walls) are skipped.
@@ -1610,8 +1615,8 @@ quickstart `--map-distance-filter-m 0.5`.
 |---|---|---|
 | 0 | 0.026 / 0.11 / 0.36, 0.97 | 0.026 / 0.09 / 0.23, 0.97 |
 | 0.28 | 0.031 / 0.15 / 0.63, 0.94 | 0.028 / 0.09 / 0.54, 0.93 |
-| 0.43 | 0.040 / 0.14 / 0.54, 0.91 | 0.038 / 0.11 / 0.26, 0.92 |
-| 0.50 | 0.084 / **0.71** / 1.15, 0.80 | 0.054 / 0.27 / 0.44, 0.85 |
+| 0.43 (main superseded: [re-measured 2026-11-29](#re-measured-with-the-quickstart-defaults-of-2026-11-29)) | 0.040 / 0.14 / 0.54, 0.91 | 0.038 / 0.11 / 0.26, 0.92 |
+| 0.50 (main superseded: [re-measured 2026-11-29](#re-measured-with-the-quickstart-defaults-of-2026-11-29)) | 0.084 / **0.71** / 1.15, 0.80 | 0.054 / 0.27 / 0.44, 0.85 |
 
 With odometry and its guards, the Go2 tracks through crowds up to about 40% without the
 filter; at 50% the error triples, and the filter takes it back to 0.27 m at p95.
@@ -1623,22 +1628,141 @@ filter; at 50% the error triples, and the filter takes it back to 0.27 m at p95.
 | none | 0.082 / 0.33 / 1.45 m, >1 m 0.008 | 0.082 / 0.30 / 1.45 m, >1 m 0.007 |
 | from the first scan, 0.28 and 0.43, obstacles 1.2 m too high | **not initialized** (ambiguous) | - |
 | from the first scan, on the ground (3 seeds) | 0.29: 3 of 3 started; 0.43: 2 of 3 ([below](#g2-startup-among-obstacles)) | - |
-| after 40 s, 0.28 | **lost: drifts from 105 s, 24 m median, 144 m max, 63% > 1 m** | 0.120 / 1.86 / 1.94 m, 7% > 1 m |
-| after 40 s, 0.43 | **lost: 19 m median, 96 m max, 63% > 1 m** | **lost: 22 m median, 65 m max, 67% > 1 m** |
+| after 40 s, 0.28 (superseded: [re-measured 2026-11-29](#re-measured-with-the-quickstart-defaults-of-2026-11-29)) | **lost: drifts from 105 s, 24 m median, 144 m max, 63% > 1 m** | 0.120 / 1.86 / 1.94 m, 7% > 1 m |
+| after 40 s, 0.43 (superseded: [re-measured 2026-11-29](#re-measured-with-the-quickstart-defaults-of-2026-11-29)) | **lost: 19 m median, 96 m max, 63% > 1 m** | **lost: 22 m median, 65 m max, 67% > 1 m** |
 
 (median / p95 / max horizontal error.) On main the crowd dragged the accepted alignments
 until the pose had slid off the campus, while the odometry carried the wrong pose on.
 The "after 40 s" rows had the obstacles 1.2 m too high. Re-measured at 0.29 with them on
 the ground (seed 1): main lost the track again (17 m median, 50 m p95, 53 m max, 68%
 > 1 m); the filter at 0.5 m kept it (0.17 / 0.69 / 2.68 m, 3% > 1 m). The 0.43 row was
-not re-measured.
+not re-measured then. Both were re-measured on the ground with 3 seeds on 2026-11-29
+([below](#re-measured-with-the-quickstart-defaults-of-2026-11-29)): every `main` run was
+lost, and the loss was not drag alone. A slow scan restarted the guards' warmup and let
+the dragged alignments through.
+
+### Re-measured with the quickstart defaults of 2026-11-29
+
+Measured 2026-11-29 on `main` at `ab9fa99`, Jazzy, 4 vCPUs, replay at 1x, RKO-LIO
+odometry on the clean cloud, `dynamic_obstacles.yaml` with the obstacles on the map's
+ground. Quickstart ran with its defaults and no extra flags. With odometry prediction
+these are now the agreement release (4 scans), the odometry jump release (0.3 m) and the
+startup that moves a global fix to now in 3D. The map-distance prefilter is still off by
+default (`--map-distance-filter-m` defaults to 0), so "main" below is the main column of
+the tables above. "This change" is the fix [below](#a-slow-scan-restarted-the-guards-warmup)
+(branch `fix/dynamic-obstacles-busy-gap`). Obstacles from 20 s (Go2) or 40 s (Koide),
+seeds 1-3; the share is the mean over the scans with obstacles. Median / p95 / max
+horizontal error in m.
+
+![Tracking in a crowd on 29% of the points, Koide outdoor_hard_02b](../images/readme/localization_crowd_koide_outdoor_hard_02b.gif)
+
+*Koide `outdoor_hard_02b` (CC BY 4.0) with injected human-shaped people
+(`--person-shape human`) on 26-32% of the points, 44-54 s of seed 2 on this change, seen
+from behind the sensor: 0.08 m median error in the clip, 0.10 / 0.80 / 1.50 m over the run
+([how it was made](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)).*
+
+| scenario | share | before | main `ab9fa99` | this change |
+|---|---|---|---|---|
+| Koide, crowd | 0.29 | 2026-11-27: 3 of 3 lost (A and G) | **3 of 3 lost**: 11-42 m median | 2 of 3 tracked: 0.11 / 0.47-1.04 / 1.49-1.55; seed 2 off (4.6 m median, 15 m max) |
+| Koide, crowd | 0.44 | 2026-11-27: 3 of 3 lost | 2 lost (30-92 m median); seed 1 asked for a manual pose before the crowd | 1 of 3 tracked: 0.38 / 1.03 / 1.61; 2 lost |
+| Koide, trucks and cars `alongside` (seed 1) | 0.29 | not run | **lost**: 25 m median | 0.10 / 1.31 / 2.00 |
+| Koide, `crossing` traffic (seed 1) | 0.22 | not run | 0.14 / 0.96 / 1.44 | 0.15 / 0.91 / 1.44 |
+| Koide, clean | 0 | 20 runs of the odometry jump release: p95 0.27-10.9 (median 0.40), max 1.44-12.8 | - | 2 runs: 0.09 / 0.49-0.72 / 1.45-2.01 |
+| Go2, crowd | 0.42-0.43 | 2026-11-27: seed 1 lost (3.9 m), p95 0.14-3.48 | 3 of 3 tracked: 0.03-0.04 / 0.11-0.17 / 0.23-0.52 | seed 1: 0.04 / 0.12 / 0.31 |
+| Go2, crowd | 0.50 | 2026-11-26 (1 run): 0.084 / 0.71 / 1.15 | 2 of 2 tracked: 0.05-0.06 / 0.20-0.38 / 0.57-0.59 | seed 1: 0.05 / 0.35 / 0.57 |
+| Go2, `parked` | 0.11-0.24 | 2026-11-27: 0.07-0.10 p95, max 0.23-0.53; one run of 2026-11-28 started 4.6 m off (before the 3D startup) | 3 of 3: 0.02-0.04 / 0.08-0.09 / 0.22-0.40, first pose 9.1-10.6 s | not run (no gap over 1 s on the Go2, see below) |
+
+Every run initialized and none started wrong, except the Koide seed above that asked for
+a manual pose: its first six queries, on scans at 10-23 s, were all ambiguous before any obstacle
+appeared. Koide's clean start has done that before.
+
+**Human-shaped people.** The Koide crowd at 29% with `--person-shape human` on this
+change (seeds 1-3, the same placement as the boxes): 1 of 3 tracked (seed 2: 0.10 /
+0.80 / 1.50 m), against 2 of 3 with boxes. Seed 1 was lost at 113 s by a warmup restart
+after the node waited 1.1 s for a scan; seed 3 at 93 s, when the published pose stepped
+2.1 m with the odometry while the guards held it. The bodies cost the injector more
+(89-92 ms per scan at the median, 161 ms at p95, against 56-66 and 92-99 ms with boxes),
+so it dropped more scans, and those gaps restart the warmup (below). The share is the
+same, 0.29, with about 60 people shown at a time (about 55 boxes at 60 s of seed 1).
+
+**The Go2 now holds where it did not.** The 43% crowd lost seed 1 on 2026-11-27; on
+`main` all three seeds track, and the 50% crowd's p95 fell from 0.71 to 0.20-0.38 m. The
+parked cars no longer start off: the startup moves the fix with the odometry's attitude
+now (#368).
+
+**Releases among obstacles.** On `main`, three agreement releases, all right: the Go2
+crowd at 50% (0.41 → 0.03 m, 0.25 → 0.06 m) and the Koide crossing (0.53 → 0.13 m).
+In the runs of this change and an earlier build of it, four more: one right (0.44 →
+0.06 m, Koide crowd 29%), two wrong in the 44% crowd (0.34 → 0.52 m at 90 s in a run
+lost later at 117 s by a warmup restart, 0.26 → 0.60 m at 286 s in a run that
+tracked), and one in a run already 31 m off. The
+odometry jump release never fired.
+
+**The worst failure: Koide with people or vehicles on 29% of the points.** Every `main`
+run was lost, crowd or trucks alongside, 77-120 s into the bag. It is not drag: the
+guards let the dragged alignments through after they had disarmed themselves.
+
+#### A slow scan restarted the guards' warmup
+
+With odometry prediction the node restarts the seed guards' warmup (5 accepts) when two
+scans seeded by the odometry are more than 1 s apart: the odometry may have stalled or
+jumped (#193). Among the people, NDT is slow: around 112-121 s of 02b a scan took 1.0-1.5
+s to align. The node drops the scans that come in meanwhile, so the next scan it aligns
+is 1.3-2.0 s after it, and the warmup restarted. The odometry had no gap there.
+
+In the warmup an accept counts only if its correction is within the guard (0.3 m).
+Among the people the alignments answered 0.4-2.7 m. Each one was accepted, and each one
+kept the count at 0, so the guards stayed off:
+
+| run | gap | alignment of the scan before | accepted corrections after it (m) | error |
+|---|---|---|---|---|
+| crowd 29%, seed 1 | 112.6 s + 2.0 s | 1.52 s | 0.68, 0.72, 0.63, 0.38, 2.25, 1.57, 1.24 | 0.5 → 2.6 m, then lost |
+| crowd 29%, seed 3 | 112.6 s + 1.3 s, 120.0 s + 1.9 s | 1.00 s, 1.47 s | 1.48, 1.34, 0.53 ...; 0.43, 1.05 ... | 0.4 → 7.6 m |
+| alongside 29% | 116.2 s + 1.4 s | 1.29 s | 2.70, 2.25, 1.82, 1.47 ... | 0.35 → 4.7 m |
+
+**The fix.** A gap the localizer makes itself no longer counts. The node notes when it
+finishes each scan and how long it then waits for the next (node clock). The warmup
+restarts only when the scans are more than 1 s apart and either the node waited more
+than 1 s, or a scan in between came without an odometry seed (a stalled odometry, a
+covered sensor). A node that finishes a slow scan and takes the next one at once has
+dropped scans, not missed odometry. Each restart now logs `odometry seed gap of ... s
+(the localizer waited ... s for this scan): the seed correction guards warm up again`.
+Nothing changes without such a gap: no Go2 run here had one.
+
+A first version subtracted the duration of the slow scan's callback from the gap. It
+tracked 2 of 3 seeds at 29% too, but not the 44% crowd: there the scan callback also
+started late (other callbacks, the queue), and a 1.1-1.2 s gap after a 0.1-0.3 s
+alignment still restarted the warmup.
+
+**What is left.**
+
+- **Gaps in the data still restart the warmup.** The Koide bag has gaps of 0.5-0.9 s,
+  and the injector drops scans under load (its output had gaps of up to 1.7 s). With
+  a dropped scan on top, 3-9 restarts per Koide run remain, clean or not: 70 in the 10
+  Koide runs of this change. In 13 of them a scan in between had no odometry seed. In
+  the lost 44% seed 3 the node waited 1.13 s for a scan at 117 s, the
+  warmup restarted, and a 3.4 m alias went through.
+- **A rejection streak while the odometry drifts.** In seed 2 at 29% the guards
+  rejected every alignment from 113 s on (0.45-3.6 m, disagreeing among themselves),
+  right to do so, while the pose followed RKO-LIO's drift to 15 m. The
+  map-distance prefilter is the tool for this stretch
+  ([above](#the-fix-the-map-distance-prefilter)).
+- **An odometry jump the crowd keeps uncorrected.** In the lost 44% seed 2 the pose
+  jumped 19.6 m in 0.6 s at 76.8 s with no accepted scan: the odometry jumped while the
+  guards held it. The scans afterwards were 20 m off and failed the
+  fitness gate, and the reinitialization search cannot tell places apart in the crowd.
+  The `main` runs at 44% went off at the same moment (77-78 s).
+
+**Checks of the change.** Two clean Koide runs stayed within the range of the 20 earlier
+clean runs (above). The Go2 runs had no gap over 1 s, so the change does not act there;
+the Go2 cross-session suite was not re-run.
 
 ### Failure modes
 
 | failure | where | load |
 |---|---|---|
 | **Rejection streak, then no pose** (no odometry): the inlier-ratio gate rejects exact alignments | Boreas alongside and parked | from 11-12% of the voxels |
-| **Drag** (slow bias): accepted alignments pulled toward the obstacles | Boreas without the gate (28%: RMSE x2.6, max 1.6 m); Go2 crowd 50% (p95 x5); Koide crowd 28-43% (drifts off) | 28-50% |
+| **Drag** (slow bias): accepted alignments pulled toward the obstacles | Boreas without the gate (28%: RMSE x2.6, max 1.6 m); Go2 crowd 50% (p95 x5; 2026-11-29: x2-3); Koide crowd 28-43% (drifts off; 2026-11-29: the guards' warmup restarted by a slow scan let it through, [fixed](#a-slow-scan-restarted-the-guards-warmup)) | 28-50% |
 | **Wrong convergence** (jump) | Boreas without the gate, 43% | 43% |
 | **G2 startup failure**: no unambiguous candidate, manual pose | Go2 crowd and fixed obstacles: 1 of 6 runs started at 11-15%, 0 of 12 at 26-44% ([below](#g2-startup-among-obstacles)); not Koide once the obstacles stand on the ground (11 of 12 at 0-43%) | from 11% of the points on the Go2 |
 | **Blind scan**: too few map points left to register | Boreas alongside 39%, parked lot | 30-40% of the voxels |
@@ -1826,6 +1950,9 @@ the points; the share reached, mean over the scans with obstacles):
 | Go2, `startup` (fixed, from the first scan) | 0.11-0.15 | 1 of 3; 0.040 / 0.08 / 0.19 | 1 of 3; 0.051 / 0.11 / 0.35 |
 | Koide, crowd | 0.29 | 3 of 3, **all lost**: 9.5-47 / 17-97 / 19-130 | 2 of 3 (one manual pose before the crowd); 0.26-0.41 / 0.50-0.82 / 1.48-1.77 |
 | Koide, crowd | 0.44 | 3 of 3, all lost: 22-47 / 38-86 / 40-96 | 3 of 3, all lost: 54-164 / 92-292 / 102-311 |
+
+The A column is superseded for the Go2 crowd and the Koide crowd
+([re-measured 2026-11-29](#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
 So the filter fixes the two tracking failures it was built for (Koide at 29%: 3 of 3
 lost without it, none with it; Go2 at 43%: 1 of 3 lost without it), does not change

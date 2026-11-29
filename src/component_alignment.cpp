@@ -157,7 +157,16 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
   const bool odom_tf_bridge_available =
     use_odom_tf_prediction_ && lookupOdomBridgePoseMatrix(stamp, odom_tf_prediction);
   if (odom_tf_bridge_available) {
-    if (lidar_localization::isOdomSeedGap(last_odom_seed_stamp_sec_, scan_stamp_sec)) {
+    if (
+      lidar_localization::isOdomSeedGap(
+        last_odom_seed_stamp_sec_, scan_stamp_sec, scan_idle_sec_,
+        unseeded_scan_since_odom_seed_))
+    {
+      RCLCPP_WARN(
+        get_logger(),
+        "odometry seed gap of %.2f s (the localizer waited %.2f s for this scan): "
+        "the seed correction guards warm up again",
+        scan_stamp_sec - last_odom_seed_stamp_sec_, scan_idle_sec_);
       settled_accepts_since_reset_ = 0;
       seed_correction_window_.clear();
       seed_correction_release_history_.clear();
@@ -166,6 +175,7 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
       scan_tracker_.odometry_jump_history.clear();
     }
     last_odom_seed_stamp_sec_ = scan_stamp_sec;
+    unseeded_scan_since_odom_seed_ = false;
   }
   local_reacquisition_confirmation_scan_ = false;
   scan_seeded_from_reacquisition_ = false;

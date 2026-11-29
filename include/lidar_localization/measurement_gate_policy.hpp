@@ -681,10 +681,26 @@ inline bool isSeedCorrectionGuardEarlyRelease(const std::string & status_message
 // restarted front end, a covered sensor): the seed may be far off afterwards.
 constexpr double kOdomSeedGapSec = 1.0;
 
-inline bool isOdomSeedGap(double previous_seed_stamp_sec, double seed_stamp_sec)
+// The localizer's own processing is no gap. While it aligns a slow scan (1-2 s
+// among people), the scans that come in are dropped by the localizer, not missed by
+// the odometry. idle_sec is how long the localizer waited for this scan after it
+// finished the previous one; unseeded_scan_between says whether a scan in between
+// came without an odometry seed (a stalled front end, a scan that could not be
+// used). Without such a scan, a gap counts only when the localizer also waited
+// more than kOdomSeedGapSec. A negative or unknown idle_sec counts as a gap, and so
+// do the defaults.
+inline bool isOdomSeedGap(
+  double previous_seed_stamp_sec, double seed_stamp_sec,
+  double idle_sec = std::numeric_limits<double>::infinity(),
+  bool unseeded_scan_between = true)
 {
-  return std::isfinite(previous_seed_stamp_sec) &&
-         seed_stamp_sec - previous_seed_stamp_sec > kOdomSeedGapSec;
+  if (
+    !std::isfinite(previous_seed_stamp_sec) ||
+    !(seed_stamp_sec - previous_seed_stamp_sec > kOdomSeedGapSec))
+  {
+    return false;
+  }
+  return unseeded_scan_between || !(idle_sec >= 0.0 && idle_sec <= kOdomSeedGapSec);
 }
 
 inline MeasurementGateDecision evaluateMeasurementGate(
