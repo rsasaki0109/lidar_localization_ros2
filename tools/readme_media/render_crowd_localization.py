@@ -22,7 +22,10 @@ dark edge); ``--view top`` is a fixed 3/4 view fitted to the published path in t
 window. Map points more than ``--map-z-max`` over the
 ground are left out and the map is thinned to ``--map-leaf``; scans are subsampled
 for drawing (every person point is kept); poses between two published ones are
-interpolated linearly.
+interpolated linearly. With ``--person-shape human`` in the inject arguments, the
+renderer also draws the injector's body model of every person it rendered into the
+scan (``dynamic_obstacles.human_parts``, at the ground-truth placement) as faint
+filled outlines under the points, labelled "people (model)": not sensor data.
 
 usage: render_crowd_localization.py --map MAP --bag BAG --topic TOPIC
            --run RUN_DIR --gt GT.tum --inject "ARGS" --start S --end S --out OUT.gif
@@ -41,7 +44,7 @@ import tempfile
 from pathlib import Path
 
 import numpy as np
-from PIL import ImageDraw
+from PIL import Image, ImageDraw
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -201,7 +204,7 @@ class ChaseCamera:
 
 # Map colour by height over the ground, low to high: one cool grey, dark to light.
 HEIGHT_RAMP = np.array(
-    [[90, 98, 110], [118, 126, 140], [148, 157, 170], [176, 184, 196], [200, 206, 216]],
+    [[46, 50, 58], [74, 80, 92], [112, 120, 134], [152, 160, 174], [186, 192, 204]],
     dtype=np.float32,
 )
 
@@ -256,6 +259,66 @@ def heading_at(traj: np.ndarray, t: float, span: float = 1.5) -> float | None:
     return math.atan2(d[1], d[0])
 
 
+MODEL = np.array([255, 150, 235], dtype=np.float32)  # the people's body model
+
+
+def hull(points: np.ndarray) -> np.ndarray:
+    """Convex hull of 2D points, counter-clockwise (monotone chain)."""
+    pts = sorted(map(tuple, points))
+    if len(pts) < 3:
+        return np.array(pts)
+
+    def cross(o, a, b):
+        return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0])
+
+    lower, upper = [], []
+    for p in pts:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], p) <= 0:
+            lower.pop()
+        lower.append(p)
+    for p in reversed(pts):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], p) <= 0:
+            upper.pop()
+        upper.append(p)
+    return np.array(lower[:-1] + upper[:-1])
+
+
+def body_silhouettes(cam, people, alpha: float) -> np.ndarray | None:
+    """(fill, edge) masks at the canvas resolution of the people's body models: each
+    part's projected box as a filled hull and its outline. Display only."""
+    if not people:
+        return None
+    fill = Image.new("L", (W * SS, H * SS), 0)
+    edge = Image.new("L", (W * SS, H * SS), 0)
+    df, de = ImageDraw.Draw(fill), ImageDraw.Draw(edge)
+    signs = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)])
+    drawn = 0
+    for o in people:
+        c, s = math.cos(o.yaw), math.sin(o.yaw)
+        yaw = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+        base = np.array([o.x, o.y, o.ground_z])
+        for centre, rot, half in dyn.human_parts(o):
+            corners = base + (yaw @ centre) + (signs * half) @ (yaw @ rot).T
+            uv, depth = cam.project(corners)
+            # Bodies right at the camera would cover the view.
+            if not np.isfinite(uv).all() or depth.min() < 2.5:
+                continue
+            if (uv[:, 0] < 0).all() or (uv[:, 0] > W).all() or (uv[:, 1] > H).all():
+                continue
+            poly = [tuple(p) for p in hull(uv * SS)]
+            if len(poly) < 3:
+                continue
+            df.polygon(poly, fill=255)
+            de.polygon(poly, outline=255, width=1)
+            drawn += 1
+    if not drawn:
+        return None
+    return (
+        np.asarray(fill, dtype=np.float32)[..., None] / 255.0 * alpha,
+        np.asarray(edge, dtype=np.float32)[..., None] / 255.0 * min(1.0, 2.5 * alpha),
+    )
+
+
 def build(args) -> list:
     t0 = rgl.bag_start(args.bag)
     est = np.loadtxt(args.run / "est.tum", ndmin=2)
@@ -287,6 +350,7 @@ def build(args) -> list:
         cam = ChaseCamera(args.chase_back, args.chase_up, args.chase_ahead, args.fov)
         near = map_pts[map_pts[:, 2] < ground_z + args.map_z_max]
         yaw = None
+    human = getattr(injector.args, "person_shape", "box") == "human"
     rng = np.random.default_rng(0)
     frames, mismatched, errors, shares = [], 0, [], []
     frame_times = np.arange(t_from, t_to, args.speed / args.fps)
@@ -295,7 +359,13 @@ def build(args) -> list:
         k = int(np.argmin(np.abs(stamps - t)))
         stamp, xyz = scans[k]
         finite = np.isfinite(xyz).all(axis=1)
-        rendered, _ = injector.process(stamp, np.where(finite[:, None], xyz, 0.0))
+        rendered, considered = injector.process(
+            stamp, np.where(finite[:, None], xyz, 0.0)
+        )
+        # The people the injector rendered into this scan (front of its list).
+        people = []
+        if rendered is not None and args.body_model and human:
+            people = [o for o in considered[: rendered.shown] if o.kind == "pedestrian"]
         if rendered is None:
             kept, crowd, share = xyz[finite], np.zeros((0, 3)), 0.0
         else:
@@ -318,14 +388,19 @@ def build(args) -> list:
             canvas = base.copy()
         else:
             # The view follows the smoothed direction of travel (display only).
-            target = heading_at(est, stamp)
+            target = heading_at(est, stamp, args.heading_span)
             if yaw is None:
                 yaw = target if target is not None else 0.0
             elif target is not None:
-                yaw += 0.1 * math.remainder(target - yaw, 2 * math.pi)
+                yaw += args.yaw_smoothing * math.remainder(target - yaw, 2 * math.pi)
             cam.follow(pose[:3, 3], yaw, ground_z)
             crop = np.hypot(*(near[:, :2] - pose[:2, 3]).T) < args.map_radius
             canvas = chase_map_canvas(cam, near[crop], ground_z, args.fog)
+        masks = body_silhouettes(cam, people, args.body_alpha) if people else None
+        if masks is not None:
+            fill, edge = masks
+            canvas = canvas * (1.0 - fill) + MODEL * fill
+            canvas = canvas * (1.0 - edge) + MODEL * edge
         world = kept @ pose[:3, :3].T + pose[:3, 3]
         uv = cam.project(world)[0]
         uv = uv[np.isfinite(uv).all(axis=1)]
@@ -364,21 +439,21 @@ def build(args) -> list:
         )
         legend_y = H - BOTTOM - 22
         map_legend = MAP_HIGH if args.view == "top" else HEIGHT_RAMP[3]
-        rgl.label(
-            draw, (12, legend_y), "people", color=tuple(int(c) for c in CROWD), size=12
-        )
-        rgl.label(
-            draw, (70, legend_y), "scan", color=tuple(int(c) for c in SCAN), size=12
-        )
-        rgl.label(draw, (114, legend_y), "estimate", color=EST, size=12)
-        rgl.label(draw, (184, legend_y), "truth (dashed)", color=GT_COLOR, size=12)
-        rgl.label(
-            draw,
-            (290, legend_y),
-            "map",
-            color=tuple(int(c) for c in map_legend),
-            size=12,
-        )
+        legend = [
+            ("people (LiDAR points)", CROWD),
+            ("people (model)", MODEL) if human and args.body_model else None,
+            ("scan", SCAN),
+            ("estimate", np.array(EST)),
+            ("truth (dashed)", np.array(GT_COLOR)),
+            ("map", map_legend),
+        ]
+        x = 12
+        for item in filter(None, legend):
+            text, color = item
+            rgl.label(
+                draw, (x, legend_y), text, color=tuple(int(c) for c in color), size=12
+            )
+            x += int(draw.textlength(text, font=rgl.font(12))) + 14
         frames.append(img)
     print(
         f"{len(frames)} frames, error median {np.median(errors):.2f} m, max"
@@ -437,6 +512,15 @@ def main(argv=None) -> int:
     ap.add_argument("--map-radius", type=float, default=35.0, help="chase map crop, m")
     ap.add_argument("--fog", type=float, default=35.0, help="chase fog depth, m")
     ap.add_argument("--scan-size", type=int, default=4, help="scan point size")
+    ap.add_argument("--heading-span", type=float, default=1.5, help="chase heading, s")
+    ap.add_argument("--yaw-smoothing", type=float, default=0.1, help="per frame, 0-1")
+    ap.add_argument(
+        "--no-body-model",
+        dest="body_model",
+        action="store_false",
+        help="do not draw the injected people's body model (with --person-shape human)",
+    )
+    ap.add_argument("--body-alpha", type=float, default=0.18, help="model fill")
     ap.add_argument("--margin", type=float, default=6.0, help="top view margin, m")
     ap.add_argument("--azimuth", type=float, default=-90.0)
     ap.add_argument("--elevation", type=float, default=35.0)

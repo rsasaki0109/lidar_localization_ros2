@@ -288,7 +288,7 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 2. **Render:** `tools/readme_media/render_crowd_localization.py` (`--view chase`, its
    default; `--view top` draws a fixed top view), 720 × 405 px, 8 fps, 32-colour
    palette without dithering (ffmpeg `palettegen` / `paletteuse`), 80 frames, 10 s,
-   6.5 MB. A software renderer in numpy, on the CPU.
+   6.9 MB. A software renderer in numpy, on the CPU.
 
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
@@ -301,8 +301,9 @@ python3 tools/readme_media/render_crowd_localization.py \
   --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
             --scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human" \
   --start 44 --end 54 --speed 1 --fps 8 --chase-back 6 --chase-up 2.5 --chase-ahead 8 \
-  --fov 65 --scan-points 7000 --map-leaf 0.35 --map-radius 30 --colors 32 \
-  --caption "Koide outdoor_hard_02b (CC BY 4.0), injected human-shaped crowd; quickstart, RKO-LIO odometry" \
+  --fov 65 --heading-span 3 --yaw-smoothing 0.05 --scan-points 12000 \
+  --map-leaf 0.35 --map-radius 30 --colors 32 \
+  --caption "Koide outdoor_hard_02b (CC BY 4.0); injected people: LiDAR points and body model; quickstart, RKO-LIO" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
 
@@ -315,23 +316,31 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   rendered scan the number of person points matched the run's log.
 - Each frame is the scan nearest to its time, drawn at `/pcl_pose` (interpolated
   linearly between two published poses). Orange points (with a dark edge) are the real
-  returns the localizer kept, magenta points the people; 7000 real returns per scan are
+  returns the localizer kept, magenta points the people; 12000 real returns per scan are
   drawn, all the people's. Where the scan lands on the map, orange lies on the map's
   trunks and canopy.
-- The map is one cool grey, lighter higher up and nearer the camera, thinned to
-  0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
+- The map is one cool grey, dark near the ground and lighter higher up and nearer the
+  camera, thinned to 0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
   the camera are smaller and fade into the background.
 - The camera is 6 m behind the sensor and 2.5 m above the ground, looking at the
   ground 8 m ahead of it, with a 65-degree field of view. It turns with the direction
-  of travel over ±1.5 s of the published path, smoothed; this is display only.
+  of travel over ±3 s of the published path, smoothed again from frame to frame; this
+  is display only.
 - The cyan line is every published pose in the window; the white dashes are the ground
   truth.
 - The error is the horizontal distance to the ground truth at the scan; the share is the
   people's share of that scan's points.
-- The people are drawn as the localizer got them, not as a body model. The upright
-  MID-360 1.3 m up sees nothing below 7 degrees under its plane, so a person within a
-  few metres shows only shoulders, arms, upper torso and head; legs show only farther
-  away. The returns are random rays, so each body is a sparse point set.
+- The magenta points are the people as the localizer got them. The upright MID-360
+  1.3 m up sees nothing below 7 degrees under its plane, so a person within a few
+  metres shows only shoulders, arms, upper torso and head; legs show only farther away.
+  The returns are random rays, so each body is a sparse point set.
+- The pale translucent figures ("people (model)") are the injector's body model of
+  each person it rendered into that scan: the same seed, placement, size and walking
+  phase, every part's box drawn as a filled outline at its ground-truth pose. They are
+  drawn under the points, without occlusion, and left out within 2.5 m of the camera.
+  They are not sensor data: the localizer never sees them. The points are drawn at the
+  estimated pose and the figures at the true one, so they can sit a few centimetres
+  apart (the error in the corner).
 
 **Result:** in the window, 0.08 m median and 0.24 m maximum horizontal error. The whole
 run: 0.10 m median, 0.80 m p95, 1.50 m maximum (the maximum is in the 85-89 s stretch
