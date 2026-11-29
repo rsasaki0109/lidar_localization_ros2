@@ -45,7 +45,9 @@ W, H = rgl.W, rgl.H
 SS = rgl.SS
 TOP, BOTTOM = rgl.TOP, rgl.BOTTOM
 BG = rgl.BG
-SCAN = np.array([235, 222, 180], dtype=np.float32)
+SCAN = np.array([255, 222, 40], dtype=np.float32)
+MAP_LOW = np.array([44, 54, 70], dtype=np.float32)
+MAP_HIGH = np.array([165, 186, 214], dtype=np.float32)
 CROWD = np.array([255, 70, 150], dtype=np.float32)
 EST = rgl.EST
 GT_COLOR = rgl.GT_COLOR
@@ -149,10 +151,10 @@ def map_canvas(cam: FixedCamera, points: np.ndarray, ground_z: float) -> np.ndar
     uv, depth, z = uv[inside], depth[inside], points[inside, 2]
     order = np.argsort(-depth)
     uv, z = uv[order], z[order]
-    # Grey by height over the ground: the ground faint, walls and trees lighter.
-    level = np.clip((z - ground_z - 0.3) / 5.0, 0.0, 1.0)
-    grey = (48 + 100 * level)[:, None] * np.array([1.0, 1.03, 1.08], dtype=np.float32)
-    rgl.splat(canvas, uv, grey, 0.9, 1)
+    # Blue-grey by height over the ground: the ground darker, walls and trees lighter.
+    level = np.clip((z - ground_z - 0.3) / 4.0, 0.0, 1.0)[:, None]
+    color = MAP_LOW + (MAP_HIGH - MAP_LOW) * level
+    rgl.splat(canvas, uv, color, 0.9, 2)
     return canvas
 
 
@@ -211,7 +213,7 @@ def build(args) -> list:
         shares.append(share)
         canvas = base.copy()
         world = kept @ pose[:3, :3].T + pose[:3, 3]
-        rgl.splat(canvas, cam.project(world)[0], SCAN, 0.75, 2)
+        rgl.splat(canvas, cam.project(world)[0], SCAN, 0.95, 3)
         if len(crowd):
             people = crowd @ pose[:3, :3].T + pose[:3, 3]
             rgl.splat(canvas, cam.project(people)[0], CROWD, 0.95, 3)
@@ -249,6 +251,9 @@ def build(args) -> list:
         )
         rgl.label(draw, (114, legend_y), "estimate", color=EST, size=12)
         rgl.label(draw, (184, legend_y), "truth (dashed)", color=GT_COLOR, size=12)
+        rgl.label(
+            draw, (290, legend_y), "map", color=tuple(int(c) for c in MAP_HIGH), size=12
+        )
         frames.append(img)
     print(
         f"{len(frames)} frames, error median {np.median(errors):.2f} m, max"

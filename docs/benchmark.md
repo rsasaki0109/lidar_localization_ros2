@@ -1654,7 +1654,7 @@ horizontal error in m.
 ![Tracking in a crowd on 29% of the points, Koide outdoor_hard_02b](../images/readme/localization_crowd_koide_outdoor_hard_02b.gif)
 
 *Koide `outdoor_hard_02b` (CC BY 4.0) with injected people on 26-32% of the points,
-46-60 s of seed 1 on this change: 0.06 m median error in the clip
+48-60 s of seed 1 on this change: 0.06 m median error in the clip
 ([how it was made](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)).*
 
 | scenario | share | before | main `ab9fa99` | this change |
