@@ -87,6 +87,20 @@ class TestPackageInstallContract(unittest.TestCase):
             with self.subTest(relative_path=relative_path):
                 self.assertTrue((REPO_ROOT / relative_path).is_file())
 
+    def test_dynamic_obstacle_injector_is_installed_for_ros2_run(self):
+        cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        relative_path = "tools/benchmark/dynamic_obstacles.py"
+
+        self.assertRegex(
+            cmake_text,
+            r"install\(PROGRAMS\s+" + re.escape(relative_path) + r"\s+"
+            r"DESTINATION\s+lib/\$\{PROJECT_NAME\}\)",
+        )
+        self.assertTrue(os.access(REPO_ROOT / relative_path, os.X_OK))
+        self.assertTrue(
+            (REPO_ROOT / "launch" / "dynamic_obstacles.launch.py").is_file()
+        )
+
     def test_lidar_localization_mid360_helper_package_is_installed_as_directory(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 

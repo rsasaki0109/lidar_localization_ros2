@@ -310,6 +310,13 @@ install(PROGRAMS
   ${LIDAR_LOCALIZATION_RECOVERY_SCRIPTS}
   DESTINATION lib/${PROJECT_NAME})
 
+# The dynamic-obstacle injector stays with the benchmark tools that drive it
+# (run_benchmark.py --inject, its tests); installed for ros2 run and
+# launch/dynamic_obstacles.launch.py. It imports only numpy and ROS.
+install(PROGRAMS
+  tools/benchmark/dynamic_obstacles.py
+  DESTINATION lib/${PROJECT_NAME})
+
 # Shared pure-Python helper module imported by installed scripts and the
 # runtime global-localization nodes from the same directory.
 install(FILES
