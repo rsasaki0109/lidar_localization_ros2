@@ -104,6 +104,19 @@ median), and 1 of 3 at 44%. Nothing changes without a gap over 1 s; no Go2 run o
 stress test had one
 ([docs/benchmark.md](docs/benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
+**New: a walking crowd in the dynamic-obstacle stress test.**
+`tools/benchmark/dynamic_obstacles.py --scenario pedestrians --people N` simulates N
+people who persist for the whole run instead of the `crowd` scenario's people, who are
+drawn again every 10 s and chosen scan by scan to reach `--fraction`. They walk at
+0.5-1.5 m/s, turn and stop now and then, keep apart and clear of the sensor, turn or
+stop at map structure, stand on the map's ground under them, and are moved ahead of the
+sensor once far behind it, never within 12 m. All are rendered; `--fraction` is
+refused. The simulation runs on a fixed 0.1 s grid from the trajectory's start, so it
+does not depend on the scan rate or the replay's start. The other scenarios, `crowd`
+included, give the same clouds as before. On Koide 02b with 150 people (31% of the
+points) the seed-guard fix above tracked 2 of 3 seeds and `main` none
+([docs/benchmark.md](docs/benchmark.md#a-walking-crowd-2026-11-29)).
+
 **New: human-shaped people in the dynamic-obstacle stress test.**
 `tools/benchmark/dynamic_obstacles.py --person-shape human` renders a pedestrian as a
 body of boxes (legs, torso, shoulders, arms and head, 1.6-1.8 m tall, legs and arms

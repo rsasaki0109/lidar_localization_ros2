@@ -355,3 +355,118 @@ def test_render_samples_a_human_body_with_fewer_points_than_its_box():
     assert not isinstance(
         dyn.obstacle_in_sensor(car, np.eye(3), np.zeros(3), "human"), dyn.Compound
     )
+
+
+def _street_map():
+    """A level street at z = 0 that steps up to 0.5 m at x = 15, with a wall along
+    y = 5 and a pillar at (12, -2)."""
+    xs, ys = np.meshgrid(np.arange(-30.0, 60.0, 0.3), np.arange(-20.0, 20.0, 0.3))
+    ground = np.column_stack([xs.ravel(), ys.ravel(), np.zeros(xs.size)])
+    ground[ground[:, 0] >= 15.0, 2] = 0.5
+    wx, wz = np.meshgrid(np.arange(-30.0, 60.0, 0.2), np.arange(0.0, 3.0, 0.2))
+    wall = np.column_stack([wx.ravel(), np.full(wx.size, 5.0), wz.ravel()])
+    px, py, pz = np.meshgrid(
+        np.arange(11.6, 12.4, 0.1), np.arange(-2.4, -1.6, 0.1), np.arange(0.0, 3.0, 0.2)
+    )
+    pillar = np.column_stack([px.ravel(), py.ravel(), pz.ravel()])
+    return dyn.MapOccupancy(np.vstack([ground, wall, pillar]))
+
+
+def _crowd(seed=4, count=40):
+    traj = _straight_trajectory(speed=1.0, seconds=40.0, height=1.3)
+    return dyn.PedestrianCrowd(seed, traj, count, _street_map(), 1.3), traj
+
+
+def test_pedestrians_do_not_depend_on_query_order_or_rate():
+    a, traj = _crowd()
+    b, _ = _crowd()
+    stamps = [traj.start + t for t in np.arange(0.0, 20.0, 0.37)]
+    first = [a.obstacles(t) for t in stamps]
+    # The other crowd is asked at 10 Hz, then backwards.
+    for t in np.arange(traj.start, traj.start + 20.0, 0.1):
+        b.obstacles(t)
+    second = [b.obstacles(t) for t in reversed(stamps)][::-1]
+    assert first == second
+
+
+def test_pedestrians_do_not_pop_in_or_out_near_the_sensor():
+    crowd, traj = _crowd()
+    previous = None
+    for t in np.arange(traj.start, traj.start + 30.0, 0.1):
+        _, sensor = traj.pose(t)
+        now = np.array([[o.x, o.y] for o in crowd.obstacles(t)])
+        if previous is not None:
+            moved = np.hypot(*(now - previous).T)
+            near = np.minimum(
+                np.hypot(*(now - sensor[:2]).T), np.hypot(*(previous - sensor[:2]).T)
+            )
+            # Within 12 m nobody moves more than a walking step in 0.1 s.
+            assert (moved[near < 12.0] < 0.3).all()
+        previous = now
+
+
+def test_pedestrians_keep_apart_and_clear_of_the_map():
+    crowd, traj = _crowd()
+    crowd.advance_to(traj.start + 30.0)
+    for pos, *_ in crowd.history[::5]:
+        diff = pos[:, None, :] - pos[None, :, :]
+        dist = np.hypot(diff[..., 0], diff[..., 1])
+        np.fill_diagonal(dist, np.inf)
+        assert dist.min() > 0.5
+        assert not crowd.blocked(pos).any()
+    # Nobody walks through the wall at y = 5 (a recycled person may land behind it).
+    for (p0, *_), (p1, *_) in zip(crowd.history, crowd.history[1:]):
+        walked = np.hypot(*(p1 - p0).T) < 1.0
+        assert (np.sign(p0[walked, 1] - 5.0) == np.sign(p1[walked, 1] - 5.0)).all()
+
+
+def test_pedestrians_stand_on_the_local_ground_and_walk():
+    crowd, traj = _crowd()
+    occupancy = crowd.occupancy
+    people = crowd.obstacles(traj.start + 25.0)
+    for o in people:
+        expected = occupancy.ground_z(o.x, o.y)
+        if expected is None:  # off the map: the ground under the trajectory's start
+            expected = crowd.fallback_ground
+        assert math.isclose(o.ground_z, expected, abs_tol=0.3)
+    assert any(o.ground_z > 0.3 for o in people) and any(
+        o.ground_z < 0.2 for o in people
+    )
+    assert any(o.stride is not None for o in people)
+    assert all(1.6 <= o.stature <= 1.8 for o in people)
+    # Some walk, some stand; the walkers move 0.5-1.5 m/s at most.
+    a = crowd.obstacles(traj.start + 25.0)
+    b = crowd.obstacles(traj.start + 26.0)
+    speeds = [math.hypot(q.x - p.x, q.y - p.y) for p, q in zip(a, b)]
+    walking = [v for v in speeds if v < 3.0]  # not recycled (far away) in between
+    assert max(walking) < 1.7 and min(walking) < 0.1 and max(walking) > 0.5
+
+
+def test_pedestrians_scenario_renders_everyone_and_refuses_a_fraction():
+    traj = _straight_trajectory(speed=1.0, seconds=40.0, height=1.3)
+    args = types.SimpleNamespace(
+        pattern="rings:-15:15:31:1",
+        sensor_height="1.3",
+        ground_z=None,
+        active=None,
+        scenario="pedestrians",
+        seed=0,
+        fraction=None,
+        people=20,
+        person_shape="human",
+        obstacle_leaf=0.0,
+        min_range=0.5,
+        max_range=100.0,
+        count_leaf=0.0,
+    )
+    injector = dyn.Injector(args, traj, None)
+    injector._crowd_thread.join()
+    rendered, obstacles = injector.process(110.0, _ring_scan(height=1.3))
+    assert len(obstacles) == 20 and rendered.shown == 20
+    args.fraction = 0.3
+    try:
+        dyn.Injector(args, traj, None)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a fraction with pedestrians must be refused")
