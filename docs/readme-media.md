@@ -286,7 +286,7 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 2. **Render:** `tools/readme_media/render_crowd_localization.py` (`--view chase`, its
    default; `--view top` draws a fixed top view), 720 × 405 px, 8 fps, 32-colour
    palette without dithering (ffmpeg `palettegen` / `paletteuse`), 80 frames, 10 s,
-   7.1 MB. A software renderer in numpy, on the CPU.
+   7.3 MB. A software renderer in numpy, on the CPU.
 
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
@@ -299,7 +299,7 @@ python3 tools/readme_media/render_crowd_localization.py \
   --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
             --scenario crowd --fraction 0.25 --active 40: --seed 1" \
   --start 49 --end 59 --speed 1 --fps 8 --chase-back 11 --chase-up 5.5 --chase-ahead 5 \
-  --scan-points 8000 --map-leaf 0.35 --map-radius 30 --colors 32 \
+  --scan-points 7000 --map-leaf 0.35 --map-radius 30 --colors 32 \
   --caption "Koide outdoor_hard_02b (CC BY 4.0), injected crowd; quickstart, RKO-LIO odometry" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
@@ -312,10 +312,11 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   through it with the run's arguments and the first stamp its log holds. In every
   rendered scan the number of person points matched the run's log.
 - Each frame is the scan nearest to its time, drawn at `/pcl_pose` (interpolated
-  linearly between two published poses). Yellow points are the real returns the
-  localizer kept, pink points the people; 8000 real returns per scan are drawn, all the
-  people's. Where the scan lands on the map, yellow lies on the map's trunks and canopy.
-- The map is coloured by height over the ground (blue, teal, pale green), thinned to
+  linearly between two published poses). Orange points (with a dark edge) are the real
+  returns the localizer kept, magenta points the people; 7000 real returns per scan are
+  drawn, all the people's. Where the scan lands on the map, orange lies on the map's
+  trunks and canopy.
+- The map is one cool grey, lighter higher up and nearer the camera, thinned to
   0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
   the camera are smaller and fade into the background.
 - The camera is 11 m behind the sensor and 5.5 m above the ground, looking at the

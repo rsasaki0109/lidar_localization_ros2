@@ -16,9 +16,10 @@ the obstacle point counts match the run's ``obstacles.csv``.
 
 Display choices: ``--view chase`` (the default) is a perspective camera behind and
 above the published pose, turned with the smoothed direction of travel, drawn by a
-software renderer (points sorted by depth, sized and fogged by it, map coloured by
-height and cropped to ``--map-radius``); ``--view top`` is a fixed 3/4 view fitted
-to the published path in the window. Map points more than ``--map-z-max`` over the
+software renderer (points sorted by depth, sized and fogged by it, the map in one
+cool grey lighter with height, cropped to ``--map-radius``, the scan in orange with a
+dark edge); ``--view top`` is a fixed 3/4 view fitted to the published path in the
+window. Map points more than ``--map-z-max`` over the
 ground are left out and the map is thinned to ``--map-leaf``; scans are subsampled
 for drawing (every person point is kept); poses between two published ones are
 interpolated linearly.
@@ -52,10 +53,11 @@ W, H = rgl.W, rgl.H
 SS = rgl.SS
 TOP, BOTTOM = rgl.TOP, rgl.BOTTOM
 BG = rgl.BG
-SCAN = np.array([255, 222, 40], dtype=np.float32)
+SCAN = np.array([255, 163, 26], dtype=np.float32)
+HALO = np.array([30, 16, 0], dtype=np.float32)
 MAP_LOW = np.array([44, 54, 70], dtype=np.float32)
 MAP_HIGH = np.array([165, 186, 214], dtype=np.float32)
-CROWD = np.array([255, 70, 150], dtype=np.float32)
+CROWD = np.array([240, 60, 215], dtype=np.float32)
 EST = rgl.EST
 GT_COLOR = rgl.GT_COLOR
 TEXT, DIM, TITLE = rgl.TEXT, rgl.DIM, rgl.TITLE
@@ -197,9 +199,9 @@ class ChaseCamera:
         return uv, depth
 
 
-# Map colour by height over the ground, low to high: deep blue, teal, pale green.
+# Map colour by height over the ground, low to high: one cool grey, dark to light.
 HEIGHT_RAMP = np.array(
-    [[70, 90, 160], [50, 135, 185], [55, 185, 170], [150, 220, 150], [230, 242, 205]],
+    [[90, 98, 110], [118, 126, 140], [148, 157, 170], [176, 184, 196], [200, 206, 216]],
     dtype=np.float32,
 )
 
@@ -218,12 +220,16 @@ def chase_map_canvas(
     t = np.clip((z - ground_z) / 7.0, 0.0, 1.0) * (len(HEIGHT_RAMP) - 1)
     i = np.minimum(t.astype(int), len(HEIGHT_RAMP) - 2)
     color = HEIGHT_RAMP[i] + (HEIGHT_RAMP[i + 1] - HEIGHT_RAMP[i]) * (t - i)[:, None]
-    fog = np.clip(1.0 - (depth - 8.0) / fog_m, 0.3, 1.0)[:, None]
-    color = color * fog + np.asarray(BG, dtype=np.float32) * (1.0 - fog)
+    # Near structure brighter, far structure fading into the background.
+    fog = np.clip(1.25 - (depth - 5.0) / fog_m, 0.3, 1.25)[:, None]
+    color = np.minimum(
+        color * fog + np.asarray(BG, dtype=np.float32) * np.maximum(1.0 - fog, 0.0),
+        215.0,
+    )
     # Near points larger: far first, so near ones are drawn over them.
-    for lo, hi, size in ((25.0, np.inf, 2), (10.0, 25.0, 3), (-np.inf, 10.0, 4)):
+    for lo, hi, size in ((25.0, np.inf, 2), (10.0, 25.0, 3), (-np.inf, 10.0, 3)):
         m = (depth >= lo) & (depth < hi)
-        rgl.splat(canvas, uv[m], color[m], 0.8, size)
+        rgl.splat(canvas, uv[m], color[m], 0.9, size)
     return canvas
 
 
@@ -322,7 +328,10 @@ def build(args) -> list:
             canvas = chase_map_canvas(cam, near[crop], ground_z, args.fog)
         world = kept @ pose[:3, :3].T + pose[:3, 3]
         uv = cam.project(world)[0]
-        rgl.splat(canvas, uv[np.isfinite(uv).all(axis=1)], SCAN, 0.95, args.scan_size)
+        uv = uv[np.isfinite(uv).all(axis=1)]
+        # A dark halo one pixel around each scan point keeps it on top of the map.
+        rgl.splat(canvas, uv - 1.0 / SS, HALO, 0.8, args.scan_size + 2)
+        rgl.splat(canvas, uv, SCAN, 1.0, args.scan_size)
         if len(crowd):
             people = crowd @ pose[:3, :3].T + pose[:3, 3]
             uv = cam.project(people)[0]
@@ -354,7 +363,7 @@ def build(args) -> list:
             anchor="ra",
         )
         legend_y = H - BOTTOM - 22
-        map_legend = MAP_HIGH if args.view == "top" else HEIGHT_RAMP[2]
+        map_legend = MAP_HIGH if args.view == "top" else HEIGHT_RAMP[3]
         rgl.label(
             draw, (12, legend_y), "people", color=tuple(int(c) for c in CROWD), size=12
         )
@@ -427,7 +436,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fov", type=float, default=70.0, help="horizontal, degrees")
     ap.add_argument("--map-radius", type=float, default=35.0, help="chase map crop, m")
     ap.add_argument("--fog", type=float, default=35.0, help="chase fog depth, m")
-    ap.add_argument("--scan-size", type=int, default=3, help="scan point size")
+    ap.add_argument("--scan-size", type=int, default=4, help="scan point size")
     ap.add_argument("--margin", type=float, default=6.0, help="top view margin, m")
     ap.add_argument("--azimuth", type=float, default=-90.0)
     ap.add_argument("--elevation", type=float, default=35.0)
