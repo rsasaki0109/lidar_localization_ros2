@@ -90,6 +90,20 @@ is their inputs: RKO-LIO's odometry, and the scans the node drops (a gap over 1 
 restarts the guards' warmup)
 ([docs/benchmark.md](docs/benchmark.md#deterministic-replay-the-same-inputs-with-and-without-j)).
 
+**Fixed: a slow scan among people restarted the seed guards' warmup.** With odometry
+prediction the node restarts the guards' warmup when two scans seeded by the odometry
+are more than 1 s apart. It counted the scans it dropped itself while it aligned a slow
+scan: among people NDT can take 1-1.5 s. The dragged alignments after it then went
+through, and each one kept the guards in their warmup. On Koide `outdoor_hard_02b` with
+synthetic people or vehicles on 29% of the points, every run on the quickstart defaults
+was lost this way (4 of 4). Now the warmup restarts only when the node also waited more
+than 1 s for the scan, or a scan in between came without an odometry seed. Each restart
+logs `odometry seed gap of ... s (the localizer waited ... s for this scan): the seed
+correction guards warm up again`. With the fix, 3 of 4 such runs tracked (0.10-0.11 m
+median), and 1 of 3 at 44%. Nothing changes without a gap over 1 s; no Go2 run of the
+stress test had one
+([docs/benchmark.md](docs/benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
+
 **Fixed: a global fix published after the sensor tilted kept the old roll and pitch.**
 The startup moved a global fix from its scan to now by planar odometry and kept the
 roll and pitch its scan was levelled with. In the EIL_Box recording the handheld rig

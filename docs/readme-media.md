@@ -258,3 +258,71 @@ dataset has a single Long_Stairs recording; Outdoor2 is the only other run on th
 route. The room was not rearranged between the two runs, so the GIF does not show a
 changed environment, and outside the room there is no ground truth. The Outdoor2 bag
 was converted from its first 1.5 GB, not from the checked whole file.
+
+## Tracking in a crowd (`images/readme/localization_crowd_koide_outdoor_hard_02b.gif`)
+
+The quickstart with odometry tracks the handheld Koide run while synthetic people walk
+around the sensor. The people are not in the map and take 26-32% of the points of each
+scan. The GIF shows 14 s of the run at 1×, from 46 s to 60 s, 3-17 s after the crowd
+appears.
+
+**Data:** [Hard Point Cloud Localization Dataset](https://zenodo.org/records/10122133)
+(Koide et al., CC BY 4.0), sequence `outdoor_hard_02b` on `map_outdoor_hard.ply`, with
+the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
+`tools/benchmark/dynamic_obstacles.py`; they are not in the dataset.
+
+### How the GIF run was produced
+
+1. **Run:** `tools/benchmark/run_benchmark.py` with the `outdoor_hard_02b` case of
+   `tools/benchmark/suites/dynamic_obstacles.yaml` and
+   `--inject "--scenario crowd --fraction 0.25 --active 40: --seed 1"`. It plays the bag
+   at 1×, runs online RKO-LIO odometry on the clean cloud, renders the people into the
+   cloud the localizer reads, starts the quickstart with no pose and records
+   `/pcl_pose` and the injector's per-scan log (`obstacles.csv`). Quickstart defaults
+   with odometry prediction; built from the branch that stops a slow scan from
+   restarting the seed guards' warmup
+   ([benchmark](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
+   One 4-core machine, ROS 2 Jazzy.
+2. **Render:** `tools/readme_media/render_crowd_localization.py`, 720 × 405 px, 10 fps,
+   64-colour palette (ffmpeg `palettegen` / `paletteuse`), 140 frames, 14 s, 6.3 MB.
+
+```bash
+python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
+  --case outdoor_hard_02b --repeats 1 --out /tmp/crowd_gif \
+  --inject "--scenario crowd --fraction 0.25 --active 40: --seed 1"
+python3 tools/readme_media/render_crowd_localization.py \
+  --map $KOIDE_ROOT/map_outdoor_hard.ply --bag $KOIDE_ROOT/sequences/outdoor_hard_02b \
+  --topic /livox/points --run /tmp/crowd_gif/outdoor_hard_02b/run1 \
+  --gt $KOIDE_ROOT/gt/traj_lidar_outdoor_hard_02.txt \
+  --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
+            --scenario crowd --fraction 0.25 --active 40: --seed 1" \
+  --start 46 --end 60 --speed 1 --elevation 30 --margin 7 --scan-points 4000 --colors 64 \
+  --caption "Koide outdoor_hard_02b (CC BY 4.0), injected crowd; quickstart, RKO-LIO odometry" \
+  --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
+```
+
+The `--inject` of the render is the case's `inject` list plus the run's arguments.
+
+**What the GIF shows, and what is drawn for display only:**
+- The scans with people were not recorded. The injector places and renders its people
+  from the seed, the scenario and the scan stamp alone, so the renderer replays the bag
+  through it with the run's arguments and the first stamp its log holds. In every
+  rendered scan the number of person points matched the run's log.
+- Each frame is the scan nearest to its time, drawn at `/pcl_pose` (interpolated
+  linearly between two published poses). Light points are the real returns the
+  localizer kept, pink points the people; 4000 real returns per scan are drawn, all the
+  people's.
+- The map is grey, thinned to 0.2 m, without points more than 8 m above the ground.
+  The cyan line is every published pose in the window; the white dashes are the ground
+  truth. The view is fixed, fitted to the path with a 7 m margin.
+- The error is the horizontal distance to the ground truth at the scan; the share is the
+  people's share of that scan's points.
+
+**Result:** in the window, 0.06 m median and 0.15 m maximum horizontal error. The whole
+run: 0.11 m median, 0.47 m p95, 1.49 m maximum (the maximum is at 88 s, in the
+85-89 s stretch where the clean runs reach 1.45 m too).
+
+**Not verified:** one run; on `main` the same crowd lost all three seeds, and on the
+branch 2 of 3 seeds tracked
+([benchmark](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)). The
+people are boxes rendered into real scans, not real people.

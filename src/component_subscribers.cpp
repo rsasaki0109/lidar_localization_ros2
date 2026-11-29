@@ -663,6 +663,23 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   if (!admitScanMessage(msg, &scan_stamp_sec)) {
     return;
   }
+  // For isOdomSeedGap: how long the localizer waited for this scan, and, when this
+  // callback ends (before state_lock is released), whether it went without an
+  // odometry seed.
+  const double callback_start_sec = now().seconds();
+  scan_idle_sec_ = callback_start_sec - last_scan_callback_end_sec_;
+  struct RecordScanCallbackEndAtExit
+  {
+    PCLLocalization * self;
+    double scan_stamp_sec;
+    ~RecordScanCallbackEndAtExit()
+    {
+      self->last_scan_callback_end_sec_ = self->now().seconds();
+      if (self->last_odom_seed_stamp_sec_ != scan_stamp_sec) {
+        self->unseeded_scan_since_odom_seed_ = true;
+      }
+    }
+  } record_scan_callback_end_at_exit{this, scan_stamp_sec};
   // Select by source time, then copy before alignment releases the state lock. Keep the
   // seed and rejected advance on the same observation; receive fresh data for
   // the next scan without changing this scan's prediction halfway through.

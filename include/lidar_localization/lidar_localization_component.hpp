@@ -539,6 +539,12 @@ public:
   lidar_localization::SeedCorrectionReleaseHistory & seed_correction_release_history_{
     scan_tracker_.seed_correction_release_history};
   double last_odom_seed_stamp_sec_{std::numeric_limits<double>::quiet_NaN()};
+  // For isOdomSeedGap: when the last admitted scan's callback ended (node clock), how
+  // long the localizer then waited for the current scan, and whether an admitted
+  // scan went without an odometry seed since the last one with it.
+  double last_scan_callback_end_sec_{std::numeric_limits<double>::quiet_NaN()};
+  double scan_idle_sec_{std::numeric_limits<double>::quiet_NaN()};
+  bool unseeded_scan_since_odom_seed_{false};
   // Set by a trusted /initialpose (seed_correction_guard_trusted_start_position_std_m)
   // and consumed by the next scan's seed selection.
   bool trusted_start_pending_{false};

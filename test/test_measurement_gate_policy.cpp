@@ -481,6 +481,19 @@ void test_odom_seed_gap_detection()
   assert(!ll::isOdomSeedGap(100.0, 100.1));
   assert(!ll::isOdomSeedGap(100.0, 101.0));
   assert(ll::isOdomSeedGap(100.0, 101.2));  // e.g. a covered sensor
+  // The localizer was busy: it took the next scan 0.05 s after finishing the
+  // previous one, and every scan in between was dropped, not unseeded.
+  assert(!ll::isOdomSeedGap(100.0, 102.0, 0.05, false));
+  assert(!ll::isOdomSeedGap(100.0, 102.0, 1.0, false));
+  // It waited: no scans came.
+  assert(ll::isOdomSeedGap(100.0, 102.0, 1.5, false));
+  // A scan in between had no odometry seed (a stalled front end).
+  assert(ll::isOdomSeedGap(100.0, 102.0, 0.05, true));
+  // Unknown or negative waits count as a gap (a clock that went back).
+  assert(ll::isOdomSeedGap(100.0, 102.0, nan, false));
+  assert(ll::isOdomSeedGap(100.0, 102.0, -0.5, false));
+  // No gap stays no gap.
+  assert(!ll::isOdomSeedGap(100.0, 100.9, 5.0, true));
 }
 
 void test_seed_correction_agreement_history()
