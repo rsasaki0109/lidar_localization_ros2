@@ -14,6 +14,7 @@ moving files into subdirectories.
 | Check generic bringup | `check_lidar_localization_bringup.py` |
 | Check MID-360 bringup | `check_mid360_legged_bringup.py` |
 | Run global localization query | `global_localization_query.py` |
+| Add synthetic people and vehicles to a replayed cloud | `dynamic_obstacles.py` (installed from `tools/benchmark/`; [guide](../docs/dynamic_obstacles.md)) |
 
 ## Categories
 

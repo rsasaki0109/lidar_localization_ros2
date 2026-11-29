@@ -470,3 +470,221 @@ def test_pedestrians_scenario_renders_everyone_and_refuses_a_fraction():
         pass
     else:
         raise AssertionError("a fraction with pedestrians must be refused")
+
+
+# ----------------------------------------------------------------------------------
+# A reference trajectory from TF (no ground truth) and the sensor presets
+
+
+def _growing(rows, upto=None):
+    """A GrowingTrajectory fed with ROWS (TUM) up to stamp UPTO."""
+    traj = dyn.GrowingTrajectory()
+    for row in rows:
+        if upto is not None and row[0] > upto:
+            break
+        assert traj.add(row[0], row[1:4], row[4:8])
+    return traj
+
+
+def _curvy_rows(seconds=40.0):
+    t = np.arange(0.0, seconds, 0.1)
+    rows = np.zeros((len(t), 8))
+    rows[:, 0] = 100.0 + t
+    rows[:, 1] = 1.2 * t
+    rows[:, 2] = 3.0 * np.sin(t / 6.0)
+    rows[:, 3] = 1.3
+    yaw = 0.5 * np.cos(t / 6.0)
+    rows[:, 6], rows[:, 7] = np.sin(yaw / 2), np.cos(yaw / 2)
+    return rows
+
+
+def test_growing_trajectory_matches_the_full_one_up_to_its_last_pose():
+    rows = _curvy_rows()
+    full = dyn.Trajectory(rows)
+    traj = _growing(rows, upto=110.0)
+    assert not traj.complete and full.complete
+    assert traj.start == full.start and len(traj) == 101
+    for stamp in (100.0, 103.37, 109.99, 110.0):
+        r0, p0 = full.pose(stamp)
+        r1, p1 = traj.pose(stamp)
+        assert np.allclose(r0, r1) and np.allclose(p0, p1)
+    assert np.isclose(traj.s[-1], full.s[100])
+    # Beyond its last pose it holds it.
+    assert np.allclose(traj.pose(115.0)[1], full.pose(110.0)[1])
+    # A pose that is not after the last is refused.
+    assert not traj.add(110.0, (0, 0, 0), (0, 0, 0, 1))
+    assert not traj.add(105.0, (0, 0, 0), (0, 0, 0, 1))
+    assert len(traj) == 101
+
+
+def test_growing_trajectory_with_one_pose_and_its_tum_row():
+    traj = dyn.GrowingTrajectory()
+    assert not traj.covers(5.0)
+    q = np.array([0.0, 0.0, math.sin(0.3), math.cos(0.3)])
+    traj.add(5.0, (1.0, 2.0, 3.0), q)
+    assert traj.covers(5.0)
+    rotation, position = traj.pose(7.0)
+    assert np.allclose(position, [1.0, 2.0, 3.0])
+    assert math.isclose(traj.heading(5.0), 0.6, abs_tol=1e-9)
+    values = [float(v) for v in traj.tum_row().split()]
+    assert np.allclose(values, [5.0, 1.0, 2.0, 3.0, *q], atol=1e-6)
+    # tum_line writes the same pose from a rotation matrix.
+    again = [float(v) for v in dyn.tum_line(5.0, rotation, position).split()]
+    assert np.allclose(again, values, atol=1e-6)
+
+
+def test_online_pedestrians_use_only_poses_already_known():
+    rows = _curvy_rows()
+    occupancy = _street_map()
+    # Fed one pose per scan, as from TF...
+    online = dyn.GrowingTrajectory()
+    crowd = None
+    seen = []
+    for row in rows[:250]:
+        online.add(row[0], row[1:4], row[4:8])
+        if crowd is None:
+            crowd = dyn.PedestrianCrowd(3, online, 25, occupancy, 1.3)
+        seen.append(crowd.obstacles(row[0] + 0.03))
+        # ... no grid step is simulated past the last pose.
+        last_step = crowd.t0 + (len(crowd.history) - 1) * crowd.STEP_SEC
+        assert last_step <= online.t[-1] + 1e-6
+    # The same crowd on the trajectory known to its end gives the same people: later
+    # poses never change what was shown (and the run is deterministic).
+    known = _growing(rows)
+    later = dyn.PedestrianCrowd(3, known, 25, occupancy, 1.3)
+    again = [later.obstacles(row[0] + 0.03) for row in rows[:250]]
+    assert seen == again
+    # The people walk, and are shown one grid step (0.1 s) late: at 120 s where the
+    # simulation had them at 119.9 s (grid step 199).
+    assert any(o.stride is not None for o in seen[-1])
+    shown = np.array([[o.x, o.y] for o in later.obstacles(120.0)])
+    assert np.allclose(shown, later.history[199][0], atol=1e-6)
+
+
+def test_online_scenarios_do_not_look_ahead():
+    rows = _curvy_rows()
+    for scenario in ("crowd", "crossing", "alongside", "startup"):
+        # TF gives the pose at each scan's own stamp.
+        for stamp in rows[[0, 42, 177, 250], 0]:
+            partial = _growing(rows, upto=stamp)
+            full = _growing(rows)
+            a = dyn.scenario_obstacles(scenario, stamp, partial, 2, 1.3)
+            b = dyn.scenario_obstacles(scenario, stamp, full, 2, 1.3)
+            assert a == b, (scenario, stamp)
+    # With the whole route known, crowd and crossing look ahead as before.
+    full = dyn.Trajectory(rows)
+    stamp = rows[42, 0]
+    ahead = dyn.scenario_obstacles("crowd", stamp, full, 2, 1.3)
+    online = dyn.scenario_obstacles("crowd", stamp, _growing(rows, upto=stamp), 2, 1.3)
+    assert ahead != online
+    try:
+        dyn.scenario_obstacles("parked", stamp, _growing(rows, upto=stamp), 2, 1.3)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("parked needs the whole route")
+
+
+def _online_args(**overrides):
+    args = types.SimpleNamespace(
+        pattern="rings:-15:15:31:1",
+        sensor_height="1.3",
+        ground_z=None,
+        active=None,
+        scenario="pedestrians",
+        seed=0,
+        fraction=None,
+        people=20,
+        person_shape="box",
+        obstacle_leaf=0.0,
+        min_range=0.5,
+        max_range=100.0,
+        count_leaf=0.0,
+    )
+    vars(args).update(overrides)
+    return args
+
+
+def test_injector_on_a_growing_trajectory():
+    rows = _curvy_rows()
+    traj = dyn.GrowingTrajectory()
+    injector = dyn.Injector(_online_args(), traj, None)
+    assert injector.crowd is None  # started with the first pose
+    xyz = _ring_scan(height=1.3)
+    shown = []
+    for row in rows[:60:3]:
+        traj.add(row[0], row[1:4], row[4:8])
+        rendered, obstacles = injector.process(row[0], xyz)
+        assert rendered is not None and len(obstacles) == 20
+        shown.append(len(rendered.obstacle_points))
+    assert injector.crowd.t0 == rows[0, 0] and max(shown) > 0
+    for scenario in ("crowd", "crossing", "alongside", "startup"):
+        traj = _growing(rows, upto=101.0)
+        injector = dyn.Injector(_online_args(scenario=scenario), traj, None)
+        rendered, obstacles = injector.process(101.0, xyz)
+        assert rendered is not None and obstacles, scenario
+    try:
+        dyn.Injector(_online_args(scenario="parked"), dyn.GrowingTrajectory(), None)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("parked must be refused without the whole route")
+
+
+def test_sensor_presets_parse_to_their_field_of_view():
+    expected = {
+        "mid360": ("random", -7.0, 52.0, None),
+        "velodyne_vlp16": ("rings", -15.0, 15.0, 16),
+        "velodyne_hdl32": ("rings", -30.67, 10.67, 32),
+        "velodyne_vls128": ("rings", -25.0, 15.0, 128),
+        "ouster_os1_64": ("rings", -22.5, 22.5, 64),
+        "ouster_os1_128": ("rings", -22.5, 22.5, 128),
+        "hesai_xt32": ("rings", -16.0, 15.0, 32),
+    }
+    assert set(dyn.SENSOR_PRESETS) == set(expected)
+    for name, (kind, low, high, rings) in expected.items():
+        pattern = dyn.RayPattern.parse(dyn.SENSOR_PRESETS[name])
+        assert pattern.kind == kind, name
+        assert math.isclose(math.degrees(pattern.el_min), low, abs_tol=1e-9)
+        assert math.isclose(math.degrees(pattern.el_max), high, abs_tol=1e-9)
+        if rings:
+            assert pattern.rings == rings
+            assert 0.05 < math.degrees(pattern.az_step) < 0.5
+    # The default pattern is the VLS-128 preset, as before.
+    assert dyn.SENSOR_PRESETS["velodyne_vls128"] == dyn.DEFAULT_PATTERN
+
+
+def test_command_line_reference_and_presets():
+    base = ["--input", "/a_raw", "--output", "/a", "--scenario", "pedestrians"]
+    args = dyn.parse_args([*base, "--reference-frame", "odom", "--sensor", "mid360"])
+    assert args.gt is None and args.reference_frame == "odom"
+    assert args.pattern == "random:-7:52"
+    args = dyn.parse_args([*base, "--gt", "gt.tum"])
+    assert args.pattern == dyn.DEFAULT_PATTERN and args.reference_frame is None
+    # --pattern wins over --sensor.
+    args = dyn.parse_args(
+        [*base, "--gt", "x", "--sensor", "mid360", "--pattern", "random:0:10"]
+    )
+    assert args.pattern == "random:0:10"
+    for bad in ([], ["--gt", "x", "--reference-frame", "odom"], ["--sensor", "x"]):
+        try:
+            dyn.parse_args([*base, *bad])
+        except SystemExit:
+            pass
+        else:
+            raise AssertionError(f"accepted {bad}")
+    assert dyn.strip_ros_args(
+        [
+            "--gt",
+            "x",
+            "--ros-args",
+            "-r",
+            "__node:=d",
+            "-p",
+            "a:=1",
+            "--",
+            "--seed",
+            "2",
+        ]
+    ) == ["--gt", "x", "--seed", "2"]
+    assert dyn.strip_ros_args(["--ros-args", "-p", "use_sim_time:=true"]) == []

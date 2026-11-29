@@ -17,14 +17,25 @@ torso, shoulders, two arms and a head, 1.6-1.8 m tall and 0.9-1.1 times as wide 
 the seed), legs and arms swinging in step with its walk (standing people do not
 swing). It is cast and sampled like a box; a ray stops at the nearest part.
 
-They are placed in the ground-truth (= map) frame from the ground-truth trajectory, and
-rendered by ray casting from the sensor:
+They are placed in the frame of a reference trajectory of the sensor, and rendered by
+ray casting from the sensor. The reference is either
+
+  * a TUM file (``--gt``: ground truth, or poses recorded from a clean run), known in
+    full from the start, or
+  * TF (``--reference-frame F``): the sensor's pose in frame F (e.g. ``odom`` from the
+    odometry) at each scan stamp, looked up online. The trajectory then grows with the
+    scans, and the scenarios only use the poses up to the current scan (below).
+
+The rendering:
   * every real point whose ray hits an obstacle before it is removed (occlusion);
   * the obstacle's surface is sampled with the sensor's pattern: rings (``--pattern
     rings:EL_MIN:EL_MAX:RINGS:AZ_STEP_DEG``, e.g. a spinning Velodyne) or uniformly
     random rays (``--pattern random:EL_MIN:EL_MAX[:COUNT]``, a Livox MID-360; COUNT
     defaults to the scan's point count), thinned to ``--obstacle-leaf`` like the bag;
   * a synthetic return behind a real one in the same direction is dropped.
+
+``--sensor NAME`` picks a pattern for a common sensor (SENSOR_PRESETS; approximate:
+uniform rings over the datasheet's vertical field of view).
 
 Scenarios (``--scenario``):
 
@@ -55,11 +66,25 @@ placement is a function of the seed, the scenario and the time only, so a run is
 reproducible whatever the scan rate or start. A placement that cuts the map (a wall)
 or the sensor is skipped when ``--map`` is given.
 
+With ``--reference-frame`` (no ground truth) nothing may look ahead along the route:
+``crowd`` centres an episode on the sensor at its start (not halfway through it),
+``crossing`` aims its cars from the sensor's pose at their spawn, ``pedestrians``
+simulates each 0.1 s step once the trajectory reaches it and shows people as they
+were one step (0.1 s) before the scan, and ``parked`` (which needs the whole route) is
+refused. A run is still a function of the seed and the poses: the same bag and
+odometry give the same obstacles. A scan whose pose TF cannot give within
+``--tf-timeout`` passes through unchanged. ``--save-trajectory TUM`` writes the poses
+used, for a second run with ``--gt``.
+
 ``--log CSV`` writes one row per scan: the achieved share, the share after a voxel
 filter of ``--count-leaf`` (the localizer's), the obstacles shown and the time taken.
 
-usage: dynamic_obstacles.py --input T_raw --output T --gt GT.tum --scenario S
-                            [--fraction F] [--seed N] [--pattern P] [--map MAP]
+usage: dynamic_obstacles.py --input T_raw --output T --scenario S
+                            (--gt GT.tum | --reference-frame F [--fixed-frame O]
+                             [--sensor-frame S] [--tf-timeout SEC]
+                             [--tf-tolerance SEC])
+                            [--fraction F] [--seed N] [--pattern P | --sensor NAME]
+                            [--map MAP] [--save-trajectory TUM]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
                             [--person-shape box|human] [--people N]
 """
@@ -85,6 +110,26 @@ KINDS = {
 SCENARIOS = ("crowd", "crossing", "alongside", "parked", "startup")
 # Scenarios with state: a simulated population (PedestrianCrowd).
 SIMULATED = ("pedestrians",)
+# --sensor presets: approximate scan patterns (uniform rings over the datasheet's
+# vertical field of view, the horizontal step at 10 Hz). The real ring spacing of
+# some sensors is not uniform; the obstacles only need a plausible density.
+SENSOR_PRESETS = {
+    # Livox MID-360: non-repeating, 360 x 59 deg (-7 to +52), ~200k points/s.
+    "mid360": "random:-7:52",
+    # Livox Avia / HAP-like forward sensors are not 360 deg and are not covered.
+    # Velodyne VLP-16 (Puck): 16 rings over +-15 deg, 0.2 deg at 10 Hz.
+    "velodyne_vlp16": "rings:-15:15:16:0.2",
+    # Velodyne HDL-32E: 32 rings, -30.67 to +10.67 deg, 0.16 deg at 10 Hz.
+    "velodyne_hdl32": "rings:-30.67:10.67:32:0.16",
+    # Velodyne VLS-128 (Alpha Prime): 128 rings, -25 to +15 deg, 0.2 deg at 10 Hz.
+    "velodyne_vls128": "rings:-25:15:128:0.2",
+    # Ouster OS1-64 / OS1-128: 45 deg (+-22.5), 1024 columns at 10 Hz (0.35 deg).
+    "ouster_os1_64": "rings:-22.5:22.5:64:0.35",
+    "ouster_os1_128": "rings:-22.5:22.5:128:0.35",
+    # Hesai XT32: 32 rings, -16 to +15 deg (1 deg apart), 0.18 deg at 10 Hz.
+    "hesai_xt32": "rings:-16:15:32:0.18",
+}
+DEFAULT_PATTERN = "rings:-25:15:128:0.2"
 # A synthetic return this much behind a real one in the same direction is hidden.
 HIDE_MARGIN_M = 0.5
 # Obstacles farther than this from the sensor are left out: they add little.
@@ -133,6 +178,9 @@ def quaternion_matrix(q) -> np.ndarray:
 class Trajectory:
     """Ground-truth sensor poses (TUM: t x y z qx qy qz qw), interpolated."""
 
+    # Known in full from the start: scenarios may look ahead along the route.
+    complete = True
+
     def __init__(self, rows: np.ndarray):
         rows = np.asarray(rows, dtype=float)
         rows = rows[np.argsort(rows[:, 0])]
@@ -173,6 +221,56 @@ class Trajectory:
         """The first stamp at which the route has covered S metres (clamped)."""
         i = int(np.clip(np.searchsorted(self.s, s), 0, len(self.t) - 1))
         return float(self.t[i])
+
+    def __len__(self) -> int:
+        return len(self.t)
+
+
+class GrowingTrajectory(Trajectory):
+    """A trajectory known only up to now: one pose is added per scan (from TF).
+
+    Poses after the last one are clamped to it, so scenarios built on it must not
+    look ahead (``complete`` is False); everything up to the last pose is exact and
+    does not change when later poses are added.
+    """
+
+    complete = False
+
+    def __init__(self):
+        self.t = np.zeros(0)
+        self.p = np.zeros((0, 3))
+        self.q = np.zeros((0, 4))
+        self.s = np.zeros(0)
+
+    def add(self, stamp: float, position, quaternion) -> bool:
+        """Append the pose at STAMP (x, y, z and qx, qy, qz, qw); False (and nothing
+        added) if STAMP is not after the last pose."""
+        if len(self.t) and stamp <= self.t[-1]:
+            return False
+        q = np.asarray(quaternion, dtype=float)
+        q = q / np.linalg.norm(q)
+        p = np.asarray(position, dtype=float)
+        step = float(np.hypot(*(p[:2] - self.p[-1, :2]))) if len(self.t) else 0.0
+        self.t = np.append(self.t, float(stamp))
+        self.p = np.vstack([self.p, p])
+        self.q = np.vstack([self.q, q])
+        self.s = np.append(self.s, (self.s[-1] if len(self.s) else 0.0) + step)
+        return True
+
+    def covers(self, stamp: float, slack: float = 0.1) -> bool:
+        return len(self.t) > 0 and super().covers(stamp, slack)
+
+    def pose(self, stamp: float) -> tuple[np.ndarray, np.ndarray]:
+        if len(self.t) == 1:
+            return quaternion_matrix(self.q[0]), self.p[0].copy()
+        return super().pose(stamp)
+
+    def tum_row(self, i: int = -1) -> str:
+        p, q = self.p[i], self.q[i]
+        return (
+            f"{self.t[i]:.9f} {p[0]:.6f} {p[1]:.6f} {p[2]:.6f} "
+            f"{q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f}"
+        )
 
 
 # ----------------------------------------------------------------------------------
@@ -228,8 +326,9 @@ def scenario_obstacles(
         for i in range(count or 120):
             rng, spawn = _episode(seed, 1, i, stamp, start, length)
             # Centred on where the sensor is halfway through the episode, so a moving
-            # sensor passes through the crowd.
-            centre = _ground(traj, spawn + 0.5 * length, sensor_height)
+            # sensor passes through the crowd (online: where it was at the start).
+            anchor = spawn + 0.5 * length if traj.complete else spawn
+            centre = _ground(traj, anchor, sensor_height)
             radius = rng.uniform(1.5, 10.0)
             bearing = rng.uniform(-math.pi, math.pi)
             walk = rng.uniform(-math.pi, math.pi)
@@ -261,8 +360,10 @@ def scenario_obstacles(
             platoon, member = divmod(i, 3)
             rng, spawn = _episode(seed, 2, platoon, stamp, start, length)
             middle = spawn + 0.5 * length
-            centre = _ground(traj, middle, sensor_height)
-            heading = traj.heading(middle)
+            # Aimed from the sensor's pose when they cross (online: at their spawn).
+            anchor = middle if traj.complete else spawn
+            centre = _ground(traj, anchor, sensor_height)
+            heading = traj.heading(anchor)
             ahead = rng.uniform(5.0, 25.0)
             direction = heading + (math.pi / 2 if rng.uniform() < 0.5 else -math.pi / 2)
             speed = rng.uniform(6.0, 12.0)
@@ -325,6 +426,11 @@ def scenario_obstacles(
             for a, b, kind in slots[: count or len(slots)]
         ]
     if scenario == "parked":
+        if not traj.complete:
+            raise ValueError(
+                "parked needs the whole route: use --gt (e.g. a trajectory saved with "
+                "--save-trajectory from a clean run)"
+            )
         spacing = 3.0
         n = count or 2 * (int(traj.s[-1] / spacing) + 4)
         out = []
@@ -617,20 +723,40 @@ class PedestrianCrowd:
 
     def advance_to(self, stamp: float) -> None:
         """Simulate up to the grid step after STAMP."""
-        last = math.ceil((stamp - self.t0) / self.STEP_SEC) + 1
+        self.advance_steps(math.ceil((stamp - self.t0) / self.STEP_SEC) + 1)
+
+    def advance_steps(self, last: int) -> None:
+        """Simulate up to grid step LAST."""
         while len(self.history) <= last:
             self._step(len(self.history))
             self.history.append(self._snapshot())
 
     def obstacles(self, stamp: float) -> list[Obstacle]:
-        """Every person at STAMP, interpolated between the two grid steps around it."""
+        """Every person at STAMP, interpolated between the two grid steps around it.
+
+        On a trajectory that is still growing (``traj.complete`` False) the people are
+        shown as they were one grid step before STAMP, so both grid steps used are at
+        or before STAMP: a step is simulated only from poses already known, and adding
+        later poses never changes it."""
         stamp = max(stamp, self.t0)
-        self.advance_to(stamp)
-        f = (stamp - self.t0) / self.STEP_SEC
-        k = math.floor(f)
+        if self.traj.complete:
+            self.advance_to(stamp)
+            f = (stamp - self.t0) / self.STEP_SEC
+            k = math.floor(f)
+        else:
+            # The last grid step at or before STAMP (whose pose is known: the
+            # scan's own pose is added before it is rendered).
+            reached = math.floor((stamp - self.t0) / self.STEP_SEC + 1e-6)
+            stamp = max(self.t0, stamp - self.STEP_SEC)
+            f = (stamp - self.t0) / self.STEP_SEC
+            k = math.floor(f)
+            self.advance_steps(max(k, min(k + 1, reached)))
         a = f - k
         p0, z0, _, w0, walking0 = self.history[k]
-        p1, z1, yaw1, w1, walking1 = self.history[k + 1]
+        # (Online, within the first step: the start itself.)
+        p1, z1, yaw1, w1, walking1 = self.history[
+            k + 1 if self.traj.complete or k + 1 <= reached else k
+        ]
         jump = np.hypot(*(p1 - p0).T) > 1.0  # recycled in between: no sweep
         pos = np.where(jump[:, None], p1, (1 - a) * p0 + a * p1)
         z = np.where(jump, z1, (1 - a) * z0 + a * z1)
@@ -1250,6 +1376,25 @@ def read_map_points(path) -> np.ndarray:
     return values[:, [fields.index(c) for c in "xyz"]].astype(float)
 
 
+def tum_line(stamp: float, rotation: np.ndarray, position: np.ndarray) -> str:
+    """One TUM row (t x y z qx qy qz qw) for a pose."""
+    m = rotation
+    w = math.sqrt(max(0.0, 1.0 + m[0, 0] + m[1, 1] + m[2, 2])) / 2.0
+    x = math.copysign(
+        math.sqrt(max(0.0, 1.0 + m[0, 0] - m[1, 1] - m[2, 2])) / 2.0, m[2, 1] - m[1, 2]
+    )
+    y = math.copysign(
+        math.sqrt(max(0.0, 1.0 - m[0, 0] + m[1, 1] - m[2, 2])) / 2.0, m[0, 2] - m[2, 0]
+    )
+    z = math.copysign(
+        math.sqrt(max(0.0, 1.0 - m[0, 0] - m[1, 1] + m[2, 2])) / 2.0, m[1, 0] - m[0, 1]
+    )
+    p = position
+    return (
+        f"{stamp:.9f} {p[0]:.6f} {p[1]:.6f} {p[2]:.6f} {x:.9f} {y:.9f} {z:.9f} {w:.9f}"
+    )
+
+
 def estimate_sensor_height(xyz: np.ndarray, rotation: np.ndarray) -> float:
     """Height of the sensor over the ground from one scan: the median map-frame height
     of the lowest third of the returns 2-10 m away horizontally."""
@@ -1279,17 +1424,25 @@ class Injector:
             self.sensor_height = None
         else:
             self.sensor_height = float(args.sensor_height)
+        # As given (None: auto), for a crowd that starts later (below).
+        self.configured_height = self.sensor_height
         self.active = None
         self.first_stamp = None
         if args.active:
             a, _, b = args.active.partition(":")
             self.active = (float(a or "-inf"), float(b or "inf"))
         self.crowd = None
-        if args.scenario == "pedestrians":
-            if getattr(args, "fraction", None) is not None:
-                raise ValueError(
-                    "--fraction does not apply to pedestrians; use --people"
-                )
+        if args.scenario == "parked" and not traj.complete:
+            raise ValueError(
+                "parked needs the whole route: use --gt (e.g. a trajectory saved with "
+                "--save-trajectory from a clean run)"
+            )
+        if (
+            args.scenario == "pedestrians"
+            and getattr(args, "fraction", None) is not None
+        ):
+            raise ValueError("--fraction does not apply to pedestrians; use --people")
+        if args.scenario == "pedestrians" and traj.complete:
             self.crowd = PedestrianCrowd(
                 args.seed,
                 traj,
@@ -1352,6 +1505,19 @@ class Injector:
         elapsed = stamp - self.first_stamp
         if self.active and not self.active[0] <= elapsed <= self.active[1]:
             return None, []
+        if self.crowd is None and self.args.scenario == "pedestrians":
+            # A growing trajectory: the crowd starts at its first pose and is
+            # simulated step by step as the scans come (no background thread). Its
+            # ground is the one it would get with --gt: the map's, the given
+            # --sensor-height, else 1.5 m under the first pose.
+            self.crowd = PedestrianCrowd(
+                self.args.seed,
+                self.traj,
+                getattr(self.args, "people", 0) or 0,
+                self.occupancy,
+                self.configured_height,
+            )
+            self._crowd_lock = threading.Lock()
         if self.crowd is not None:
             # Placed by the simulation clear of the map and the sensor: all of them,
             # with no placement test that could drop one near the sensor.
@@ -1383,8 +1549,45 @@ def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--input", required=True, help="cloud topic to read")
     parser.add_argument("--output", required=True, help="cloud topic to publish")
+    reference = parser.add_mutually_exclusive_group(required=True)
+    reference.add_argument(
+        "--gt",
+        type=Path,
+        help="TUM trajectory of the sensor (ground truth or a clean run's poses)",
+    )
+    reference.add_argument(
+        "--reference-frame",
+        help="no ground truth: the sensor's pose in this TF frame at each scan "
+        "(odom from the odometry is safest; map from the localizer feeds its own "
+        "output back)",
+    )
     parser.add_argument(
-        "--gt", required=True, type=Path, help="TUM trajectory, map frame"
+        "--sensor-frame",
+        help="the sensor's TF frame (default: the cloud's header.frame_id)",
+    )
+    parser.add_argument(
+        "--fixed-frame",
+        help="with --reference-frame: look the pose up through this frame, taking "
+        "the reference frame at its latest time (e.g. odom, for --reference-frame "
+        "map: the localizer's map -> odom of the scan does not exist yet)",
+    )
+    parser.add_argument(
+        "--tf-timeout",
+        type=float,
+        default=0.3,
+        help="seconds to wait for the scan's pose in TF; else it passes unchanged",
+    )
+    parser.add_argument(
+        "--tf-tolerance",
+        type=float,
+        default=0.05,
+        help="seconds: take the latest pose in TF if it is this close to the scan "
+        "(odometry often stamps its pose a little before the cloud)",
+    )
+    parser.add_argument(
+        "--save-trajectory",
+        type=Path,
+        help="write the reference pose of each scan here (TUM), e.g. for --gt",
     )
     parser.add_argument("--scenario", required=True, choices=SCENARIOS + SIMULATED)
     parser.add_argument("--fraction", type=float, help="obstacle share of the points")
@@ -1402,7 +1605,16 @@ def parse_args(argv=None):
         help="pedestrians as 0.5 x 0.5 x 1.7 m boxes (the default), or as a body: "
         "legs, torso, shoulders, arms and head, 1.6-1.8 m tall, walking",
     )
-    parser.add_argument("--pattern", default="rings:-25:15:128:0.2")
+    parser.add_argument(
+        "--pattern",
+        help="rings:EL_MIN:EL_MAX:RINGS:AZ_STEP_DEG or random:EL_MIN:EL_MAX[:COUNT] "
+        f"(default {DEFAULT_PATTERN}, or --sensor's)",
+    )
+    parser.add_argument(
+        "--sensor",
+        choices=sorted(SENSOR_PRESETS),
+        help="a scan pattern preset (approximate); --pattern overrides it",
+    )
     parser.add_argument("--obstacle-leaf", type=float, default=0.0)
     parser.add_argument("--count-leaf", type=float, default=0.0)
     parser.add_argument("--min-range", type=float, default=0.5)
@@ -1417,19 +1629,134 @@ def parse_args(argv=None):
     parser.add_argument("--active", help="START:END seconds from the first scan")
     parser.add_argument("--log", type=Path)
     parser.add_argument("--reliable", action="store_true", help="reliable subscription")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    args.pattern = resolve_pattern(args.pattern, args.sensor)
+    return args
+
+
+def resolve_pattern(pattern: str | None, sensor: str | None) -> str:
+    """--pattern if given, else --sensor's preset, else the default (a VLS-128)."""
+    if pattern:
+        return pattern
+    if sensor:
+        return SENSOR_PRESETS[sensor]
+    return DEFAULT_PATTERN
+
+
+def strip_ros_args(argv: list[str]) -> list[str]:
+    """ARGV without the ``--ros-args ... [--]`` blocks that ros2 run and launch add."""
+    out, inside = [], False
+    for arg in argv:
+        if arg == "--ros-args":
+            inside = True
+        elif inside and arg == "--":
+            inside = False
+        elif not inside:
+            out.append(arg)
+    return out
+
+
+class TfReference:
+    """The sensor's pose in a reference frame at a scan stamp, from TF.
+
+    An odometry publishes the pose of a scan only after it has the scan, and often
+    stamped a little before the cloud's header (at its first or last point). So the
+    exact stamp is tried first, then the latest pose if it is within TOLERANCE of the
+    scan, waiting up to TIMEOUT for either. After a scan without a pose, scans wait
+    at most RETRY_WAIT_SEC until one has a pose again, so a stalled odometry does
+    not hold every scan back by the full timeout.
+    """
+
+    RETRY_WAIT_SEC = 0.05
+
+    def __init__(self, node, frame, fixed_frame=None, timeout=0.3, tolerance=0.05):
+        from tf2_ros import Buffer, TransformListener
+
+        self.frame = frame
+        self.fixed_frame = fixed_frame
+        self.timeout = timeout
+        self.tolerance = tolerance
+        self.buffer = Buffer()
+        # Its own thread: a lookup waits inside the cloud callback.
+        self.listener = TransformListener(self.buffer, node, spin_thread=True)
+        self.failures = 0
+        self.last_ok = True
+
+    def _once(self, sensor_frame: str, stamp):
+        from rclpy.time import Time
+
+        if self.fixed_frame:
+            return self.buffer.lookup_transform_full(
+                self.frame, Time(), sensor_frame, stamp, self.fixed_frame
+            )
+        try:
+            return self.buffer.lookup_transform(self.frame, sensor_frame, stamp)
+        except Exception:  # try the latest pose instead
+            latest = self.buffer.lookup_transform(self.frame, sensor_frame, Time())
+            got = Time.from_msg(latest.header.stamp).nanoseconds * 1e-9
+            if abs(got - stamp.nanoseconds * 1e-9) <= self.tolerance:
+                return latest
+            raise
+
+    def lookup(self, sensor_frame: str, stamp_msg):
+        """(position, quaternion xyzw) or None, with the reason printed once in a
+        while."""
+        from rclpy.time import Time
+
+        stamp = Time.from_msg(stamp_msg)
+        wait = self.timeout if self.last_ok else min(self.timeout, self.RETRY_WAIT_SEC)
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                tf = self._once(sensor_frame, stamp)
+                break
+            except Exception as error:  # noqa: BLE001 - any TF failure passes the scan
+                if time.monotonic() < deadline:
+                    time.sleep(0.005)
+                    continue
+                self.failures += 1
+                self.last_ok = False
+                if self.failures in (1, 10, 100) or self.failures % 1000 == 0:
+                    print(
+                        f"no {self.frame} -> {sensor_frame} pose for a scan "
+                        f"({self.failures} so far), passed unchanged: {error}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                return None
+        self.last_ok = True
+        t, r = tf.transform.translation, tf.transform.rotation
+        return (t.x, t.y, t.z), (r.x, r.y, r.z, r.w)
 
 
 def main(argv=None) -> int:
-    args = parse_args(argv)
+    ros_argv = list(sys.argv if argv is None else [sys.argv[0], *argv])
+    args = parse_args(strip_ros_args(ros_argv[1:]))
     import rclpy
+    from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy
     from sensor_msgs.msg import PointCloud2
 
-    traj = Trajectory.load(args.gt)
+    traj = Trajectory.load(args.gt) if args.gt else GrowingTrajectory()
+    if args.reference_frame and args.map:
+        print(
+            f"--map must be in the reference frame {args.reference_frame!r}: "
+            "skip it unless the map is in that frame",
+            file=sys.stderr,
+            flush=True,
+        )
     occupancy = MapOccupancy(read_map_points(args.map)) if args.map else None
-    injector = Injector(args, traj, occupancy)
+    try:
+        injector = Injector(args, traj, occupancy)
+    except ValueError as error:
+        print(f"dynamic_obstacles.py: {error}", file=sys.stderr)
+        return 2
+    saved = (
+        args.save_trajectory.open("w", encoding="utf-8")
+        if args.save_trajectory
+        else None
+    )
     log = args.log.open("w", newline="", encoding="utf-8") if args.log else None
     writer = None
     if log:
@@ -1448,8 +1775,19 @@ def main(argv=None) -> int:
             ]
         )
 
-    rclpy.init()
+    rclpy.init(args=ros_argv)
     node = Node("dynamic_obstacles")
+    tf_reference = (
+        TfReference(
+            node,
+            args.reference_frame,
+            args.fixed_frame,
+            args.tf_timeout,
+            args.tf_tolerance,
+        )
+        if args.reference_frame
+        else None
+    )
     publisher = node.create_publisher(
         PointCloud2,
         args.output,
@@ -1461,9 +1799,25 @@ def main(argv=None) -> int:
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
         raw, xyz, fields = cloud_arrays(msg)
         finite = np.isfinite(xyz).all(axis=1)
-        rendered, obstacles = injector.process(
-            stamp, np.where(finite[:, None], xyz, 0.0)
-        )
+        pose_ok = True
+        if tf_reference is not None:
+            pose = tf_reference.lookup(
+                args.sensor_frame or msg.header.frame_id, msg.header.stamp
+            )
+            pose_ok = pose is not None and traj.add(stamp, *pose)
+        if saved and pose_ok:
+            if tf_reference is not None:
+                saved.write(traj.tum_row() + "\n")
+            elif traj.covers(stamp):
+                rotation, position = traj.pose(stamp)
+                saved.write(tum_line(stamp, rotation, position) + "\n")
+            saved.flush()
+        if pose_ok:
+            rendered, obstacles = injector.process(
+                stamp, np.where(finite[:, None], xyz, 0.0)
+            )
+        else:
+            rendered, obstacles = None, []
         out = PointCloud2()
         out.header = msg.header
         out.fields = msg.fields
@@ -1502,6 +1856,7 @@ def main(argv=None) -> int:
                     f"{1000 * (time.perf_counter() - began):.1f}",
                 ]
             )
+            log.flush()
 
     qos = QoSProfile(
         depth=10,
@@ -1512,11 +1867,13 @@ def main(argv=None) -> int:
     node.create_subscription(PointCloud2, args.input, on_cloud, qos)
     try:
         rclpy.spin(node)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, ExternalShutdownException):
         pass
     finally:
         if log:
             log.close()
+        if saved:
+            saved.close()
         node.destroy_node()
         if rclpy.ok():
             rclpy.shutdown()

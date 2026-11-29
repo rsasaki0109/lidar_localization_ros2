@@ -278,6 +278,7 @@ Using it:
 - [Without ROS 2](docs/core.md): the registration as a library (`lidar_localization_core`) with a C API, for simulators and offline tools
 - [Frames](docs/frame_contract.md) and [troubleshooting](docs/troubleshooting.md)
 - [Map alignment](docs/map_alignment.md): map frame and pose offsets
+- [Dynamic obstacles](docs/dynamic_obstacles.md): stress-test your localization with synthetic people and vehicles in your own bag
 
 How it works:
 

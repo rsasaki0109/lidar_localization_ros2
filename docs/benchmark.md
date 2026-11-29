@@ -1524,6 +1524,9 @@ margin but no accuracy. The stress test below goes further.
 
 ### The stress test
 
+To run it on your own bag and map, without ground truth, see
+[dynamic_obstacles.md](dynamic_obstacles.md).
+
 [`tools/benchmark/dynamic_obstacles.py`](../tools/benchmark/dynamic_obstacles.py) renders
 boxes into the replayed scans online: pedestrians (0.5 x 0.5 x 1.7 m), cars
 (4.5 x 1.8 x 1.5 m) and trucks or buses (10 x 2.5 x 3 m). The bag plays the cloud as

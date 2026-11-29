@@ -104,6 +104,19 @@ median), and 1 of 3 at 44%. Nothing changes without a gap over 1 s; no Go2 run o
 stress test had one
 ([docs/benchmark.md](docs/benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
+**New: dynamic obstacles on your own bag, without ground truth.** The obstacle
+injector is installed (`ros2 run lidar_localization_ros2 dynamic_obstacles.py`, and
+`launch/dynamic_obstacles.launch.py`) and has a user guide,
+[docs/dynamic_obstacles.md](docs/dynamic_obstacles.md). `--reference-frame odom` places
+the obstacles from the sensor's pose in TF at each scan, so no ground-truth file is
+needed. Online the scenarios do not look ahead along the route: `pedestrians` simulates
+each 0.1 s step once the poses reach it and shows people 0.1 s late, `crowd` and
+`crossing` start each episode from the pose at its start, and `parked` is refused.
+`--save-trajectory` writes the poses used, for a later run with `--gt`. `--sensor`
+picks an approximate scan pattern (`mid360`, `velodyne_vlp16`, `velodyne_hdl32`,
+`velodyne_vls128`, `ouster_os1_64`, `ouster_os1_128`, `hesai_xt32`). With `--gt` the
+clouds are the same as before.
+
 **New: a walking crowd in the dynamic-obstacle stress test.**
 `tools/benchmark/dynamic_obstacles.py --scenario pedestrians --people N` simulates N
 people who persist for the whole run instead of the `crowd` scenario's people, who are
