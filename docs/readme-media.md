@@ -261,11 +261,14 @@ was converted from its first 1.5 GB, not from the checked whole file.
 
 ## Tracking in a crowd (`images/readme/localization_crowd_koide_outdoor_hard_02b.gif`)
 
-The quickstart with odometry tracks the handheld Koide run while synthetic people walk
-around the sensor. The people are human-shaped (`--person-shape human`: legs, torso,
-shoulders, arms and head, walking), are not in the map and take 26-32% of the points of
-each scan. The GIF shows 10 s of the run at 1×, from 44 s to 54 s, 4-14 s after the
-crowd appears, from a camera that follows behind the sensor at about head height.
+The quickstart with odometry tracks the handheld Koide run while a simulated crowd
+walks around the sensor: 150 people that persist, walk and stop, avoid each other and
+the map's structure, and stand on its ground (`--scenario pedestrians`,
+[benchmark](benchmark.md#a-walking-crowd-2026-11-29)). They are human-shaped
+(`--person-shape human`: legs, torso, shoulders, arms and head, walking), are not in
+the map and take 29% of the points in the clip. The GIF shows 10 s of the run at 1×,
+from 45 s to 55 s, 5-15 s after the crowd appears, from a camera that follows behind
+the sensor at about head height.
 
 **Data:** [Hard Point Cloud Localization Dataset](https://zenodo.org/records/10122133)
 (Koide et al., CC BY 4.0), sequence `outdoor_hard_02b` on `map_outdoor_hard.ply`, with
@@ -276,7 +279,7 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 
 1. **Run:** `tools/benchmark/run_benchmark.py` with the `outdoor_hard_02b` case of
    `tools/benchmark/suites/dynamic_obstacles.yaml` and
-   `--inject "--scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human"`.
+   `--inject "--scenario pedestrians --people 150 --active 40: --seed 3 --person-shape human"`.
    It plays the bag
    at 1×, runs online RKO-LIO odometry on the clean cloud, renders the people into the
    cloud the localizer reads, starts the quickstart with no pose and records
@@ -293,17 +296,17 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
   --case outdoor_hard_02b --repeats 1 --out /tmp/crowd_gif \
-  --inject "--scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human"
+  --inject "--scenario pedestrians --people 150 --active 40: --seed 3 --person-shape human"
 python3 tools/readme_media/render_crowd_localization.py \
   --map $KOIDE_ROOT/map_outdoor_hard.ply --bag $KOIDE_ROOT/sequences/outdoor_hard_02b \
   --topic /livox/points --run /tmp/crowd_gif/outdoor_hard_02b/run1 \
   --gt $KOIDE_ROOT/gt/traj_lidar_outdoor_hard_02.txt \
   --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
-            --scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human" \
-  --start 44 --end 54 --speed 1 --fps 8 --chase-back 6 --chase-up 2.5 --chase-ahead 8 \
+            --scenario pedestrians --people 150 --active 40: --seed 3 --person-shape human" \
+  --start 45 --end 55 --speed 1 --fps 8 --chase-back 6 --chase-up 2.5 --chase-ahead 8 \
   --fov 65 --heading-span 3 --yaw-smoothing 0.05 --scan-points 12000 \
   --map-leaf 0.35 --map-radius 30 --colors 32 --no-body-model \
-  --caption "Koide outdoor_hard_02b (CC BY 4.0); injected human-shaped people; quickstart, RKO-LIO" \
+  --caption "Koide outdoor_hard_02b (CC BY 4.0), a simulated walking crowd; quickstart, RKO-LIO odometry" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
 
@@ -311,7 +314,8 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
 
 **What the GIF shows, and what is drawn for display only:**
 - The scans with people were not recorded. The injector places and renders its people
-  from the seed, the scenario and the scan stamp alone, so the renderer replays the bag
+  from the seed, the scenario and the scan stamp alone (the walking crowd is simulated
+  on a fixed grid from the trajectory's start), so the renderer replays the bag
   through it with the run's arguments and the first stamp its log holds. In every
   rendered scan the number of person points matched the run's log.
 - Each frame is the scan nearest to its time, drawn at `/pcl_pose` (interpolated
@@ -320,8 +324,8 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   drawn, all the people's. Where the scan lands on the map, orange lies on the map's
   trunks and canopy.
 - The map is one cool grey, dark near the ground and lighter higher up and nearer the
-  camera, thinned to 0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
-  the camera are smaller and fade into the background.
+  camera, thinned to 0.35 m, within 30 m of the pose and up to 8 m above the ground.
+  Points farther from the camera are smaller and fade into the background.
 - The camera is 6 m behind the sensor and 2.5 m above the ground, looking at the
   ground 8 m ahead of it, with a 65-degree field of view. It turns with the direction
   of travel over ±3 s of the published path, smoothed again from frame to frame; this
@@ -338,11 +342,11 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   (`--no-body-model`; without it the renderer draws the injector's body model as
   faint figures under the points, which is not sensor data).
 
-**Result:** in the window, 0.08 m median and 0.24 m maximum horizontal error. The whole
-run: 0.10 m median, 0.80 m p95, 1.50 m maximum (the maximum is in the 85-89 s stretch
+**Result:** in the window, 0.10 m median and 0.26 m maximum horizontal error. The whole
+run: 0.15 m median, 0.77 m p95, 1.46 m maximum (the maximum is in the 85-89 s stretch
 where the clean runs reach 1.45 m too).
 
-**Not verified:** this is the one of three human-shaped seeds that tracked: seeds 1 and
-3 were lost (20 and 19 m median). With boxes the branch tracked 2 of 3 seeds, `main` none
-([benchmark](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)). The
-people are rendered into real scans, not real people.
+**Not verified:** with this crowd the branch tracked 2 of 3 seeds (seed 2 was lost,
+2.5 m median) and `main` none
+([benchmark](benchmark.md#a-walking-crowd-2026-11-29)). The people are simulated and
+rendered into real scans, not real people.

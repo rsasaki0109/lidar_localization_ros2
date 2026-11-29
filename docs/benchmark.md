@@ -1656,9 +1656,10 @@ horizontal error in m.
 
 ![Tracking in a crowd on 29% of the points, Koide outdoor_hard_02b](../images/readme/localization_crowd_koide_outdoor_hard_02b.gif)
 
-*Koide `outdoor_hard_02b` (CC BY 4.0) with injected human-shaped people
-(`--person-shape human`) on 26-32% of the points, 44-54 s of seed 2 on this change, seen
-from behind the sensor: 0.08 m median error in the clip, 0.10 / 0.80 / 1.50 m over the run
+*Koide `outdoor_hard_02b` (CC BY 4.0) with a simulated walking crowd of 150
+human-shaped people ([below](#a-walking-crowd-2026-11-29)), 29% of the points in the
+clip, 45-55 s of seed 3 on this change, seen from behind the sensor: 0.10 m median
+error in the clip, 0.15 / 0.77 / 1.46 m over the run
 ([how it was made](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)).*
 
 | scenario | share | before | main `ab9fa99` | this change |
@@ -1756,6 +1757,74 @@ alignment still restarted the warmup.
 **Checks of the change.** Two clean Koide runs stayed within the range of the 20 earlier
 clean runs (above). The Go2 runs had no gap over 1 s, so the change does not act there;
 the Go2 cross-session suite was not re-run.
+
+### A walking crowd (2026-11-29)
+
+The `crowd` scenario is a stress load, not a crowd: every 10 s each pedestrian is
+drawn again somewhere else, and each scan takes as many from a fixed list as reach
+`--fraction`, so people appear and vanish next to the sensor from scan to scan. The
+`pedestrians` scenario (`dynamic_obstacles.py --scenario pedestrians --people N`) is a
+population instead:
+
+- **N people that persist.** They are placed around the route at the trajectory's
+  start and walk for the whole run. Every person in range is rendered in every scan;
+  `--fraction` is refused, and the share follows from N and the scene (the log
+  reports it).
+- **Walking.** 0.5-1.5 m/s each; a new heading every 4-12 s (40 degrees spread); a
+  quarter of those turns are 2-8 s stops instead.
+- **Avoidance.** A light push between people within 1.5 m and a hard 0.6 m separation
+  (three passes per step), 1.4 m from the sensor. A step into map structure
+  (`MapOccupancy`, the 0.5 m footprint 0.9-1.7 m up) turns the person left, right or
+  back, or stops them.
+- **Terrain.** Each person stands on the map's ground at their own place; where the
+  map has none within 3 m, on the ground under the trajectory's start.
+- **Recycling.** One who falls 20 m behind the sensor, or 26 m away anywhere, is moved
+  13-17 m ahead of it (within 75 degrees of its heading), so nobody appears or
+  vanishes within 12 m. Seeded on Koide 02b with 150 people: 0 such jumps within 12 m
+  in 40-280 s.
+- **Reproducible.** The simulation runs on a fixed 0.1 s grid from the trajectory's
+  start, from the seed alone, and is interpolated between steps: a person's place
+  does not depend on the scan rate or the replay's start. It runs in a background
+  thread from the injector's start (about 3-5 ms per step with 150 people). Re-injecting
+  a run offline gave the run's person point count in every scan.
+- **Bodies.** `--person-shape human` swings the legs with the distance actually walked
+  (standing people do not); `box` works as before.
+
+What it does not do: the hard separation can leave pairs closer than 0.6 m in a dense
+spot (0.42 m at the least on Koide with 150 people), people do not see each other
+coming (no path planning), and the crowd appears all at once when `--active` starts it.
+
+**Results.** Koide 02b, `--people 150 --person-shape human --active 40:`, seeds 1-3,
+on `main` at `ab9fa99` and on the fix [above](#a-slow-scan-restarted-the-guards-warmup)
+(Jazzy, 4 vCPUs, 1x, RKO-LIO odometry, quickstart defaults). The share is 0.31 on
+average (median 0.28-0.29, p95 0.53-0.56 per scan), against 0.29 for the `crowd` runs.
+Median / p95 / max horizontal error in m:
+
+| seed | `main` | the fix |
+|---|---|---|
+| 1 | **lost**: 3.6 / 20.8 / 22.1 | 0.16 / 0.83 / 1.45 |
+| 2 | **lost**: 26.9 / 98.1 / 101.6 | **lost**: 2.5 / 11.2 / 12.9 |
+| 3 | **lost**: 17.6 / 60.7 / 61.7 | 0.15 / 0.77 / 1.46 |
+| tracked | 0 of 3 | 2 of 3 |
+
+- **`main` loses every seed the same way as with the old crowd.** At 116-124 s scans
+  took up to 1.0-1.4 s to align, the next aligned scan came 1.0-2.2 s later, the
+  guards' warmup restarted, and corrections of 0.3-1.8 m went through.
+- **The fix's loss (seed 2) is the remaining one.** At 119-126 s the node waited
+  1.0-1.3 s for scans that did not come (the injector takes 67-72 ms per scan at the
+  median and 110-121 ms at p95 here, and drops some), so the warmup restarted as it
+  should for a gap in the data, and 0.4-1.6 m corrections went through.
+- **Against the old human-shaped crowd** (the same fix, `crowd` at 0.29): 1 of 3
+  tracked there, 2 of 3 here.
+- **Releases.** No agreement release fired in these six runs; one odometry jump release
+  fired in a `main` run already 24 m off (24.04 to 23.97 m).
+- **A lighter population.** An earlier build of the simulation (the same rules,
+  different floating-point rounding, so other walks) with 110 people gave a share of
+  0.22-0.24 and the fix tracked all three seeds (0.12-0.16 m median, p95 0.45-0.81 m).
+  `main` was not run with it.
+
+The [GIF](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)
+now shows seed 3 of the fix with this crowd.
 
 ### Failure modes
 

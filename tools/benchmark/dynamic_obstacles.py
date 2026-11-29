@@ -33,6 +33,20 @@ Scenarios (``--scenario``):
   alongside  trucks and cars that move with the sensor: static relative to it
   parked     cars, trucks and standing people along the route, fixed in the map
   startup    cars and people fixed around the start pose (global localization)
+  pedestrians  a walking population of ``--people N`` (default 60), all rendered
+
+The ``pedestrians`` scenario is a simulation rather than a selection. N people are
+placed around the route at the trajectory's start and walk for the whole run on a
+fixed 0.1 s grid from it, so a person's place depends only on the seed and the time
+(interpolated between grid steps), not on the scan rate or the replay's start. Each
+walks at 0.5-1.5 m/s, turns now and then and sometimes stands for 2-8 s; people keep
+0.6 m apart and 1.4 m from the sensor, turn or stop instead of walking into map
+structure (with ``--map``), and stand on the map's ground under them. One who falls
+20 m behind the sensor (or 26 m away anywhere) is moved 13-17 m ahead of it, so nobody
+appears or disappears within 12 m. Every person within range is rendered in every
+scan: the share of the points follows from N and the scene (the log reports it), and
+``--fraction`` is refused. The ``crowd`` scenario is unchanged (it re-draws its
+pedestrians every 10 s and adds them until ``--fraction`` is reached).
 
 ``--fraction F`` sets the load: obstacles are added in a fixed, seeded order until F of
 the output points within ``--min-range``..``--max-range`` lie on obstacles (0 adds
@@ -47,7 +61,7 @@ filter of ``--count-leaf`` (the localizer's), the obstacles shown and the time t
 usage: dynamic_obstacles.py --input T_raw --output T --gt GT.tum --scenario S
                             [--fraction F] [--seed N] [--pattern P] [--map MAP]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
-                            [--person-shape box|human]
+                            [--person-shape box|human] [--people N]
 """
 
 from __future__ import annotations
@@ -56,6 +70,7 @@ import argparse
 import csv
 import math
 import sys
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +83,8 @@ KINDS = {
     "truck": (10.0, 2.5, 3.0),
 }
 SCENARIOS = ("crowd", "crossing", "alongside", "parked", "startup")
+# Scenarios with state: a simulated population (PedestrianCrowd).
+SIMULATED = ("pedestrians",)
 # A synthetic return this much behind a real one in the same direction is hidden.
 HIDE_MARGIN_M = 0.5
 # Obstacles farther than this from the sensor are left out: they add little.
@@ -360,7 +377,282 @@ def scenario_obstacles(
                 )
             )
         return out
+    if scenario == "pedestrians":
+        raise ValueError("pedestrians is a simulation: use PedestrianCrowd (--people)")
     raise ValueError(f"unknown scenario {scenario!r}; one of {', '.join(SCENARIOS)}")
+
+
+# ----------------------------------------------------------------------------------
+# A walking population (scenario "pedestrians")
+
+
+class PedestrianCrowd:
+    """N people who walk around the route for the whole run.
+
+    Simulated on a fixed STEP_SEC grid from the trajectory start, from the seed alone,
+    so a person's place at a time does not depend on the scan rate or on when the
+    replay started; between grid steps it is interpolated. Each person walks at
+    0.5-1.5 m/s, turns now and then, and sometimes stands for a while. People keep
+    MIN_GAP_M apart and RIGHT_OF_WAY_M from the sensor, turn or stop instead of walking
+    into map structure (MapOccupancy), and stand on the map's ground at their own
+    place (where the map has none within 3 m: the sensor's ground at the trajectory
+    start, FALLBACK_HEIGHT_M under it without a map). One who falls more than
+    RECYCLE_M from the sensor (behind it, or anywhere beyond RECYCLE_FAR_M) is moved
+    ahead of the sensor, SPAWN_M away, so nobody appears or vanishes near it.
+    """
+
+    STEP_SEC = 0.1
+    MIN_GAP_M = 0.6
+    RIGHT_OF_WAY_M = 1.4
+    START_M = (2.0, 17.0)
+    SPAWN_M = (13.0, 17.0)
+    RECYCLE_M = 20.0
+    RECYCLE_FAR_M = 26.0
+    FALLBACK_HEIGHT_M = 1.5
+    # Footprint samples (the 0.5 m box, 0.9-1.7 m up) that must be free of the map.
+    FOOT = np.array(
+        [[x, y, z] for x in (-0.2, 0.2) for y in (-0.2, 0.2) for z in (0.9, 1.3, 1.7)]
+    )
+
+    def __init__(self, seed, traj, count, occupancy=None, sensor_height=None):
+        self.seed = int(seed)
+        self.traj = traj
+        self.n = int(count)
+        self.occupancy = occupancy
+        self.t0 = traj.start
+        self._ground_cache = {}
+        start_ground = None
+        if isinstance(sensor_height, tuple):
+            start_ground = float(sensor_height[1])
+        else:
+            _, p = traj.pose(self.t0)
+            if occupancy is not None:
+                start_ground = occupancy.ground_z(p[0], p[1])
+            if start_ground is None:
+                height = (
+                    sensor_height
+                    if isinstance(sensor_height, (int, float))
+                    else self.FALLBACK_HEIGHT_M
+                )
+                start_ground = float(p[2] - height)
+        self.fallback_ground = start_ground
+        bodies = [_body(seed, 8, i) for i in range(self.n)]
+        self.stature = np.array([b[0] for b in bodies])
+        self.build = np.array([b[1] for b in bodies])
+        rng = _rng(seed, 8, 0, 0)
+        self.speed = rng.uniform(0.5, 1.5, self.n)
+        _, p0 = traj.pose(self.t0)
+        self.pos = np.zeros((self.n, 2))
+        for i in range(self.n):
+            self.pos[i] = self._free_spot(
+                rng, p0[:2], 0.0, math.pi, self.START_M, self.pos[:i]
+            )
+        self.yaw = rng.uniform(-math.pi, math.pi, self.n)
+        self.walking = rng.uniform(size=self.n) < 0.8
+        self.timer = rng.uniform(0.0, 8.0, self.n)
+        self.walked = np.zeros(self.n)
+        self.history = [self._snapshot()]
+
+    # -- helpers
+
+    def ground(self, x: float, y: float) -> float:
+        return float(self.grounds(np.array([[x, y]]))[0])
+
+    def grounds(self, xy: np.ndarray) -> np.ndarray:
+        """The ground under each place, per GROUND_CELL_M cell, cached."""
+        cells = np.floor(np.atleast_2d(xy) / GROUND_CELL_M).astype(np.int64)
+        keys, first, inverse = np.unique(
+            cells[:, 0] * 1_000_003 + cells[:, 1],
+            return_index=True,
+            return_inverse=True,
+        )
+        cells = cells[first]
+        out = np.empty(len(keys))
+        for j, (key, cell) in enumerate(zip(keys.tolist(), cells.tolist())):
+            z = self._ground_cache.get(key)
+            if z is None:
+                z = (
+                    self.occupancy.ground_z(
+                        (cell[0] + 0.5) * GROUND_CELL_M, (cell[1] + 0.5) * GROUND_CELL_M
+                    )
+                    if self.occupancy is not None
+                    else None
+                )
+                z = self.fallback_ground if z is None else z
+                self._ground_cache[key] = z
+            out[j] = z
+        return out[inverse.ravel()]
+
+    def blocked(self, xy: np.ndarray) -> np.ndarray:
+        """Whether each place's footprint cuts map structure."""
+        xy = np.atleast_2d(xy)
+        if self.occupancy is None or not len(xy):
+            return np.zeros(len(xy), dtype=bool)
+        base = np.column_stack([xy, self.grounds(xy)])
+        samples = (base[:, None, :] + self.FOOT[None]).reshape(-1, 3)
+        hit = self.occupancy.occupied(samples).reshape(len(xy), -1)
+        return hit.any(axis=1)
+
+    def _free_spot(self, rng, centre, bearing, spread, radii, others, tries=40):
+        for _ in range(tries):
+            r = rng.uniform(*radii)
+            a = bearing + rng.uniform(-spread, spread)
+            xy = centre + r * np.array([math.cos(a), math.sin(a)])
+            if len(others) and np.min(np.hypot(*(others - xy).T)) < self.MIN_GAP_M:
+                continue
+            if not self.blocked(xy)[0]:
+                return xy
+        return xy
+
+    @staticmethod
+    def _pair_push(pos: np.ndarray, reach: float, strength) -> np.ndarray:
+        """Sum over the pairs closer than REACH of STRENGTH(distance) along the unit
+        vector from the other person."""
+        diff = pos[:, None, :] - pos[None, :, :]
+        dist2 = diff[..., 0] ** 2 + diff[..., 1] ** 2
+        i, j = np.nonzero(np.triu(dist2 < reach * reach, 1))
+        out = np.zeros_like(pos)
+        if len(i):
+            d = np.sqrt(dist2[i, j])
+            vec = diff[i, j] / np.maximum(d, 1e-6)[:, None] * strength(d)[:, None]
+            np.add.at(out, i, vec)
+            np.add.at(out, j, -vec)
+        return out
+
+    def _snapshot(self):
+        return (
+            self.pos.copy(),
+            self.grounds(self.pos),
+            self.yaw.copy(),
+            self.walked.copy(),
+            self.walking.copy(),
+        )
+
+    # -- simulation
+
+    def _step(self, k: int) -> None:
+        """Advance from grid step K - 1 to K."""
+        dt = self.STEP_SEC
+        t = self.t0 + k * dt
+        rng = _rng(self.seed, 8, 1, k)
+        _, sensor = self.traj.pose(t)
+        sensor = sensor[:2]
+        heading = self.traj.heading(t)
+        # Episodes: walk 4-12 s with a new heading, or stand 2-8 s.
+        self.timer -= dt
+        due = np.flatnonzero(self.timer <= 0.0)
+        for i in due:
+            if rng.uniform() < 0.25:
+                self.walking[i] = False
+                self.timer[i] = rng.uniform(2.0, 8.0)
+            else:
+                self.walking[i] = True
+                self.timer[i] = rng.uniform(4.0, 12.0)
+                self.yaw[i] += rng.normal(0.0, math.radians(40.0))
+        # Social force: a light push away from people within 1.5 m, then the walk.
+        push = self._pair_push(
+            self.pos, 1.5, lambda d: np.exp(-(d - self.MIN_GAP_M) / 0.3)
+        )
+        direction = np.column_stack([np.cos(self.yaw), np.sin(self.yaw)])
+        velocity = np.where(self.walking[:, None], self.speed[:, None] * direction, 0.0)
+        velocity = velocity + 0.5 * push
+        step = velocity * dt
+        size = np.hypot(step[:, 0], step[:, 1])
+        too_far = size > 1.6 * dt
+        step[too_far] *= (1.6 * dt / size[too_far])[:, None]
+        candidate = self.pos + step
+        # Map structure: turn left, right or back instead of walking into it; stand
+        # if all are blocked.
+        hit = self.blocked(candidate)
+        for i in np.flatnonzero(hit):
+            moved = False
+            for turn in rng.permutation([math.pi / 2, -math.pi / 2, math.pi]):
+                yaw = self.yaw[i] + turn
+                xy = self.pos[i] + self.speed[i] * dt * np.array(
+                    [math.cos(yaw), math.sin(yaw)]
+                )
+                if not self.blocked(xy)[0]:
+                    candidate[i], self.yaw[i], moved = xy, yaw, True
+                    break
+            if not moved:
+                candidate[i] = self.pos[i]
+                self.walking[i] = False
+                self.timer[i] = rng.uniform(1.0, 3.0)
+        # Hard separation: push overlapping pairs apart, and out of the sensor's way,
+        # unless that would enter structure.
+        for _ in range(3):
+            shift = self._pair_push(
+                candidate, self.MIN_GAP_M, lambda d: 0.5 * (self.MIN_GAP_M - d)
+            )
+            if not shift.any():
+                break
+            moved = candidate + shift
+            ok = ~self.blocked(moved)
+            candidate[ok] = moved[ok]
+        rel = candidate - sensor
+        d = np.hypot(rel[:, 0], rel[:, 1])
+        close = d < self.RIGHT_OF_WAY_M
+        if close.any():
+            out = sensor + rel[close] / np.maximum(d[close], 1e-6)[:, None] * (
+                self.RIGHT_OF_WAY_M
+            )
+            free = ~self.blocked(out)
+            idx = np.flatnonzero(close)
+            candidate[idx[free]] = out[free]
+        self.walked += np.hypot(*(candidate - self.pos).T) * self.walking
+        self.pos = candidate
+        # Recycle those left far behind: ahead of the sensor, out of the way.
+        rel = self.pos - sensor
+        d = np.hypot(rel[:, 0], rel[:, 1])
+        ahead = rel @ np.array([math.cos(heading), math.sin(heading)])
+        gone = ((d > self.RECYCLE_M) & (ahead < 0.0)) | (d > self.RECYCLE_FAR_M)
+        for i in np.flatnonzero(gone):
+            others = np.delete(self.pos, i, axis=0)
+            self.pos[i] = self._free_spot(
+                rng, sensor, heading, math.radians(75.0), self.SPAWN_M, others
+            )
+            self.yaw[i] = rng.uniform(-math.pi, math.pi)
+            self.walking[i] = True
+            self.timer[i] = rng.uniform(4.0, 12.0)
+
+    def advance_to(self, stamp: float) -> None:
+        """Simulate up to the grid step after STAMP."""
+        last = math.ceil((stamp - self.t0) / self.STEP_SEC) + 1
+        while len(self.history) <= last:
+            self._step(len(self.history))
+            self.history.append(self._snapshot())
+
+    def obstacles(self, stamp: float) -> list[Obstacle]:
+        """Every person at STAMP, interpolated between the two grid steps around it."""
+        stamp = max(stamp, self.t0)
+        self.advance_to(stamp)
+        f = (stamp - self.t0) / self.STEP_SEC
+        k = math.floor(f)
+        a = f - k
+        p0, z0, _, w0, walking0 = self.history[k]
+        p1, z1, yaw1, w1, walking1 = self.history[k + 1]
+        jump = np.hypot(*(p1 - p0).T) > 1.0  # recycled in between: no sweep
+        pos = np.where(jump[:, None], p1, (1 - a) * p0 + a * p1)
+        z = np.where(jump, z1, (1 - a) * z0 + a * z1)
+        walked = (1 - a) * w0 + a * w1
+        motion = p1 - p0
+        moving = np.hypot(motion[:, 0], motion[:, 1]) > 1e-4
+        yaw = np.where(moving & ~jump, np.arctan2(motion[:, 1], motion[:, 0]), yaw1)
+        return [
+            Obstacle(
+                "pedestrian",
+                float(pos[i, 0]),
+                float(pos[i, 1]),
+                float(z[i]),
+                float(yaw[i]),
+                float(self.stature[i]),
+                float(self.build[i]),
+                2.0 * math.pi * float(walked[i]) / STRIDE_CYCLE_M
+                if walking0[i] or walking1[i]
+                else None,
+            )
+            for i in range(self.n)
+        ]
 
 
 # ----------------------------------------------------------------------------------
@@ -992,6 +1284,47 @@ class Injector:
         if args.active:
             a, _, b = args.active.partition(":")
             self.active = (float(a or "-inf"), float(b or "inf"))
+        self.crowd = None
+        if args.scenario == "pedestrians":
+            if getattr(args, "fraction", None) is not None:
+                raise ValueError(
+                    "--fraction does not apply to pedestrians; use --people"
+                )
+            self.crowd = PedestrianCrowd(
+                args.seed,
+                traj,
+                getattr(args, "people", 0) or 0,
+                occupancy,
+                self.sensor_height,
+            )
+            self._crowd_lock = threading.Lock()
+            # Simulate the whole run in the background; a scan waits only if it
+            # gets ahead of it.
+            self._crowd_thread = threading.Thread(
+                target=self._advance_crowd, args=(traj.t[-1],), daemon=True
+            )
+            self._crowd_thread.start()
+
+    def _advance_crowd(self, end: float) -> None:
+        stamp = self.crowd.t0
+        while stamp < end:
+            stamp = min(end, stamp + 5.0)
+            with self._crowd_lock:
+                self.crowd.advance_to(stamp)
+
+    def crowd_obstacles(self, stamp: float) -> list[Obstacle]:
+        with self._crowd_lock:
+            return self.crowd.obstacles(stamp)
+
+    def _scenario_obstacles(self, stamp: float, position: np.ndarray):
+        return [
+            o
+            for o in scenario_obstacles(
+                self.args.scenario, stamp, self.traj, self.args.seed, self.sensor_height
+            )
+            if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
+            and placement_ok(o, position[:2], self.occupancy)
+        ]
 
     def process(self, stamp: float, xyz: np.ndarray):
         """(Rendered or None, the obstacles considered) for one scan."""
@@ -1019,14 +1352,16 @@ class Injector:
         elapsed = stamp - self.first_stamp
         if self.active and not self.active[0] <= elapsed <= self.active[1]:
             return None, []
-        obstacles = [
-            o
-            for o in scenario_obstacles(
-                self.args.scenario, stamp, self.traj, self.args.seed, self.sensor_height
-            )
-            if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
-            and placement_ok(o, position[:2], self.occupancy)
-        ]
+        if self.crowd is not None:
+            # Placed by the simulation clear of the map and the sensor: all of them,
+            # with no placement test that could drop one near the sensor.
+            obstacles = [
+                o
+                for o in self.crowd_obstacles(stamp)
+                if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
+            ]
+        else:
+            obstacles = self._scenario_obstacles(stamp, position)
         shape = getattr(self.args, "person_shape", "box")
         boxes = [obstacle_in_sensor(o, rotation, position, shape) for o in obstacles]
         rng = _rng(self.args.seed, 99, round(stamp * 1000))
@@ -1051,9 +1386,15 @@ def parse_args(argv=None):
     parser.add_argument(
         "--gt", required=True, type=Path, help="TUM trajectory, map frame"
     )
-    parser.add_argument("--scenario", required=True, choices=SCENARIOS)
+    parser.add_argument("--scenario", required=True, choices=SCENARIOS + SIMULATED)
     parser.add_argument("--fraction", type=float, help="obstacle share of the points")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--people",
+        type=int,
+        default=60,
+        help="pedestrians: the size of the walking population (all rendered)",
+    )
     parser.add_argument(
         "--person-shape",
         choices=("box", "human"),
