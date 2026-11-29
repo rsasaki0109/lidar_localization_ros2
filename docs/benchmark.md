@@ -1658,8 +1658,7 @@ horizontal error in m.
 
 *Koide `outdoor_hard_02b` (CC BY 4.0) with injected human-shaped people
 (`--person-shape human`) on 26-32% of the points, 44-54 s of seed 2 on this change, seen
-from behind the sensor, with the injector's body model drawn faintly under the LiDAR
-points: 0.08 m median error in the clip, 0.10 / 0.80 / 1.50 m over the run
+from behind the sensor: 0.08 m median error in the clip, 0.10 / 0.80 / 1.50 m over the run
 ([how it was made](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)).*
 
 | scenario | share | before | main `ab9fa99` | this change |

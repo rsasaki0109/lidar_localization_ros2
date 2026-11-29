@@ -288,7 +288,7 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 2. **Render:** `tools/readme_media/render_crowd_localization.py` (`--view chase`, its
    default; `--view top` draws a fixed top view), 720 × 405 px, 8 fps, 32-colour
    palette without dithering (ffmpeg `palettegen` / `paletteuse`), 80 frames, 10 s,
-   6.9 MB. A software renderer in numpy, on the CPU.
+   5.9 MB. A software renderer in numpy, on the CPU.
 
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
@@ -302,8 +302,8 @@ python3 tools/readme_media/render_crowd_localization.py \
             --scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human" \
   --start 44 --end 54 --speed 1 --fps 8 --chase-back 6 --chase-up 2.5 --chase-ahead 8 \
   --fov 65 --heading-span 3 --yaw-smoothing 0.05 --scan-points 12000 \
-  --map-leaf 0.35 --map-radius 30 --colors 32 \
-  --caption "Koide outdoor_hard_02b (CC BY 4.0); injected people: LiDAR points and body model; quickstart, RKO-LIO" \
+  --map-leaf 0.35 --map-radius 30 --colors 32 --no-body-model \
+  --caption "Koide outdoor_hard_02b (CC BY 4.0); injected human-shaped people; quickstart, RKO-LIO" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
 
@@ -334,13 +334,9 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
   1.3 m up sees nothing below 7 degrees under its plane, so a person within a few
   metres shows only shoulders, arms, upper torso and head; legs show only farther away.
   The returns are random rays, so each body is a sparse point set.
-- The pale translucent figures ("people (model)") are the injector's body model of
-  each person it rendered into that scan: the same seed, placement, size and walking
-  phase, every part's box drawn as a filled outline at its ground-truth pose. They are
-  drawn under the points, without occlusion, and left out within 2.5 m of the camera.
-  They are not sensor data: the localizer never sees them. The points are drawn at the
-  estimated pose and the figures at the true one, so they can sit a few centimetres
-  apart (the error in the corner).
+- Only what the localizer got is drawn: no body outline is laid over the people
+  (`--no-body-model`; without it the renderer draws the injector's body model as
+  faint figures under the points, which is not sensor data).
 
 **Result:** in the window, 0.08 m median and 0.24 m maximum horizontal error. The whole
 run: 0.10 m median, 0.80 m p95, 1.50 m maximum (the maximum is in the 85-89 s stretch
