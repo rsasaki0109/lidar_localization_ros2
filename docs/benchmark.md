@@ -1528,6 +1528,9 @@ margin but no accuracy. The stress test below goes further.
 boxes into the replayed scans online: pedestrians (0.5 x 0.5 x 1.7 m), cars
 (4.5 x 1.8 x 1.5 m) and trucks or buses (10 x 2.5 x 3 m). The bag plays the cloud as
 `TOPIC_raw`; the injector republishes it as `TOPIC`, so no rewritten bag is kept.
+With `--person-shape human` (added 2026-11-29; the default stays `box`, so the numbers
+here repeat) a pedestrian is a body of boxes: legs, torso, shoulders, arms and head,
+1.6-1.8 m tall, legs and arms swinging as it walks. It is cast and sampled like a box.
 
 - **Placement** comes from the ground truth and depends only on the seed, the scenario and
   the time. With `--map`, obstacles that cut map structure (walls) are skipped.
@@ -1653,8 +1656,9 @@ horizontal error in m.
 
 ![Tracking in a crowd on 29% of the points, Koide outdoor_hard_02b](../images/readme/localization_crowd_koide_outdoor_hard_02b.gif)
 
-*Koide `outdoor_hard_02b` (CC BY 4.0) with injected people on 26-32% of the points,
-49-59 s of seed 1 on this change, seen from behind the sensor: 0.06 m median error in the clip
+*Koide `outdoor_hard_02b` (CC BY 4.0) with injected human-shaped people
+(`--person-shape human`) on 26-32% of the points, 44-54 s of seed 2 on this change, seen
+from behind the sensor: 0.08 m median error in the clip, 0.10 / 0.80 / 1.50 m over the run
 ([how it was made](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)).*
 
 | scenario | share | before | main `ab9fa99` | this change |
@@ -1671,6 +1675,15 @@ horizontal error in m.
 Every run initialized and none started wrong, except the Koide seed above that asked for
 a manual pose: its first six queries, on scans at 10-23 s, were all ambiguous before any obstacle
 appeared. Koide's clean start has done that before.
+
+**Human-shaped people.** The Koide crowd at 29% with `--person-shape human` on this
+change (seeds 1-3, the same placement as the boxes): 1 of 3 tracked (seed 2: 0.10 /
+0.80 / 1.50 m), against 2 of 3 with boxes. Seed 1 was lost at 113 s by a warmup restart
+after the node waited 1.1 s for a scan; seed 3 at 93 s, when the published pose stepped
+2.1 m with the odometry while the guards held it. The bodies cost the injector more
+(89-92 ms per scan at the median, 161 ms at p95, against 56-66 and 92-99 ms with boxes),
+so it dropped more scans, and those gaps restart the warmup (below). The share is the
+same, 0.29, with about 60 people shown at a time (about 55 boxes at 60 s of seed 1).
 
 **The Go2 now holds where it did not.** The 43% crowd lost seed 1 on 2026-11-27; on
 `main` all three seeds track, and the 50% crowd's p95 fell from 0.71 to 0.20-0.38 m. The

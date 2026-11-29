@@ -104,6 +104,13 @@ median), and 1 of 3 at 44%. Nothing changes without a gap over 1 s; no Go2 run o
 stress test had one
 ([docs/benchmark.md](docs/benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
+**New: human-shaped people in the dynamic-obstacle stress test.**
+`tools/benchmark/dynamic_obstacles.py --person-shape human` renders a pedestrian as a
+body of boxes (legs, torso, shoulders, arms and head, 1.6-1.8 m tall, legs and arms
+swinging as it walks) instead of a 0.5 × 0.5 × 1.7 m box. It is cast and sampled like a
+box. The default stays `box`, which gives the same clouds as before; vehicles keep their
+boxes.
+
 **Fixed: a global fix published after the sensor tilted kept the old roll and pitch.**
 The startup moved a global fix from its scan to now by planar odometry and kept the
 roll and pitch its scan was levelled with. In the EIL_Box recording the handheld rig

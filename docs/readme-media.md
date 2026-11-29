@@ -262,9 +262,10 @@ was converted from its first 1.5 GB, not from the checked whole file.
 ## Tracking in a crowd (`images/readme/localization_crowd_koide_outdoor_hard_02b.gif`)
 
 The quickstart with odometry tracks the handheld Koide run while synthetic people walk
-around the sensor. The people are not in the map and take 26-32% of the points of each
-scan. The GIF shows 10 s of the run at 1×, from 49 s to 59 s, 6-16 s after the crowd
-appears, from a camera that follows behind and above the sensor.
+around the sensor. The people are human-shaped (`--person-shape human`: legs, torso,
+shoulders, arms and head, walking), are not in the map and take 26-32% of the points of
+each scan. The GIF shows 10 s of the run at 1×, from 44 s to 54 s, 4-14 s after the
+crowd appears, from a camera that follows behind the sensor at about head height.
 
 **Data:** [Hard Point Cloud Localization Dataset](https://zenodo.org/records/10122133)
 (Koide et al., CC BY 4.0), sequence `outdoor_hard_02b` on `map_outdoor_hard.ply`, with
@@ -275,7 +276,8 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 
 1. **Run:** `tools/benchmark/run_benchmark.py` with the `outdoor_hard_02b` case of
    `tools/benchmark/suites/dynamic_obstacles.yaml` and
-   `--inject "--scenario crowd --fraction 0.25 --active 40: --seed 1"`. It plays the bag
+   `--inject "--scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human"`.
+   It plays the bag
    at 1×, runs online RKO-LIO odometry on the clean cloud, renders the people into the
    cloud the localizer reads, starts the quickstart with no pose and records
    `/pcl_pose` and the injector's per-scan log (`obstacles.csv`). Quickstart defaults
@@ -286,21 +288,21 @@ the ground truth `traj_lidar_outdoor_hard_02.txt`. The people come from
 2. **Render:** `tools/readme_media/render_crowd_localization.py` (`--view chase`, its
    default; `--view top` draws a fixed top view), 720 × 405 px, 8 fps, 32-colour
    palette without dithering (ffmpeg `palettegen` / `paletteuse`), 80 frames, 10 s,
-   7.3 MB. A software renderer in numpy, on the CPU.
+   6.5 MB. A software renderer in numpy, on the CPU.
 
 ```bash
 python3 tools/benchmark/run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml \
   --case outdoor_hard_02b --repeats 1 --out /tmp/crowd_gif \
-  --inject "--scenario crowd --fraction 0.25 --active 40: --seed 1"
+  --inject "--scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human"
 python3 tools/readme_media/render_crowd_localization.py \
   --map $KOIDE_ROOT/map_outdoor_hard.ply --bag $KOIDE_ROOT/sequences/outdoor_hard_02b \
   --topic /livox/points --run /tmp/crowd_gif/outdoor_hard_02b/run1 \
   --gt $KOIDE_ROOT/gt/traj_lidar_outdoor_hard_02.txt \
   --inject "--pattern=random:-7:52 --min-range=1 --map=$KOIDE_ROOT/map_outdoor_hard.ply \
-            --scenario crowd --fraction 0.25 --active 40: --seed 1" \
-  --start 49 --end 59 --speed 1 --fps 8 --chase-back 11 --chase-up 5.5 --chase-ahead 5 \
-  --scan-points 7000 --map-leaf 0.35 --map-radius 30 --colors 32 \
-  --caption "Koide outdoor_hard_02b (CC BY 4.0), injected crowd; quickstart, RKO-LIO odometry" \
+            --scenario crowd --fraction 0.25 --active 40: --seed 2 --person-shape human" \
+  --start 44 --end 54 --speed 1 --fps 8 --chase-back 6 --chase-up 2.5 --chase-ahead 8 \
+  --fov 65 --scan-points 7000 --map-leaf 0.35 --map-radius 30 --colors 32 \
+  --caption "Koide outdoor_hard_02b (CC BY 4.0), injected human-shaped crowd; quickstart, RKO-LIO odometry" \
   --out images/readme/localization_crowd_koide_outdoor_hard_02b.gif
 ```
 
@@ -319,19 +321,23 @@ The `--inject` of the render is the case's `inject` list plus the run's argument
 - The map is one cool grey, lighter higher up and nearer the camera, thinned to
   0.35 m, within 30 m of the pose and up to 8 m above the ground. Points farther from
   the camera are smaller and fade into the background.
-- The camera is 11 m behind the sensor and 5.5 m above the ground, looking at the
-  ground 5 m ahead of it, with a 70-degree field of view. It turns with the direction
+- The camera is 6 m behind the sensor and 2.5 m above the ground, looking at the
+  ground 8 m ahead of it, with a 65-degree field of view. It turns with the direction
   of travel over ±1.5 s of the published path, smoothed; this is display only.
 - The cyan line is every published pose in the window; the white dashes are the ground
   truth.
 - The error is the horizontal distance to the ground truth at the scan; the share is the
   people's share of that scan's points.
+- The people are drawn as the localizer got them, not as a body model. The upright
+  MID-360 1.3 m up sees nothing below 7 degrees under its plane, so a person within a
+  few metres shows only shoulders, arms, upper torso and head; legs show only farther
+  away. The returns are random rays, so each body is a sparse point set.
 
-**Result:** in the window, 0.06 m median and 0.14 m maximum horizontal error. The whole
-run: 0.11 m median, 0.47 m p95, 1.49 m maximum (the maximum is at 88 s, in the
-85-89 s stretch where the clean runs reach 1.45 m too).
+**Result:** in the window, 0.08 m median and 0.24 m maximum horizontal error. The whole
+run: 0.10 m median, 0.80 m p95, 1.50 m maximum (the maximum is in the 85-89 s stretch
+where the clean runs reach 1.45 m too).
 
-**Not verified:** one run; on `main` the same crowd lost all three seeds, and on the
-branch 2 of 3 seeds tracked
+**Not verified:** this is the one of three human-shaped seeds that tracked: seeds 1 and
+3 were lost (20 and 19 m median). With boxes the branch tracked 2 of 3 seeds, `main` none
 ([benchmark](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)). The
-people are boxes rendered into real scans, not real people.
+people are rendered into real scans, not real people.
