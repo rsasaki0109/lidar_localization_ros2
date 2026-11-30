@@ -358,6 +358,7 @@ lidarloc_tracking lidarloc_default_tracking(void)
     g.seed_correction_guard_odometry_jump_release_tolerance_m;
   t.seed_correction_guard_odometry_jump_release_window_sec =
     g.seed_correction_guard_odometry_jump_release_window_sec;
+  t.seed_correction_guard_tilt_deg = g.seed_correction_guard_tilt_deg;
   return t;
 }
 
@@ -398,6 +399,7 @@ int lidarloc_set_tracking(lidarloc_core * core, const lidarloc_tracking * tracki
     t.seed_correction_guard_odometry_jump_release_tolerance_m;
   core->gate.seed_correction_guard_odometry_jump_release_window_sec =
     t.seed_correction_guard_odometry_jump_release_window_sec;
+  core->gate.seed_correction_guard_tilt_deg = t.seed_correction_guard_tilt_deg;
   core->retry = lidar_localization::RecoveryRetryFromLastPoseParams{};
   core->retry.enable = t.enable_recovery_retry_from_last_pose != 0;
   core->retry.min_rejections = t.recovery_retry_from_last_pose_min_rejections;

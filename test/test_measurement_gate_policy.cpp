@@ -650,8 +650,76 @@ void test_seed_correction_odometry_jump_release()
   assert(!ll::isSeedCorrectionGuardRejection("seed_correction_guard_odometry_jump_released"));
 }
 
+void test_seed_correction_tilt_guard()
+{
+  auto params = default_params();
+  params.enable_seed_correction_guard = true;
+  params.seed_correction_guard_translation_m = 0.3;
+  params.seed_correction_guard_release_rejections = 30;
+  params.seed_correction_guard_warmup_accepts = 5;
+  auto input = default_input();
+  input.accepted_updates_since_reset = 5;
+  input.map_odom_tilt_deg = 8.0;
+
+  // Off by default.
+  auto gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  params.seed_correction_guard_tilt_deg = 5.0;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.reject_measurement);
+  assert(gate.status_level == ll::kMeasurementGateWarn);
+  assert(gate.status_message == "seed_correction_tilt_guard_rejected");
+  assert(ll::isSeedCorrectionGuardRejection("seed_correction_tilt_guard_rejected"));
+  input.map_odom_tilt_deg = 5.0;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  input.map_odom_tilt_deg = 8.0;
+  // Its reference is kept through the warmup after an odometry seed gap: it
+  // applies while the other guards warm up.
+  input.accepted_updates_since_reset = 0;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_tilt_guard_rejected");
+  input.accepted_updates_since_reset = 5;
+  // Only with the seed correction guards on.
+  params.enable_seed_correction_guard = false;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  params.enable_seed_correction_guard = true;
+  // A scan the per-scan guard rejects for its translation reports that guard.
+  input.correction_translation_m = 0.7;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_rejected");
+  // Neither early release lets a tilt beyond the guard through.
+  params.seed_correction_guard_agreement_release_scans = 4;
+  params.seed_correction_guard_odometry_jump_release_m = 0.3;
+  input.agreement_released = true;
+  input.odometry_jump_released = true;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.reject_measurement);
+  assert(gate.status_message == "seed_correction_guard_rejected");
+  input.map_odom_tilt_deg = 1.0;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_agreement_released");
+  input.map_odom_tilt_deg = 8.0;
+  input.agreement_released = false;
+  input.odometry_jump_released = false;
+  input.correction_translation_m = 0.0;
+  // At the guards' release it lets go as the others do, toward an answer the
+  // rejected ones agreed with.
+  params.seed_correction_guard_release_agreement_scans = 10;
+  input.consecutive_rejected_updates = 30;
+  input.release_agreed = false;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.status_message == "seed_correction_guard_release_disagreed");
+  input.release_agreed = true;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  assert(gate.status_message == "ok");
+}
+
 int main()
 {
+  test_seed_correction_tilt_guard();
   test_seed_guard_warmup_counts_only_settled_accepts();
   test_seed_guard_exact_start_completes_warmup();
   test_seed_guard_trusted_start();

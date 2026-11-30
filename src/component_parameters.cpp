@@ -433,6 +433,8 @@ void PCLLocalization::initializeParameters()
   get_parameter(
     "seed_correction_guard_odometry_jump_release_window_sec",
     measurement_gate_config_.seed_correction_guard_odometry_jump_release_window_sec);
+  get_parameter(
+    "seed_correction_guard_tilt_deg", measurement_gate_config_.seed_correction_guard_tilt_deg);
   get_parameter("enable_local_reacquisition", local_reacquisition_params_.enable);
   get_parameter(
     "local_reacquisition_min_rejections", local_reacquisition_params_.min_rejections);
@@ -740,6 +742,9 @@ void PCLLocalization::initializeParameters()
     measurement_gate_config_.seed_correction_guard_odometry_jump_release_m,
     measurement_gate_config_.seed_correction_guard_odometry_jump_release_tolerance_m,
     measurement_gate_config_.seed_correction_guard_odometry_jump_release_window_sec);
+  RCLCPP_INFO(
+    get_logger(), "seed_correction_guard_tilt_deg: %lf",
+    measurement_gate_config_.seed_correction_guard_tilt_deg);
   RCLCPP_INFO(
     get_logger(), "enable_recovery_retry_from_last_pose: %d",
     recovery_retry_from_last_pose_config_.enable);

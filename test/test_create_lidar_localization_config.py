@@ -201,6 +201,23 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
                 0.0,
             )
 
+    def test_tilt_guard_is_opt_in_with_odometry(self):
+        key = "seed_correction_guard_tilt_deg"
+        self.assertEqual(config_tool.make_params(args())[key], 0.0)
+        self.assertEqual(
+            config_tool.make_params(args(odom_tf_prediction=True))[key], 0.0
+        )
+        self.assertEqual(
+            config_tool.make_params(
+                args(odom_tf_prediction=True, seed_correction_tilt_deg=5.0)
+            )[key],
+            5.0,
+        )
+        # Without odometry seeding there is no odometry vertical to keep.
+        self.assertEqual(
+            config_tool.make_params(args(seed_correction_tilt_deg=5.0))[key], 0.0
+        )
+
     def test_map_distance_filter_is_opt_in(self):
         self.assertEqual(config_tool.make_params(args())["map_distance_filter_m"], 0.0)
         self.assertEqual(

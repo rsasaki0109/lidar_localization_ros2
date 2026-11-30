@@ -192,6 +192,13 @@ typedef struct lidarloc_tracking
   double seed_correction_guard_odometry_jump_release_m;
   double seed_correction_guard_odometry_jump_release_tolerance_m;
   double seed_correction_guard_odometry_jump_release_window_sec;
+  /* The tilt guard (the node's seed_correction_guard_tilt_deg;
+   * measurement_gate_policy.hpp): with it > 0, once the guards' warmup has
+   * completed after the initial pose, a scan seeded by lidarloc_localize's seed
+   * whose correction would tilt map -> odom by more than this many degrees from
+   * where it was then is rejected ("seed_correction_tilt_guard_rejected").
+   * 0 = off. */
+  double seed_correction_guard_tilt_deg;
 } lidarloc_tracking;
 
 typedef struct lidarloc_update

@@ -1,5 +1,6 @@
 #include "lidar_localization/scan_tracker.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace lidar_localization
@@ -15,12 +16,16 @@ void ScanTracker::reset(const Eigen::Matrix4f & pose_matrix, double stamp_sec)
   accepted_correction_history.clear();
   last_gate_agreement_released = false;
   odometry_jump_history.clear();
+  tilt_reference_valid = false;
+  tilt_up = Eigen::Vector3d::UnitZ();
+  last_gate_guard_released = false;
 }
 
 void ScanTracker::observeSeed(
   const Eigen::Matrix4f & seed_matrix, double stamp_sec, bool odometry_seeded,
   const MeasurementGateParamConfig & gate_config)
 {
+  seed_from_odometry = odometry_seeded;
   if (
     gate_config.seed_correction_guard_odometry_jump_release_m <= 0.0 ||
     gate_config.seed_correction_guard_agreement_release_scans <= 0)
@@ -71,7 +76,26 @@ void ScanTracker::acceptMeasurement(
       }
     }
   }
+  if (gate_config.seed_correction_guard_tilt_deg > 0.0) {
+    if (!tilt_reference_valid) {
+      // The track is established once the warmup first completes: its
+      // map -> odom tilt is the reference.
+      if (
+        settled_accepts_since_reset >=
+        static_cast<std::size_t>(std::max(0, gate_config.seed_correction_guard_warmup_accepts)))
+      {
+        tilt_reference_valid = true;
+        tilt_up = Eigen::Vector3d::UnitZ();
+      }
+    } else if (last_gate_agreement_released || last_gate_guard_released) {
+      // A release is the new reference.
+      tilt_up = Eigen::Vector3d::UnitZ();
+    } else {
+      tilt_up = (last_gated_correction_rotation * tilt_up).normalized();
+    }
+  }
   last_gate_agreement_released = false;
+  last_gate_guard_released = false;
 }
 
 void ScanTracker::advanceWithoutMeasurement(
@@ -224,7 +248,28 @@ MeasurementGateDecision ScanTracker::gateDecision(
         gate_config.seed_correction_guard_agreement_release_window_sec);
     }
   }
+  input.map_odom_tilt_deg = mapOdomTiltDeg(attempt, gate_config);
   return evaluateMeasurementGate(makeMeasurementGateParams(gate_config), input);
+}
+
+double ScanTracker::mapOdomTiltDeg(
+  const AlignmentAttempt & attempt, const MeasurementGateParamConfig & gate_config) const
+{
+  if (
+    gate_config.seed_correction_guard_tilt_deg <= 0.0 || !tilt_reference_valid ||
+    !seed_from_odometry || !attempt.has_converged)
+  {
+    return 0.0;
+  }
+  const Eigen::Vector3d up = correctionRotation(attempt) * tilt_up;
+  return std::acos(std::clamp(up.normalized().z(), -1.0, 1.0)) * 180.0 / M_PI;
+}
+
+Eigen::Matrix3d ScanTracker::correctionRotation(const AlignmentAttempt & attempt)
+{
+  // Map frame: result = correction * seed.
+  return attempt.final_transformation.block<3, 3>(0, 0).cast<double>() *
+         attempt.init_guess.block<3, 3>(0, 0).cast<double>().transpose();
 }
 
 MeasurementGateDecision ScanTracker::evaluateGate(
@@ -236,6 +281,11 @@ MeasurementGateDecision ScanTracker::evaluateGate(
     attempt.final_transformation(0, 3) - attempt.init_guess(0, 3) : 0.0;
   last_gated_correction_map_dy = attempt.has_converged ?
     attempt.final_transformation(1, 3) - attempt.init_guess(1, 3) : 0.0;
+  last_gated_correction_rotation = attempt.has_converged ?
+    correctionRotation(attempt) : Eigen::Matrix3d::Identity();
+  last_gate_guard_released =
+    static_cast<int>(prediction.consecutive_rejected_updates) >=
+    gate_config.seed_correction_guard_release_rejections;
   auto decision = gateDecision(attempt, gate_config);
   last_gate_agreement_released = isSeedCorrectionGuardEarlyRelease(decision.status_message);
   return decision;

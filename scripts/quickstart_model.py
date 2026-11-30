@@ -327,12 +327,15 @@ def detect_sim_time(typed_topics: Sequence[tuple[str, str]]) -> bool:
 # odometry jump release needs odometry prediction and the agreement release, and
 # defaults on exactly when both are on
 # (docs/benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release).
+# The tilt guard keeps the odometry's vertical in map -> odom
+# (docs/benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30).
 DEFAULT_SETTINGS: dict[str, float | int] = {
     "seed_correction_window_sec": 0.0,
     "global_nms_radius_m": 3.0,
     "global_consensus_near_alias_samples": 0,
     "seed_correction_agreement_release_scans": 0,
     "seed_correction_odometry_jump_release_m": 0.0,
+    "seed_correction_tilt_deg": 0.0,
 }
 ODOMETRY_DEFAULT_SETTINGS: dict[str, float | int] = {
     "seed_correction_window_sec": 2.0,
@@ -340,6 +343,7 @@ ODOMETRY_DEFAULT_SETTINGS: dict[str, float | int] = {
     "global_consensus_near_alias_samples": 3,
     "seed_correction_agreement_release_scans": 4,
     "seed_correction_odometry_jump_release_m": 0.3,
+    "seed_correction_tilt_deg": 5.0,
 }
 SETTING_FROM_COMMAND_LINE = "command line"
 SETTING_FROM_ODOMETRY_DEFAULT = "default with odometry prediction"

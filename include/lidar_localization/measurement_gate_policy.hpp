@@ -60,6 +60,24 @@ struct MeasurementGateParams
   // corrected only at the guards' release.
   double seed_correction_guard_trusted_start_position_std_m{0.0};
 
+  // Tilt guard.  With an odometry seed the odometry carries the attitude: a
+  // lidar-inertial odometry knows the vertical from gravity, and one scan
+  // registration of a fast-turning sensor (smeared without deskew) can come
+  // back tilted by 10-30 degrees with a good fitness. Accepted, that tilt goes
+  // into map -> odom, and as the odometry carries the pose on, it turns the
+  // distance travelled into a vertical (and horizontal) error that grows by
+  // tenths of a metre per metre, until the scans no longer meet the map.
+  // With tilt_deg > 0 the guard keeps the tilt of map -> odom (the map's
+  // vertical turned by the rotations of the corrections accepted since the
+  // track was established, see ScanTracker) within tilt_deg of where it was
+  // then; an odometry-seeded scan whose correction would take it further is
+  // rejected (seed_correction_tilt_guard_rejected). The reference is set when
+  // the warmup first completes after an initial pose and is kept through
+  // odometry seed gaps (the odometry keeps its vertical); a scan accepted at
+  // the guards' release becomes the new reference. Neither early release
+  // lets a tilt beyond it through. 0 disables this.
+  double seed_correction_guard_tilt_deg{0.0};
+
   // Windowed seed correction guard.  The guard above bounds one correction;
   // a run of degraded scans (occluded, or seeing things the map lacks) can
   // each pull the pose a little the same way, along a weakly constrained
@@ -165,6 +183,10 @@ struct MeasurementGateInput
   // and undoes a recent odometry jump (the odometry jump release); read only
   // when the per-scan guard trips.
   bool odometry_jump_released{false};
+  // Tilt of map -> odom from the tilt guard's reference after this scan's
+  // correction, degrees (see seed_correction_guard_tilt_deg); 0 when the guard
+  // does not apply to this scan (no reference yet, or not seeded by odometry).
+  double map_odom_tilt_deg{0.0};
 };
 
 struct MeasurementGateParamConfig : MeasurementGateParams
@@ -661,6 +683,7 @@ inline bool isSeedCorrectionGuardRejection(const std::string & status_message)
 {
   return status_message == "seed_correction_guard_rejected" ||
          status_message == "seed_correction_window_guard_rejected" ||
+         status_message == "seed_correction_tilt_guard_rejected" ||
          status_message == "seed_correction_guard_release_disagreed";
 }
 
@@ -730,6 +753,11 @@ inline MeasurementGateDecision evaluateMeasurementGate(
     params.enable_seed_correction_guard && guard_warmed_up &&
     ((input.correction_translation_m > params.seed_correction_guard_translation_m) ||
     (input.correction_yaw_deg > params.seed_correction_guard_yaw_deg));
+  // The tilt guard has its own reference (ScanTracker), kept through the
+  // warmups after odometry seed gaps; map_odom_tilt_deg is 0 until it is set.
+  const bool tilt_tripped =
+    params.enable_seed_correction_guard && params.seed_correction_guard_tilt_deg > 0.0 &&
+    input.map_odom_tilt_deg > params.seed_correction_guard_tilt_deg;
   const bool window_tripped =
     params.enable_seed_correction_window_guard && guard_warmed_up &&
     input.window_correction_translation_m > params.seed_correction_window_guard_translation_m;
@@ -738,16 +766,16 @@ inline MeasurementGateDecision evaluateMeasurementGate(
   // still applies. A scan only the window guard rejects stays rejected.
   const bool agreement_release =
     params.seed_correction_guard_agreement_release_scans > 0 && input.agreement_released &&
-    per_scan_tripped;
+    per_scan_tripped && !tilt_tripped;
   // The odometry jump release lets such a correction through as well.
   const bool odometry_jump_release =
     !agreement_release && params.seed_correction_guard_agreement_release_scans > 0 &&
     params.seed_correction_guard_odometry_jump_release_m > 0.0 &&
-    input.odometry_jump_released && per_scan_tripped;
+    input.odometry_jump_released && per_scan_tripped && !tilt_tripped;
   const bool early_release = agreement_release || odometry_jump_release;
   if (
     !early_release &&
-    guard_released && (per_scan_tripped || window_tripped) &&
+    guard_released && (per_scan_tripped || window_tripped || tilt_tripped) &&
     params.seed_correction_guard_release_agreement_scans > 0 && !input.release_agreed)
   {
     gate.status_level = kMeasurementGateWarn;
@@ -759,6 +787,13 @@ inline MeasurementGateDecision evaluateMeasurementGate(
   if (!early_release && per_scan_tripped && !guard_released) {
     gate.status_level = kMeasurementGateWarn;
     gate.status_message = "seed_correction_guard_rejected";
+    gate.reject_measurement = true;
+    return gate;
+  }
+
+  if (!early_release && tilt_tripped && !guard_released) {
+    gate.status_level = kMeasurementGateWarn;
+    gate.status_message = "seed_correction_tilt_guard_rejected";
     gate.reject_measurement = true;
     return gate;
   }

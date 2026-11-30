@@ -152,7 +152,10 @@ back to the odometry after accepted scans slid it away (the agreement release,
 `--seed-correction-agreement-release-scans`). The odometry jump release
 (`--seed-correction-odometry-jump-release-m`, 0.3 by default with odometry prediction)
 also lets it give way when the correction undoes a jump of the odometry itself
-([below](#defaults-with-odometry-prediction)).
+([below](#defaults-with-odometry-prediction)). The tilt guard
+(`--seed-correction-tilt-deg`, 5 by default with odometry prediction) keeps the
+odometry's vertical: once tracking has settled, a scan match that would tilt
+`map -> odom` more than 5 degrees from where it was then is rejected.
 
 ## Localizing on a lidar_slam_ros2 map
 
@@ -435,6 +438,8 @@ with where each came from (`default with odometry prediction`, `default` or
 | `--global-nms-radius-m` | 1.5 | 3.0 |
 | `--global-consensus-near-alias-samples` | 3 | 0 (off) |
 | `--seed-correction-agreement-release-scans` | 4 | 0 (off) |
+| `--seed-correction-odometry-jump-release-m` | 0.3 (with the agreement release) | 0 (off) |
+| `--seed-correction-tilt-deg` | 5 | 0 (off) |
 
 Without odometry prediction the window guard, the near-alias rule and the agreement
 release could not act, and the 1.5 m radius was only evaluated together with them, so all
@@ -458,8 +463,22 @@ jumps, all right. It took 0.6-0.8 m steps back after 0.3-3.1 s where v1.13.0 too
 cross-session or obstacle replays
 ([measured](benchmark.md#re-run-live-with-the-detector-as-committed)). It is not a
 default because more of its clean Koide 02b runs went more than 2 m off at 120-155 s
-than runs without it (6 of 20 against 1 of 24). The rule never acted in those runs,
-and why they went off more often is not explained.
+than runs without it (6 of 20 against 1 of 24). The rule never acted in those runs;
+those losses came from tilted registrations, which the tilt guard below now rejects
+([why](benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)).
+The tilt guard (`--seed-correction-tilt-deg`) is on by default too, with 5, when
+odometry prediction is on (0 turns it off; without odometry prediction it is 0). Once
+the seed correction guards have warmed up after the initial pose, a scan whose
+registration would tilt `map -> odom` more than 5 degrees from where it was then is
+rejected: the odometry carries the vertical. On Koide 02b, where the handheld sensor
+swings by up to 80 degrees, single scans registered 10-33 degrees tilted, and once
+accepted that tilt turned the distance walked into a height error until the track was
+lost. With the guard the height stayed within 2.5 m in every live run (up to 7.5 m
+without), the three clean runs tracked (p95 0.27-0.46 m against 0.30-0.94 m), and two
+replayed inputs that were lost tracked; two crowd runs were still lost, by a heading
+error the guard does not hold
+([measured](benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)). It assumes an odometry with a real roll and pitch
+(lidar-inertial, visual-inertial); with a planar wheel odometry on ramps turn it off.
 Why, and what it costs: [the A/B evaluation](benchmark.md#defaults-with-odometry-prediction).
 It was measured with the default (standalone) profile on Livox MID-360 sensors (a Go2
 and a handheld rig) with RKO-LIO odometry; other sensors and odometry sources get the
