@@ -62,6 +62,7 @@ RUN case "${ROS_DISTRO}" in \
       python3-pil \
       python3-yaml \
       "ros-${ROS_DISTRO}-rosbag2-py" \
+      "ros-${ROS_DISTRO}-vision-msgs" \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /ws
