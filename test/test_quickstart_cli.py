@@ -1190,6 +1190,34 @@ class TestQuickstartCli(unittest.TestCase):
                     output.read_text(encoding="utf-8"),
                 )
 
+    def test_dynamic_objects_topic_reaches_the_localizer(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            map_path = root / "site.pcd"
+            output = root / "generated.yaml"
+            map_path.write_bytes(b"pcd")
+            for extra, expected in (
+                ([], 'dynamic_objects_topic: ""'),
+                (
+                    ["--dynamic-objects-topic=/perception/objects"],
+                    'dynamic_objects_topic: "/perception/objects"',
+                ),
+            ):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    result = QUICKSTART.main(
+                        [
+                            "--map",
+                            str(map_path),
+                            "--output",
+                            str(output),
+                            "--no-discover-topics",
+                            "--dry-run",
+                            *extra,
+                        ]
+                    )
+                self.assertEqual(result, 0)
+                self.assertIn(expected, output.read_text(encoding="utf-8"))
+
     def test_agreement_release_follows_odometry_prediction(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

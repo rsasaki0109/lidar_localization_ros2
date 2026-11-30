@@ -42,6 +42,11 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("map_distance_filter_max_m", 3.0);
   declare_parameter("map_distance_filter_warmup_accepts", 5);
   declare_parameter("map_distance_filter_min_kept_ratio", 0.3);
+  declare_parameter("dynamic_objects_topic", "");
+  declare_parameter("dynamic_objects_margin_m", 0.3);
+  declare_parameter("dynamic_objects_max_age_sec", 0.5);
+  declare_parameter("dynamic_objects_min_score", 0.0);
+  declare_parameter("dynamic_objects_max_excluded_ratio", 0.5);
   declare_parameter("inlier_ratio_min_points", 200);
   declare_parameter("gicp_corr_randomness", 20);
   declare_parameter("gicp_max_correspondence_distance", 2.0);
@@ -409,10 +414,16 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   twist_sub_.reset();
   cloud_sub_.reset();
   imu_sub_.reset();
+  dynamic_objects_sub_.reset();
   initial_pose_callback_group_.reset();
   pose_publish_callback_group_.reset();
   imu_callback_group_.reset();
   twist_callback_group_.reset();
+  dynamic_objects_callback_group_.reset();
+  {
+    std::lock_guard<std::mutex> lock(dynamic_objects_mutex_);
+    dynamic_objects_history_.clear();
+  }
 
   {
     std::lock_guard<std::mutex> history_lock(twist_history_mutex_);

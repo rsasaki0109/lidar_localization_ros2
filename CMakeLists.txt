@@ -71,7 +71,8 @@ function(lidar_localization_add_core pclomp_include_dir pclomp_target)
 endfunction()
 
 # The C API from a C program (test/test_core_c_api.c), the map-distance
-# prefilter (test/test_map_distance_filter.cpp) and the scan tracker
+# prefilter (test/test_map_distance_filter.cpp), the exclusion of detected objects
+# (test/test_dynamic_object_exclusion.cpp) and the scan tracker
 # (test/test_scan_tracker.cpp), in both builds.
 function(lidar_localization_add_core_c_api_test)
   add_executable(test_core_c_api test/test_core_c_api.c)
@@ -83,6 +84,10 @@ function(lidar_localization_add_core_c_api_test)
   target_link_libraries(test_map_distance_filter lidar_localization_core)
   add_test(NAME map_distance_filter COMMAND test_map_distance_filter)
   set_tests_properties(map_distance_filter PROPERTIES TIMEOUT 60)
+  add_executable(test_dynamic_object_exclusion test/test_dynamic_object_exclusion.cpp)
+  target_link_libraries(test_dynamic_object_exclusion lidar_localization_core)
+  add_test(NAME dynamic_object_exclusion COMMAND test_dynamic_object_exclusion)
+  set_tests_properties(dynamic_object_exclusion PROPERTIES TIMEOUT 60)
   add_executable(test_scan_tracker test/test_scan_tracker.cpp)
   target_link_libraries(test_scan_tracker lidar_localization_core)
   add_test(NAME scan_tracker COMMAND test_scan_tracker)
@@ -140,6 +145,9 @@ find_package(ndt_omp_ros2 REQUIRED)
 # small_gicp under its own prefix and adds that prefix to CMAKE_PREFIX_PATH.
 find_package(small_gicp_vendor QUIET)
 find_package(small_gicp QUIET CONFIG)
+# Detected objects to exclude from registration (dynamic_objects_topic); without
+# vision_msgs the node builds and warns when the topic is set.
+find_package(vision_msgs QUIET)
 find_package(nav2_util QUIET)
 find_package(bondcpp QUIET)
 find_package(OpenMP)
@@ -172,6 +180,7 @@ add_library(lidar_localization_component SHARED
   src/component_pose_publisher.cpp
   src/component_reinit_recovery.cpp
   src/component_diagnostics.cpp
+  src/component_dynamic_objects.cpp
 )
 # The core first: its NDT_OMP and GICP_OMP instantiations (ndt_omp_instantiation.cpp)
 # are linked before libndt_omp.
@@ -202,6 +211,14 @@ endif()
 # teardown; transform_listener_compat.hpp replaces it there (Galactic+: 0.17+).
 if(tf2_ros_VERSION VERSION_LESS 0.14)
   target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_FOXY_TF_LISTENER=1)
+endif()
+
+if(vision_msgs_FOUND)
+  target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_HAVE_VISION_MSGS=1)
+  ament_target_dependencies(lidar_localization_component vision_msgs)
+  message(STATUS "vision_msgs found: dynamic_objects_topic enabled")
+else()
+  message(WARNING "vision_msgs not found: dynamic_objects_topic is unavailable")
 endif()
 
 if(nav2_util_FOUND AND bondcpp_FOUND)

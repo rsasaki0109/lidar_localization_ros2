@@ -23,6 +23,13 @@ and scans but no ROS graph. It is the same code the node runs, not a copy.
     vehicles the map lacks, are left out of the alignment and its fitness. The policy
     that decides when the guess is trustworthy enough (`decideMapDistanceFilter`) is in
     the same header; the node applies it with `map_distance_filter_m`.
+  - The exclusion of detected objects
+    ([dynamic_object_exclusion.hpp](../include/lidar_localization/dynamic_object_exclusion.hpp)):
+    plain oriented boxes (`ExclusionBox`, no ROS types), `transformBox` to move them into
+    the scan's frame, `selectDetectionForScan` to pick the detection nearest a scan in
+    time and `excludePointsInBoxes` to drop the points inside them (with a margin and a
+    cap on the share removed). The node feeds it from `dynamic_objects_topic`
+    (vision_msgs/Detection3DArray); the C API does not use it.
   - Its messages go to a `LogSink` you provide. The node forwards them to its ROS logger.
 - A C API over it, for other languages and for FFIs
   ([core_c_api.h](../include/lidar_localization/core_c_api.h)):

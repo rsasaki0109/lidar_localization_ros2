@@ -126,6 +126,13 @@ struct AlignmentDiagnosticValuesInput
   double map_distance_filter_m{NAN};
   double map_distance_filter_kept_ratio{NAN};
   double map_distance_filter_time_sec{NAN};
+  // The exclusion of detected objects (dynamic_object_exclusion.hpp) for this scan: its
+  // status, the boxes it used, the points inside them (removed when "applied") and the
+  // detection's age (scan stamp - detection stamp; NaN without one).
+  std::string dynamic_objects_status{"disabled"};
+  std::size_t dynamic_objects_boxes{0};
+  std::size_t dynamic_objects_excluded_points{0};
+  double dynamic_objects_age_sec{NAN};
 };
 
 inline const char * boolString(bool value)
@@ -163,7 +170,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   const AlignmentDiagnosticValuesInput & input)
 {
   std::vector<DiagnosticKeyValue> values;
-  values.reserve(109);
+  values.reserve(115);
   auto append = [&values](const std::string & key, const std::string & value) {
       values.emplace_back(key, value);
     };
@@ -339,6 +346,11 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   append("map_distance_filter_m", std::to_string(input.map_distance_filter_m));
   append("map_distance_filter_kept_ratio", std::to_string(input.map_distance_filter_kept_ratio));
   append("map_distance_filter_time_sec", std::to_string(input.map_distance_filter_time_sec));
+  append("dynamic_objects_status", input.dynamic_objects_status);
+  append("dynamic_objects_boxes", std::to_string(input.dynamic_objects_boxes));
+  append(
+    "dynamic_objects_excluded_points", std::to_string(input.dynamic_objects_excluded_points));
+  append("dynamic_objects_age_sec", std::to_string(input.dynamic_objects_age_sec));
   return values;
 }
 

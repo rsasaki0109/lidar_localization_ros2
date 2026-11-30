@@ -2163,6 +2163,115 @@ after the initial pose), so it does not touch the global starts.
 - One sequence; one run per seed live; the crowd runs are not replayed deterministically
   (the replay has the bag's clean scans only).
 
+### Excluding detected objects from registration (2026-11-30)
+
+Does it help the localizer to be told where the people are? The node now takes the
+boxes of a perception stack (`dynamic_objects_topic`, a `vision_msgs/Detection3DArray`;
+[how](dynamic_obstacles.md#excluding-detected-objects)) and leaves the scan points
+inside them (grown by 0.3 m) out of the registration. Measured with an oracle detector
+built from the simulator's own obstacle points, perfect and degraded. **With perfect
+boxes the crowd runs track as clean runs do** (median 0.08-0.10 m in all 7 runs, p95 0.30-0.36 m in 5 of them, against
+0.14-0.15 m and 0.67-4.6 m in all 7 without); **the degraded detector gives about half
+of that** and one of its runs was lost, by a wrong recovery in a stretch every arm
+rejects. No arm lost seeds 4 or 5 this time. Off by
+default.
+
+**Setup.** Koide `outdoor_hard_02b`, `--scenario pedestrians --people 150
+--person-shape human --active 40:` (the people are 32% of the points after 40 s, the
+median scan 29%, p95 55%), seeds 1-5, on `fix/koide-rejection-streak` (the tilt guard,
+quickstart 5) plus this change, Release, Jazzy, 4 vCPUs, 1x, RKO-LIO odometry on the
+clean cloud, quickstart defaults. The detector is a scratch relay (not in the
+repository): the injector's `--label-topic` points of each scan, clustered on 0.25 m
+cells (8-connected, at least 3 points), one box per cluster (yaw from the XY principal
+axis, extents along it, z from the points), stamped with the scan.
+
+- **A** no exclusion (the relay runs, the localizer does not subscribe).
+- **B** oracle: the boxes in the sensor frame, published before the scan (91-94 boxes
+  per scan with people). They held 98% of the people points that reached the
+  localizer (median over scans with people).
+- **C** degraded: 30% of the boxes dropped, 0.3 m (radial RMS) of horizontal noise on
+  the rest, published 0.1 s later and in the map frame (moved by the localizer's own
+  latest `map -> odom` and the odometry), so the node moves them into the scan by its
+  seed. 64-66 boxes per scan, 56% of the people points removed.
+
+Median / p95 / max horizontal error in m; "lost" is a median over 1 m or a p95 over
+5 m. Seeds 4 and 5 (lost in the tilt-guard runs above) were run twice in A and B.
+
+| seed | A: no exclusion | B: oracle | C: degraded |
+|---|---|---|---|
+| 1 | 0.14 / 4.60 / 4.87 | 0.08 / 0.32 / 1.44 (\*) | 0.10 / 0.46 / 1.45 |
+| 2 | 0.14 / 0.83 / 2.61 | 0.10 / 1.41 / 7.17 | 0.11 / 0.46 / 1.56 |
+| 3 | 0.14 / 0.67 / 1.45 | 0.09 / 1.22 / 2.43 | 0.10 / 35.99 / 64.23 **lost** (†); re-run 0.11 / 0.43 / 1.46 |
+| 4 | 0.14 / 0.95 / 1.91; 0.14 / 0.95 / 2.16 | 0.09 / 0.30 / 1.96; 0.08 / 0.34 / 1.97 | 0.11 / 0.57 / 2.06 |
+| 5 | 0.15 / 0.81 / 1.46; 0.14 / 0.82 / 1.92 | 0.09 / 0.36 / 1.44; 0.09 / 0.32 / 1.44 | 0.13 / 2.06 / 3.52 |
+
+(\*) The first B seed-1 run never started: global localization gave up before the
+people appeared (six ambiguous queries; the feature is not used there). The same
+happened to a seed-2 run of the tilt-guard measurement above.
+(†) See below.
+
+No-op control, clean (`--fraction 0`): the feature off 0.08 / 0.34 / 1.45; on, with an
+empty array per scan, 0.09 / 0.39 / 1.44 (`dynamic_objects_status` `no_boxes`, nothing
+excluded). With nothing to exclude the node aligns the very same cloud (the source is
+only replaced when points were removed), so the difference is the run-to-run
+variation of a live Koide run.
+
+What the numbers say:
+
+- **The drag goes.** Every A run settles 0.14-0.15 m off at the median, B runs at
+  0.08-0.10 m, which is the clean runs' 0.08-0.09 m. After the 115-135 s swing (the
+  heading error it causes is there in every arm, clean runs too), A seeds 4 and 5 sat 0.4-0.8 m
+  off from 150 to 190 s, with a median inlier ratio of 0.79-0.80 and 36-75 seed guard
+  rejections in 135-165 s; B seeds 4 and 5 came back to 0.1-0.3 m, with 0.97 and 18-25
+  rejections. A seed 1 kept a 2-4.4 degree heading error and drifted to 4.4 m by 220 s
+  (p95 4.6 m, just inside "tracking"); B seed 1 did not.
+- **Seeds 4 and 5 were not lost in this session, with or without exclusion** (A 4 of
+  4 runs, B 4 of 4). The tilt-guard runs that lost them were single runs; their loss
+  is a heading offset after the swing that the guards hold among the people, and it
+  does not happen every time. So whether exclusion prevents it cannot be told from
+  these runs; what it does is take the offset back within about 10 s (B seed 2: 2.7 m
+  and -8.6 degrees at 140 s, 0.3 m at 150 s).
+- **The oracle does not make the swing go away.** B seeds 2 and 3 still had a p95 of
+  1.2-1.4 m: most of their poses over 1 m were at 120-160 s (up to 2.4-2.7 m), the
+  smeared scans of the swing, where the clean runs also reach 1.0-1.45 m. B seed 2's
+  max of 7.2 m came at the very end of the bag (280-300 s), inside the stretch every
+  arm mostly rejects (below), after 1.7 m at 240-260 s.
+- **The cap fires on an oracle.** 3-6% of the scans of a B run (38-77) would have lost
+  more than half their points (people crowding the sensor; the p95 scan is 55%
+  people), and were aligned whole (`too_many_excluded`). A degraded detector removing
+  less hit it on 2-6 scans.
+- **Degraded detections are half the gain.** C runs settle at 0.10-0.13 m. C seed 5
+  kept the swing's offset (2-2.7 m, -5 to -8 degrees) for 20 s, with 69 release
+  disagreements and an inlier ratio of 0.45 in 135-165 s: with 44% of the people left
+  in the scan the corrections back did not agree. 6-8% of the scans of a C run found no
+  detection within 0.5 s (`stale`, B 2-3%): latency on top of a localizer that lags
+  the bag.
+- **(†) C seed 3 was lost by the recovery, not by the exclusion.** Its pose was within
+  1.3 m until 265 s. From 165 s to the end of the bag every arm rejects most scans
+  (`fitness_score_over_threshold_rejected`, 76-85% of them in the three seed-3 runs;
+  the odometry carries the pose). In that run only, the reinitialization supervisor took
+  the long failure for an odometry dropout, did not wait for a second G2 answer, and
+  reset to a candidate 28 m away, motion-compensated across 7.2 s at 8.6 m/s. Global
+  localization does not use the exclusion. The re-run tracked (0.11 / 0.43 / 1.46).
+
+**Limits.**
+
+- One sequence, a simulated crowd, one or two runs per seed; Koide's live runs vary
+  (A's seeds 4 and 5 tracked here and were lost before).
+- The oracle is ideal in the ways that matter most: boxes from the very points injected,
+  in the sensor frame at the scan's stamp. A real detector also misses people next to
+  walls, boxes static things (removing map points), and lags; C approximates some of
+  it. A map-difference detector working from the localizer's pose cannot see a
+  person the pose puts on a wall, and boxes in the map frame move with the seed: a
+  seed 1 m off puts every box 1 m off.
+- The startup is unchanged: global localization does not take the boxes, and people at
+  the start still make it harder ([below](#g2-startup-among-obstacles)).
+- Not measured: the map-distance prefilter together with the exclusion, other
+  backends than NDT_OMP, vehicles.
+
+So it stays opt-in. It pays where a detector already runs; it is not a reason to add
+one for localization alone, and the quickstart defaults are unchanged.
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`

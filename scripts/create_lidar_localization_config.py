@@ -342,6 +342,10 @@ def make_params(args: argparse.Namespace) -> dict[str, object]:
         "map_distance_filter_m": max(
             float(getattr(args, "map_distance_filter_m", 0.0)), 0.0
         ),
+        # Opt-in: leave the scan points inside the boxes of the detected objects on
+        # this vision_msgs/Detection3DArray topic out of the registration ("" = off;
+        # docs/dynamic_obstacles.md#excluding-detected-objects).
+        "dynamic_objects_topic": str(getattr(args, "dynamic_objects_topic", "") or ""),
         "global_frame_id": args.global_frame,
         "odom_frame_id": args.odom_frame,
         "base_frame_id": args.base_frame,
@@ -593,6 +597,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Align only the scan points within this distance of the map at the "
         "predicted pose, widened with the time since the last accepted pose and off "
         "at startup, for scans with people and vehicles the map lacks (0: off).",
+    )
+    parser.add_argument(
+        "--dynamic-objects-topic",
+        default="",
+        help="Leave the scan points inside the boxes of the detected objects on this "
+        "vision_msgs/Detection3DArray topic out of the registration (empty: off).",
     )
     parser.add_argument("--global-frame", default="map")
     parser.add_argument(

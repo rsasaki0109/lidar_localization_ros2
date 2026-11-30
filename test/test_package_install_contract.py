@@ -117,7 +117,11 @@ class TestPackageInstallContract(unittest.TestCase):
         # The detector imports its map reader from the injector, installed beside it.
         self.assertIn("tools/benchmark/dynamic_obstacles.py", cmake_text)
         package_text = (REPO_ROOT / "package.xml").read_text(encoding="utf-8")
-        self.assertIn("<exec_depend>vision_msgs</exec_depend>", package_text)
+        # A run-time dependency: <depend> (the localizer also builds against it)
+        # covers it as well as <exec_depend>.
+        self.assertRegex(
+            package_text, r"<(?:exec_)?depend>vision_msgs</(?:exec_)?depend>"
+        )
 
     def test_lidar_localization_mid360_helper_package_is_installed_as_directory(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
