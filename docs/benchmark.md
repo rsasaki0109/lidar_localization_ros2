@@ -1829,6 +1829,156 @@ Median / p95 / max horizontal error in m:
 The [GIF](readme-media.md#tracking-in-a-crowd-imagesreadmelocalization_crowd_koide_outdoor_hard_02bgif)
 now shows seed 3 of the fix with this crowd.
 
+### Removing tracked moving objects before registration (2026-11-30)
+
+An experiment: does it help to take the tracked moving objects out of the scan before
+registration, against no filter and against the map-distance prefilter? **No, not on
+this benchmark.** The prototype finds the people well while the pose is good, and the
+alignments get faster, but the runs are lost where they are lost without people, and
+it lost more seeds than no filter did.
+
+**The prototype** is `tools/benchmark/dynamic_object_filter.py`, a ROS 2 Python node
+between the injector and the localizer (`run_benchmark.py --prefilter ARGS`). Per scan:
+
+1. **Pose.** The localizer's latest `map -> odom` composed with `odom -> sensor` at the
+   scan stamp: the odometry prediction, not this scan's registration. Without a
+   `map -> odom` yet, the scan passes unchanged.
+2. **Off-map candidates.** Points 1-40 m away that are at least 0.2 m from the map
+   (voxels of 0.2 m, a point is near when its voxel or one of the 26 around it holds a
+   map point, so "near" reaches up to 0.69 m) and 0.2-4 m above the map's ground (the
+   lowest map voxel in each 1 m column, searched up to 3 m away).
+3. **Clusters.** Connected 0.3 m cells in x, y; 5 points or more, at most 12 m across and
+   35 m², person to bus.
+4. **Tracks** in the map's x, y: greedy nearest-neighbour association within 1 m, the
+   gate widening by 1.5 m/s with the time since a track was last seen (the bag has
+   0.5-0.9 s gaps); a constant-velocity Kalman filter per track; a track not seen for
+   1.5 s is dropped.
+5. **Removal.** A track is dynamic once seen in 5 scans and moving at 0.3 m/s or more
+   over 0.5 s (window displacement and filtered velocity both), or 1 m from where it
+   appeared; it stays dynamic (a walker who stops is still not map). The candidate
+   points of its clusters are removed, and of clusters within 0.5 m of a dynamic
+   track's prediction. Static off-map clusters stay. At most 50% of the points go;
+   past that, the clusters of the longest-dynamic tracks first.
+6. **Log** (`prefilter.csv`): points in, candidates, clusters, tracks, dynamic tracks,
+   points removed, the time taken, and with the injector's labels the injected points
+   and those removed.
+
+The injector's new `--label-topic` publishes each scan's obstacle points (the last rows
+of its output cloud) just before the scan, for scoring. All parameters are options;
+the core needs only numpy and has unit tests (`test/test_dynamic_object_filter.py`).
+
+**Setup.** Koide `outdoor_hard_02b`, `--scenario pedestrians --people 150 --person-shape
+human --active 40:`, seeds 1-5 (the request was 1-3; 4 and 5 were added when 1-3 did
+not separate the arms), one run each, on `main` at `91f42e1` built Release, Jazzy, 4
+vCPUs, 1x, RKO-LIO odometry on the clean cloud, quickstart defaults. **A** no filter
+(`--map-distance-filter-m=0`), **B** `--map-distance-filter-m=0.5`, **C** the
+prototype with its defaults. The crowd is 31-32% of the points (mean over the scans
+after 40 s). A was re-run rather than reused from the walking-crowd runs above, to have
+its alignment times and the same session; its seed 2 tracked this time (it was lost
+there). Median / p95 / max horizontal error in m over the run; "lost" is a median over
+1 m or a p95 over 5 m.
+
+| seed | A: no filter | B: map distance 0.5 m | C: tracking prefilter |
+|---|---|---|---|
+| 1 | 0.17 / 1.70 / 2.10 | 0.13 / 0.47 / 1.45 | **lost**: 2.94 / 17.0 / 18.8 |
+| 2 | 0.15 / 0.84 / 2.62 | 0.15 / 0.41 / 1.45 | 0.11 / 0.48 / 2.34 |
+| 3 | 0.16 / 0.55 / 1.46 | **lost**: 20.0 / 65.7 / 67.8 | **lost**: 0.14 / 9.25 / 9.38 |
+| 4 | 0.63 / 2.14 / 2.41 (drifting) | **lost**: 4.06 / 11.2 / 11.7 | **lost**: 4.97 / 18.9 / 21.2 |
+| 5 | **lost**: 2.52 / 9.72 / 11.4 | **lost**: 2.73 / 9.12 / 76.0 | **lost**: 1.10 / 4.79 / 5.75 |
+| tracked | 4 of 5 | 2 of 5 | 1 of 5 |
+| clean (no people) | 0.08 / 0.30 / 1.78 | 0.08 / 0.32 / 1.44 | **lost**: 1.87 / 7.03 / 8.35; repeat 0.09 / 0.51 / 2.44 |
+
+Controls: the prototype running but removing nothing (`--max-removed-ratio 0`, the
+same node, hop and CPU) tracked clean (0.08 / 0.28 / 1.45) and seed 1 (0.14 / 1.21 /
+1.59).
+
+**Where the runs were lost.** Not among the people:
+
+- **115-130 s, a seed-guard rejection streak while the odometry drifts** (7 of the 9
+  losses, and A's drifting seed 4): from 116-118 s the alignments correct the odometry
+  by 0.4-1.6 m and the guards reject them; from 130 s they reject them as
+  `seed_correction_guard_release_disagreed` (135-239 times in 130-160 s) and the pose
+  follows RKO-LIO's drift to 5-21 m (B seed 5 also has 3 poses at up to 76 m at the
+  end). Every run of every arm, clean ones included, had this streak start; the runs
+  that tracked had accepted alignments again in 130-160 s (44-239 of them), the lost
+  and drifting ones 0-9. The clean C run that was lost had under 1% of its points removed in
+  110-130 s. It is the "rejection streak while the odometry drifts"
+  [above](#a-slow-scan-restarted-the-guards-warmup), and on this sequence it decides
+  most runs, people or not.
+- **B seed 3: a warmup restart.** The node waited 1.1 s for a scan at 115.0 s, the
+  guards' warmup restarted, and corrections of 0.5-1.8 m went through at 116-121 s
+  with the map-distance filter applied (keeping 73-98% of the points): the filter
+  kept the points that agreed with the wrong pose.
+- **C seed 3: an odometry jump.** It tracked through 115-130 s. Every tracked run
+  rejects most scans on fitness in 160-230 s (200-300 rejections each); there the pose
+  stepped 10.4 m in one scan at 233.7 s (ground truth 1.0 m), with no scan accepted,
+  and the 2.5-3.7 m corrections afterwards were rejected as disagreeing.
+
+**Warmup restarts and data gaps** are still there in every arm: 4-13 per run ("the
+localizer waited 1.0-2.7 s for this scan"), from the bag's own gaps and the scans the
+injector drops (69-78 ms per scan at the median, 106-124 ms at p95). The prototype
+does not change that. It drops scans itself: it received 88-92% of the injector's
+scans in the crowd runs and 97-98% clean (it waits up to 0.1 s for the odometry's TF of
+the scan); the localizer aligned about as many scans after 40 s as in A (1223-1408
+against 1118-1389).
+
+**Precision and recall** (point by point, against the injector's labels; 2-3% of the
+crowd scans came without labels and are left out):
+
+| | precision | recall | removed, no people |
+|---|---|---|---|
+| C, 40-115 s (every run still tracking) | 0.96-0.97 | 0.70-0.72 | |
+| C, 115 s to the end, tracked runs (seeds 2, 3) | 0.83-0.88 | 0.63-0.76 | |
+| C, 115 s to the end, lost runs (seeds 1, 4, 5) | 0.73-0.75 | 0.05-0.19 | |
+| C, whole run | 0.83-0.90 | 0.20-0.75 (0.65-0.75 in seeds 2-3) | 1.0-1.7% of the points (0.6-1.1% before the people come) |
+| B, whole run, tracked seeds 1-2 | 0.76-0.85 | 0.36-0.45 of the injected points in the aligned scans; 0.55-0.67 in the scans it was applied to | 4.9% |
+| B, lost seeds 3-5 | 0.41-0.83 | 0.17-0.21; 0.41-0.57 | |
+
+- C misses about 30% of the person points while tracking: legs and feet within the
+  0.2 m voxel's reach of the ground voxels (`--expand-removal`, which also takes the
+  other points in a removed cluster's cells, raised recall from 0.80 to 0.84 and cut
+  precision from 0.97 to 0.95 offline; not run online), people next to map structure,
+  and each person's first 0.5-1 s (5 scans and the speed window).
+- C depends on the localizer's pose: once it drifts, the people no longer move
+  consistently in the map frame and recall falls to 0.05-0.19. It cannot rescue a run
+  that is already off. B is the same, and worse, at a wrong pose (seed 3: precision
+  0.41, it removed real structure).
+- B scored offline: the run's crowd re-injected from its seed and first stamp, every
+  scan whose `/alignment_status` says `applied`, the points 1-100 m away (the
+  localizer's crop; no scan voxel filter in this setup) farther than
+  `0.5 m + 1 m/s x (accepted gap - 0.1 s)` from the map at the published pose. B was
+  applied on 30-77% of the aligned scans (the rest `gap_too_long`, `too_few_kept` or
+  `warming_up`), hence its low recall over the aligned scans.
+- Offline, with the ground-truth pose (seed 1, 40-80 s re-injected): C precision 0.97,
+  recall 0.80; clean 40-140 s, 0.6% of the points removed.
+
+**Time.**
+
+- The prototype: 17-19 ms per scan at the median, 44-88 ms at p95, 141-346 ms at the
+  most in the crowd runs (12-13 / 57-60 ms clean), including the wait for the
+  odometry's TF; offline (computation alone, numpy) 15 ms median and 34 ms p95. The map
+  index (1.95 M voxels for Koide's 2 M-point map) takes about 6 s at start.
+- The localizer's alignment time after 40 s, pooled over seeds 1-5 (median / p95):
+  A 52 / 208 ms, B 53 / 198 ms, C 35 / 157 ms; in 40-115 s, while every run tracked,
+  A 45 / 183 ms, B 43 / 148 ms, C 41 / 124 ms. Taking out 12-13% of the points makes
+  NDT faster among the people.
+- Accuracy while every run tracked (40-115 s, seeds 1-5 pooled, median / p95):
+  A 0.088 / 0.72 m, B 0.092 / 0.73 m, C 0.081 / 0.82 m. No gain beyond the noise.
+
+**Limitations.** One run per seed and arm, and the arms are not separable at that
+count: A's seed 2 was lost in the walking-crowd runs above and tracked here, and C's
+clean run was lost once and tracked once. One sequence (Koide 02b), one obstacle type
+(simulated walkers; no cars, no real people), one parameter set online. The prototype
+is a separate Python node: an extra hop, its own scan drops and its own CPU, which
+the controls above did not show to matter. The labels score injected points only;
+real moving objects in the bag count as false positives.
+
+**Verdict.** Not worth productising now, neither in C++ nor as an option. The people
+are not what loses these runs: the same 115-130 s rejection streak loses clean runs,
+and neither filter changes it. A tracking prefilter could be re-measured once that
+failure is fixed, on a sequence whose losses come from the crowd; the faster
+alignments are the one gain seen here.
+
 ### Failure modes
 
 | failure | where | load |

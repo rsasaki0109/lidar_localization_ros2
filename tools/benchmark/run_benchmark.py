@@ -20,6 +20,12 @@ TOPIC_raw and the injector republishes it as TOPIC, which quickstart and global
 localization read. Odometry reads TOPIC as well unless its arguments name
 TOPIC_raw. The injector's per-scan log is obstacles.csv in the run directory.
 
+With ``--prefilter ARGS`` (or a case's ``prefilter: [ARGS]``) as well as an injection,
+dynamic_object_filter.py runs between the injector and the localizer: the injector
+publishes TOPIC_injected (and its obstacle points on TOPIC_labels), the filter reads
+it with the case's map and publishes TOPIC. Its per-scan log, scored against the
+labels, is prefilter.csv in the run directory.
+
 With ``--odom-fault ARGS`` (or a case's ``odom_fault: [ARGS]``), the odometry
 publishes its TF as ``odom_raw -> odom_raw_base`` (launch arguments ``odom_frame`` and
 ``base_frame``, so it must give its extrinsics as parameters) and odom_fault.py
@@ -28,7 +34,7 @@ livox_frame) with a step or a drift (its ``--at`` counts from the bag's first st
 the offset it applied is logged to odom_fault.csv in the run directory.
 
 usage: run_benchmark.py SUITE.yaml --out DIR [--repeats N] [--case NAME ...]
-                        [--inject ARGS] [--odom-fault ARGS]
+                        [--inject ARGS [--prefilter ARGS]] [--odom-fault ARGS]
        run_benchmark.py SUITE.yaml --out DIR --evaluate-only
 """
 
@@ -222,23 +228,56 @@ def wait_for_odometry_tf(case: dict, env: dict) -> tuple[str | None, str]:
     return None, (result.stderr or result.stdout).strip()
 
 
-def injector_command(case: dict, run_dir: Path, extra: list[str]) -> list[str] | None:
-    """The dynamic_obstacles.py command for CASE, or None without injection."""
+def injector_command(
+    case: dict, run_dir: Path, extra: list[str], prefiltered: bool = False
+) -> list[str] | None:
+    """The dynamic_obstacles.py command for CASE, or None without injection.
+
+    PREFILTERED: it publishes TOPIC_injected and its labels for the prefilter."""
     args = [str(arg) for arg in case.get("inject", [])] + list(extra)
     if not args:
         return None
     topic = inject_topic(case)
+    output = [topic]
+    if prefiltered:
+        output = [f"{topic}_injected", "--label-topic", f"{topic}_labels"]
     return [
         sys.executable,
         str(TOOL_DIR / "dynamic_obstacles.py"),
         "--input",
         f"{topic}_raw",
         "--output",
-        topic,
+        *output,
         "--gt",
         str(case["gt"]),
         "--log",
         str(run_dir / "obstacles.csv"),
+        *args,
+    ]
+
+
+def prefilter_command(
+    case: dict, run_dir: Path, extra: list[str] | None
+) -> list[str] | None:
+    """The dynamic_object_filter.py command for CASE, or None without a prefilter
+    (neither EXTRA nor a case's ``prefilter`` list, which may be empty)."""
+    if extra is None and case.get("prefilter") is None:
+        return None
+    args = [str(arg) for arg in case.get("prefilter") or []] + list(extra or [])
+    topic = inject_topic(case)
+    return [
+        sys.executable,
+        str(TOOL_DIR / "dynamic_object_filter.py"),
+        "--input",
+        f"{topic}_injected",
+        "--output",
+        topic,
+        "--labels",
+        f"{topic}_labels",
+        "--map",
+        str(case["map"]),
+        "--log",
+        str(run_dir / "prefilter.csv"),
         *args,
     ]
 
@@ -280,10 +319,17 @@ def run_once(
     quickstart_cmd: list[str],
     inject: list[str] | None = None,
     odom_fault: list[str] | None = None,
+    prefilter: list[str] | None = None,
 ) -> str | None:
     """Run the case once; return why the run is invalid, or None."""
     run_dir.mkdir(parents=True, exist_ok=True)
-    for stale in (INVALID_FILE, "quickstart.yaml", "obstacles.csv", "odom_fault.csv"):
+    for stale in (
+        INVALID_FILE,
+        "quickstart.yaml",
+        "obstacles.csv",
+        "odom_fault.csv",
+        "prefilter.csv",
+    ):
         (run_dir / stale).unlink(missing_ok=True)
     env = dict(os.environ)
     env["ROS_DOMAIN_ID"] = str(domain_id)
@@ -329,10 +375,18 @@ def run_once(
         )
     if fault:
         fault_relay = start(fault, run_dir / "odom_fault.log", env)
-    injection = injector_command(case, run_dir, list(inject or []))
+    filtering = prefilter_command(case, run_dir, prefilter)
+    injection = injector_command(
+        case, run_dir, list(inject or []), prefiltered=bool(filtering)
+    )
+    if filtering and not injection:
+        raise SystemExit("--prefilter needs an injection (--inject or the case's)")
     injector = None
+    prefilter_node = None
     if injection:
         injector = start(injection, run_dir / "injector.log", env)
+    if filtering:
+        prefilter_node = start(filtering, run_dir / "prefilter.log", env)
     time.sleep(3.0)
     play_cmd = ["ros2", "bag", "play", str(bag), "--clock", "--rate", str(rate)]
     if offset > 0.0:
@@ -383,7 +437,15 @@ def run_once(
         )
     if invalid is None:
         time.sleep(5.0)
-    for process in (play, quickstart, odometry, fault_relay, injector, recorder):
+    for process in (
+        play,
+        quickstart,
+        odometry,
+        fault_relay,
+        injector,
+        prefilter_node,
+        recorder,
+    ):
         stop(process)
     if invalid:
         (run_dir / INVALID_FILE).write_text(invalid + "\n", encoding="utf-8")
@@ -473,6 +535,13 @@ def main(argv=None) -> int:
         "'--scenario crowd --fraction 0.25'",
     )
     parser.add_argument(
+        "--prefilter",
+        metavar="ARGS",
+        help="with an injection: run dynamic_object_filter.py between the injector "
+        "and the localizer with these arguments (e.g. '--off-map-m 0.2'; '' for "
+        "its defaults)",
+    )
+    parser.add_argument(
         "--odom-fault",
         default="",
         metavar="ARGS",
@@ -517,6 +586,7 @@ def main(argv=None) -> int:
                     shlex.split(args.quickstart),
                     shlex.split(args.inject),
                     shlex.split(args.odom_fault),
+                    None if args.prefilter is None else shlex.split(args.prefilter),
                 )
             reason = invalid_reason(run_dir)
             if reason:

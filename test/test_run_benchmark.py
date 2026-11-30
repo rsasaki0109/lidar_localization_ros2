@@ -164,6 +164,50 @@ class TestRunBenchmark(unittest.TestCase):
             rb.injector_command({"topics": ["/a"], "gt": "g"}, Path("r"), [])
         )
 
+    def test_a_prefilter_sits_between_the_injector_and_the_localizer(self):
+        case = {
+            "topics": ["/livox/points", "/livox/imu"],
+            "gt": "gt.txt",
+            "map": "map.ply",
+            "inject": ["--seed=1"],
+        }
+        injector = rb.injector_command(case, Path("run"), [], prefiltered=True)
+        self.assertEqual(
+            injector[2:8],
+            [
+                "--input",
+                "/livox/points_raw",
+                "--output",
+                "/livox/points_injected",
+                "--label-topic",
+                "/livox/points_labels",
+            ],
+        )
+        command = rb.prefilter_command(case, Path("run"), ["--off-map-m", "0.4"])
+        self.assertEqual(command[1], str(rb.TOOL_DIR / "dynamic_object_filter.py"))
+        self.assertEqual(
+            command[2:],
+            [
+                "--input",
+                "/livox/points_injected",
+                "--output",
+                "/livox/points",
+                "--labels",
+                "/livox/points_labels",
+                "--map",
+                "map.ply",
+                "--log",
+                str(Path("run") / "prefilter.csv"),
+                "--off-map-m",
+                "0.4",
+            ],
+        )
+        # On with its defaults (an empty list); off when neither asks for it.
+        self.assertIsNotNone(rb.prefilter_command(case, Path("run"), []))
+        self.assertIsNone(rb.prefilter_command(case, Path("run"), None))
+        case["prefilter"] = []
+        self.assertIsNotNone(rb.prefilter_command(case, Path("run"), None))
+
     def test_odom_fault_relays_the_renamed_odometry_tf(self):
         case = {"odometry_launch": "pkg odom.launch.py", "odom_fault": ["--at", "5"]}
         command = rb.odom_fault_command(case, Path("run"), ["--step-x", "0.5"], 100.0)
