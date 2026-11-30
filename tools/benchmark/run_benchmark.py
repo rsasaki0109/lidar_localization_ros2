@@ -26,6 +26,16 @@ publishes TOPIC_injected (and its obstacle points on TOPIC_labels), the filter r
 it with the case's map and publishes TOPIC. Its per-scan log, scored against the
 labels, is prefilter.csv in the run directory.
 
+With ``--detector ARGS`` (or a case's ``detector: [ARGS]``) as well as an injection, the
+map-difference detector (tools/perception/map_diff_object_detector.py, detection-only)
+reads the injector's cloud, the one the localizer gets: the localization is the one
+without a filter. The injector publishes its obstacles as ground-truth objects
+(``--objects-topic``) and their points; record_perception.py records them and the
+detections, and perception_eval.py scores the detector into the run's perception.json
+(and results.json, summary.md): object precision and recall, ID switches, centre error,
+latency and point precision and recall, next to the localization score and split by
+the localization error at the scan (under 0.3 m, 0.3 to 1 m, lost).
+
 With ``--odom-fault ARGS`` (or a case's ``odom_fault: [ARGS]``), the odometry
 publishes its TF as ``odom_raw -> odom_raw_base`` (launch arguments ``odom_frame`` and
 ``base_frame``, so it must give its extrinsics as parameters) and odom_fault.py
@@ -34,7 +44,8 @@ livox_frame) with a step or a drift (its ``--at`` counts from the bag's first st
 the offset it applied is logged to odom_fault.csv in the run directory.
 
 usage: run_benchmark.py SUITE.yaml --out DIR [--repeats N] [--case NAME ...]
-                        [--inject ARGS [--prefilter ARGS]] [--odom-fault ARGS]
+                        [--inject ARGS [--prefilter ARGS | --detector ARGS]]
+                        [--odom-fault ARGS]
        run_benchmark.py SUITE.yaml --out DIR --evaluate-only
 """
 
@@ -56,8 +67,10 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import benchmark_eval
+import perception_eval
 
 TOOL_DIR = Path(__file__).resolve().parent
+PERCEPTION_DIR = TOOL_DIR.parent / "perception"
 
 # How long a run waits for the odometry's first odom TF after the bag starts.
 ODOMETRY_TF_TIMEOUT_SEC = 30.0
@@ -229,11 +242,17 @@ def wait_for_odometry_tf(case: dict, env: dict) -> tuple[str | None, str]:
 
 
 def injector_command(
-    case: dict, run_dir: Path, extra: list[str], prefiltered: bool = False
+    case: dict,
+    run_dir: Path,
+    extra: list[str],
+    prefiltered: bool = False,
+    perceived: bool = False,
 ) -> list[str] | None:
     """The dynamic_obstacles.py command for CASE, or None without injection.
 
-    PREFILTERED: it publishes TOPIC_injected and its labels for the prefilter."""
+    PREFILTERED: it publishes TOPIC_injected and its labels for the prefilter.
+    PERCEIVED: it also publishes TOPIC_labels and the ground-truth objects
+    (TOPIC_objects_gt) for the detector's scoring; TOPIC stays the localizer's."""
     args = [str(arg) for arg in case.get("inject", [])] + list(extra)
     if not args:
         return None
@@ -241,6 +260,13 @@ def injector_command(
     output = [topic]
     if prefiltered:
         output = [f"{topic}_injected", "--label-topic", f"{topic}_labels"]
+    elif perceived:
+        output += [
+            "--label-topic",
+            f"{topic}_labels",
+            "--objects-topic",
+            f"{topic}_objects_gt",
+        ]
     return [
         sys.executable,
         str(TOOL_DIR / "dynamic_obstacles.py"),
@@ -267,7 +293,9 @@ def prefilter_command(
     topic = inject_topic(case)
     return [
         sys.executable,
-        str(TOOL_DIR / "dynamic_object_filter.py"),
+        str(PERCEPTION_DIR / "map_diff_object_detector.py"),
+        "--mode",
+        "filter",
         "--input",
         f"{topic}_injected",
         "--output",
@@ -280,6 +308,78 @@ def prefilter_command(
         str(run_dir / "prefilter.csv"),
         *args,
     ]
+
+
+DETECTIONS_TOPIC = "/dynamic_objects"
+DETECTED_POINTS_TOPIC = "/dynamic_points"
+
+
+def detector_command(
+    case: dict, run_dir: Path, extra: list[str] | None
+) -> list[str] | None:
+    """The map_diff_object_detector.py command (detection only) for CASE, or None
+    without a detector (neither EXTRA nor a case's ``detector`` list, which may be
+    empty)."""
+    if extra is None and case.get("detector") is None:
+        return None
+    args = [str(arg) for arg in case.get("detector") or []] + list(extra or [])
+    topic = inject_topic(case)
+    return [
+        sys.executable,
+        str(PERCEPTION_DIR / "map_diff_object_detector.py"),
+        "--mode",
+        "detect",
+        "--input",
+        topic,
+        # The injector publishes reliably; a best-effort reader loses scans under load.
+        "--reliable",
+        "--detections-topic",
+        DETECTIONS_TOPIC,
+        "--points-topic",
+        DETECTED_POINTS_TOPIC,
+        "--labels",
+        f"{topic}_labels",
+        "--map",
+        str(case["map"]),
+        "--log",
+        str(run_dir / "detector.csv"),
+        *args,
+        "--ros-args",
+        "-p",
+        "use_sim_time:=true",
+    ]
+
+
+def perception_recorder_command(case: dict, run_dir: Path) -> list[str]:
+    """The record_perception.py command: detections, ground truth, point labels."""
+    topic = inject_topic(case)
+    return [
+        sys.executable,
+        str(TOOL_DIR / "record_perception.py"),
+        str(run_dir),
+        "--detections",
+        DETECTIONS_TOPIC,
+        "--objects",
+        f"{topic}_objects_gt",
+        "--labels",
+        f"{topic}_labels",
+        "--points",
+        DETECTED_POINTS_TOPIC,
+        "--use-sim-time",
+    ]
+
+
+def wait_for_text(path: Path, text: str, timeout_sec: float) -> bool:
+    """Whether TEXT shows up in the file within TIMEOUT_SEC (a node's startup line)."""
+    deadline = time.monotonic() + timeout_sec
+    while time.monotonic() < deadline:
+        try:
+            if text in path.read_text(encoding="utf-8", errors="replace"):
+                return True
+        except OSError:
+            pass
+        time.sleep(0.5)
+    return False
 
 
 def odom_fault_command(
@@ -320,6 +420,7 @@ def run_once(
     inject: list[str] | None = None,
     odom_fault: list[str] | None = None,
     prefilter: list[str] | None = None,
+    detector: list[str] | None = None,
 ) -> str | None:
     """Run the case once; return why the run is invalid, or None."""
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -329,6 +430,10 @@ def run_once(
         "obstacles.csv",
         "odom_fault.csv",
         "prefilter.csv",
+        "detector.csv",
+        "perception_events.csv",
+        "perception_points.csv",
+        "perception.json",
     ):
         (run_dir / stale).unlink(missing_ok=True)
     env = dict(os.environ)
@@ -376,17 +481,37 @@ def run_once(
     if fault:
         fault_relay = start(fault, run_dir / "odom_fault.log", env)
     filtering = prefilter_command(case, run_dir, prefilter)
+    detecting = detector_command(case, run_dir, detector)
     injection = injector_command(
-        case, run_dir, list(inject or []), prefiltered=bool(filtering)
+        case,
+        run_dir,
+        list(inject or []),
+        prefiltered=bool(filtering),
+        perceived=bool(detecting),
     )
     if filtering and not injection:
         raise SystemExit("--prefilter needs an injection (--inject or the case's)")
+    if detecting and not injection:
+        raise SystemExit("--detector needs an injection (--inject or the case's)")
+    if detecting and filtering:
+        raise SystemExit("--detector and --prefilter exclude each other")
     injector = None
     prefilter_node = None
+    detector_node = None
+    perception_recorder = None
     if injection:
         injector = start(injection, run_dir / "injector.log", env)
     if filtering:
         prefilter_node = start(filtering, run_dir / "prefilter.log", env)
+    if detecting:
+        perception_recorder = start(
+            perception_recorder_command(case, run_dir),
+            run_dir / "perception_recorder.log",
+            env,
+        )
+        detector_node = start(detecting, run_dir / "detector.log", env)
+        # It loads the map first; the bag should not start before it listens.
+        wait_for_text(run_dir / "detector.log", "map:", 120.0)
     time.sleep(3.0)
     play_cmd = ["ros2", "bag", "play", str(bag), "--clock", "--rate", str(rate)]
     if offset > 0.0:
@@ -444,6 +569,8 @@ def run_once(
         fault_relay,
         injector,
         prefilter_node,
+        detector_node,
+        perception_recorder,
         recorder,
     ):
         stop(process)
@@ -507,6 +634,20 @@ def score(case: dict, run_dir: Path) -> benchmark_eval.RunScore:
     return result
 
 
+def score_perception(case: dict, run_dir: Path) -> dict | None:
+    """The detector's scores of a run with a detector (perception.json), else None."""
+    if not (run_dir / "perception_events.csv").exists():
+        return None
+    result = perception_eval.score_run_dir(run_dir, case["gt"])
+    (run_dir / "perception.json").write_text(json.dumps(result, indent=2) + "\n")
+    return result
+
+
+def _perception_of(perceptions: dict, name: str, index: int) -> dict:
+    runs = perceptions.get(name, [])
+    return {"perception": runs[index]} if index < len(runs) else {}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("suite", type=Path)
@@ -542,6 +683,14 @@ def main(argv=None) -> int:
         "its defaults)",
     )
     parser.add_argument(
+        "--detector",
+        metavar="ARGS",
+        help="with an injection: run map_diff_object_detector.py (detection only) on "
+        "the cloud the localizer gets and score its detections against the injected "
+        "objects next to the localization (e.g. '--min-track-scans 5'; '' for its "
+        "defaults)",
+    )
+    parser.add_argument(
         "--odom-fault",
         default="",
         metavar="ARGS",
@@ -569,6 +718,7 @@ def main(argv=None) -> int:
         if args.play_duration > 0.0:
             case["play_duration_sec"] = args.play_duration
     results: dict[str, list[benchmark_eval.RunScore]] = {}
+    perceptions: dict[str, list[dict]] = {}
     invalid: list[str] = []
     for case in cases:
         repeats = args.repeats or int(case.get("repeats", 1))
@@ -587,6 +737,7 @@ def main(argv=None) -> int:
                     shlex.split(args.inject),
                     shlex.split(args.odom_fault),
                     None if args.prefilter is None else shlex.split(args.prefilter),
+                    None if args.detector is None else shlex.split(args.detector),
                 )
             reason = invalid_reason(run_dir)
             if reason:
@@ -595,6 +746,9 @@ def main(argv=None) -> int:
                 continue
             if (run_dir / "est.tum").exists():
                 scores.append(score(case, run_dir))
+                perception = score_perception(case, run_dir)
+                if perception is not None:
+                    perceptions.setdefault(case["name"], []).append(perception)
         results[case["name"]] = scores
         print(
             benchmark_eval.summary_table({case["name"]: scores}).splitlines()[-1],
@@ -606,6 +760,13 @@ def main(argv=None) -> int:
         + "\n\n"
         + benchmark_eval.health_table(results)
     )
+    if perceptions:
+        table += (
+            "\n\nPerception (objects matched within "
+            f"{perception_eval.MATCH_RADIUS_M:g} m in x, y; localization split at "
+            f"{perception_eval.LOC_THRESHOLD_M:g} m):\n\n"
+            + perception_eval.perception_table(perceptions)
+        )
     note = benchmark_eval.stalled_odometry_note(results)
     if note:
         table += "\n\n" + note
@@ -617,7 +778,13 @@ def main(argv=None) -> int:
     (args.out / "summary.md").write_text(table + "\n", encoding="utf-8")
     (args.out / "results.json").write_text(
         json.dumps(
-            {name: [s.as_dict() for s in runs] for name, runs in results.items()},
+            {
+                name: [
+                    {**s.as_dict(), **_perception_of(perceptions, name, i)}
+                    for i, s in enumerate(runs)
+                ]
+                for name, runs in results.items()
+            },
             indent=2,
         )
         + "\n",

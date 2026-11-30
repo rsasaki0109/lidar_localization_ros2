@@ -80,7 +80,17 @@ used, for a second run with ``--gt``.
 filter of ``--count-leaf`` (the localizer's), the obstacles shown and the time taken.
 ``--label-topic T`` publishes each scan's obstacle points alone on T, just before the
 scan: they are the last rows of the output cloud, so a filter can be scored against
-them (dynamic_object_filter.py ``--labels``).
+them (map_diff_object_detector.py ``--labels``).
+``--objects-topic T`` publishes the obstacles themselves as ground truth for a
+detector: a ``vision_msgs/Detection3DArray`` per scan (header.stamp the scan's,
+header.frame_id ``--objects-frame``, default ``map``, the frame of the poses used),
+one Detection3D per obstacle that has at least ``--objects-min-points`` (10) of the
+scan's injected points: ``bbox.center`` (position, yaw), ``bbox.size`` (the footprint
+and the height; a ``--person-shape human`` is as tall as its stature), ``id`` (a
+pedestrian's index in the crowd; otherwise the obstacle's place in the scenario's
+priority order) and ``class_id`` person, car or truck. ``--objects-all-topic`` has
+every obstacle in range, seen or not. An empty array is published for a scan that
+gets no obstacles, so a subscriber sees every scan.
 
 usage: dynamic_obstacles.py --input T_raw --output T --scenario S
                             (--gt GT.tum | --reference-frame F [--fixed-frame O]
@@ -90,7 +100,9 @@ usage: dynamic_obstacles.py --input T_raw --output T --scenario S
                             [--map MAP] [--save-trajectory TUM]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
                             [--person-shape box|human] [--people N]
-                            [--label-topic T]
+                            [--label-topic T] [--objects-topic T]
+                            [--objects-all-topic T] [--objects-min-points N]
+                            [--objects-frame map]
 """
 
 from __future__ import annotations
@@ -101,7 +113,7 @@ import math
 import sys
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -156,6 +168,9 @@ class Obstacle:
     stature: float = 1.7
     build: float = 1.0
     stride: float | None = None
+    # A stable id: a pedestrian's index in the crowd, else the obstacle's place in
+    # the scenario's priority order (--objects-topic). -1: none given.
+    ident: int = -1
 
     @property
     def size(self) -> tuple[float, float, float]:
@@ -780,6 +795,7 @@ class PedestrianCrowd:
                 2.0 * math.pi * float(walked[i]) / STRIDE_CYCLE_M
                 if walking0[i] or walking1[i]
                 else None,
+                i,
             )
             for i in range(self.n)
         ]
@@ -965,6 +981,77 @@ def obstacle_in_sensor(
     return box_in_sensor(obstacle, rotation, position)
 
 
+@dataclass(frozen=True)
+class ObjectBox:
+    """An injected obstacle as a ground-truth object, in the map frame."""
+
+    ident: int
+    class_id: str
+    center: tuple[float, float, float]
+    size: tuple[float, float, float]
+    yaw: float
+    points: int  # the obstacle's points in this scan
+
+
+def object_box(obstacle: Obstacle, points: int, person_shape="box") -> ObjectBox:
+    """The box a detector should report for OBSTACLE: its footprint and height. A
+    walking person (PERSON_SHAPE "human") is 0.5 x 0.5 m and as tall as their
+    stature, as the box; the legs and arms swing within it."""
+    length, width, height = obstacle.size
+    if obstacle.kind == "pedestrian" and person_shape == "human":
+        height = obstacle.stature
+    return ObjectBox(
+        obstacle.ident,
+        "person" if obstacle.kind == "pedestrian" else obstacle.kind,
+        (obstacle.x, obstacle.y, obstacle.ground_z + height / 2),
+        (length, width, height),
+        obstacle.yaw,
+        points,
+    )
+
+
+def object_boxes(
+    obstacles: list[Obstacle],
+    owners: np.ndarray,
+    min_points: int = 1,
+    person_shape="box",
+) -> list[ObjectBox]:
+    """The ground-truth boxes of OBSTACLES that have at least MIN_POINTS of the scan's
+    injected points (OWNERS: the obstacle index of each of them); 0 gives all."""
+    counts = np.bincount(np.asarray(owners, dtype=np.int64), minlength=len(obstacles))
+    return [
+        object_box(o, int(counts[i]), person_shape)
+        for i, o in enumerate(obstacles)
+        if counts[i] >= min_points
+    ]
+
+
+def objects_message(boxes: list[ObjectBox], stamp, frame_id: str):
+    """A vision_msgs/Detection3DArray of BOXES (ids as strings, class_id as given, score
+    1) with header.stamp STAMP (a builtin_interfaces/Time)."""
+    from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose
+
+    array = Detection3DArray()
+    array.header.stamp = stamp
+    array.header.frame_id = frame_id
+    for box in boxes:
+        msg = Detection3D()
+        msg.header = array.header
+        msg.id = str(box.ident)
+        center = msg.bbox.center
+        center.position.x, center.position.y, center.position.z = box.center
+        center.orientation.z = math.sin(0.5 * box.yaw)
+        center.orientation.w = math.cos(0.5 * box.yaw)
+        msg.bbox.size.x, msg.bbox.size.y, msg.bbox.size.z = box.size
+        hypothesis = ObjectHypothesisWithPose()
+        hypothesis.hypothesis.class_id = box.class_id
+        hypothesis.hypothesis.score = 1.0
+        hypothesis.pose.pose = center
+        msg.results.append(hypothesis)
+        array.detections.append(msg)
+    return array
+
+
 def bound_of(shape):
     return shape.bound if isinstance(shape, Compound) else shape
 
@@ -1136,12 +1223,17 @@ def voxel_count(points: np.ndarray, leaf: float) -> int:
     return len(np.unique(voxel_keys(points, leaf)))
 
 
+def voxel_thin_index(points: np.ndarray, leaf: float) -> np.ndarray:
+    """Indices of one point (the first) per LEAF voxel, in order."""
+    if leaf <= 0.0 or len(points) == 0:
+        return np.arange(len(points))
+    _, first = np.unique(voxel_keys(points, leaf), return_index=True)
+    return np.sort(first)
+
+
 def voxel_thin(points: np.ndarray, leaf: float) -> np.ndarray:
     """One point (the first) per LEAF voxel."""
-    if leaf <= 0.0 or len(points) == 0:
-        return points
-    _, first = np.unique(voxel_keys(points, leaf), return_index=True)
-    return points[np.sort(first)]
+    return points[voxel_thin_index(points, leaf)]
 
 
 @dataclass
@@ -1151,6 +1243,8 @@ class Rendered:
     shown: int  # obstacles used, from the front of the list
     fraction: float  # obstacle share of the output within range, on the count leaf
     point_fraction: float  # the same share of the points themselves
+    # The index in BOXES of the obstacle each of OBSTACLE_POINTS belongs to.
+    owners: np.ndarray = field(default_factory=lambda: np.zeros(0, dtype=np.int64))
 
 
 class _AzimuthIndex:
@@ -1261,6 +1355,7 @@ def render(
 
     real_hit = np.full(len(xyz), np.inf)
     ray_hit = np.full(len(rays), np.inf)
+    ray_box = np.full(len(rays), -1)  # the box each ray hits first
     added = 0
 
     def evaluate(k):
@@ -1268,11 +1363,16 @@ def render(
         for j in range(added, k):
             (idx, t), (ridx, rt) = cast(boxes[j], windows[j], reaches[j])
             real_hit[idx] = np.minimum(real_hit[idx], t)
+            closer = rt < ray_hit[ridx]
+            ray_box[ridx[closer]] = j
             ray_hit[ridx] = np.minimum(ray_hit[ridx], rt)
         added = max(added, k)
         hidden = real_hit < ranges
         shown = (owner < k) & np.isfinite(ray_hit) & (ray_hit <= ray_limit)
-        points = voxel_thin(rays[shown] * ray_hit[shown, None], obstacle_leaf)
+        shown_index = np.flatnonzero(shown)
+        thin = voxel_thin_index(rays[shown] * ray_hit[shown, None], obstacle_leaf)
+        points = rays[shown][thin] * ray_hit[shown][thin, None]
+        owners = ray_box[shown_index[thin]]
         r_obs = np.linalg.norm(points, axis=1)
         mine = points[(r_obs >= min_range) & (r_obs <= max_range)]
         n_obs = voxel_count(mine, count_leaf)
@@ -1285,6 +1385,7 @@ def render(
             k,
             n_obs / max(1, n_obs + n_real),
             len(mine) / max(1, len(mine) + n_points),
+            owners,
         )
 
     if fraction is None:
@@ -1476,8 +1577,17 @@ class Injector:
     def _scenario_obstacles(self, stamp: float, position: np.ndarray):
         return [
             o
-            for o in scenario_obstacles(
-                self.args.scenario, stamp, self.traj, self.args.seed, self.sensor_height
+            for o in (
+                replace(o, ident=i)
+                for i, o in enumerate(
+                    scenario_obstacles(
+                        self.args.scenario,
+                        stamp,
+                        self.traj,
+                        self.args.seed,
+                        self.sensor_height,
+                    )
+                )
             )
             if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
             and placement_ok(o, position[:2], self.occupancy)
@@ -1637,6 +1747,31 @@ def parse_args(argv=None):
         help="also publish each scan's obstacle points alone on this topic (the "
         "same header and fields; they are the last rows of the output cloud), "
         "e.g. to score a filter",
+    )
+    parser.add_argument(
+        "--objects-topic",
+        help="publish the obstacles of each scan as a vision_msgs/Detection3DArray "
+        "(ground truth for a detector): header.stamp the scan's, header.frame_id "
+        "--objects-frame, one Detection3D per obstacle with at least "
+        "--objects-min-points of the scan's injected points (box centre and yaw, "
+        "size, id = the obstacle's id as a string, class_id person, car or truck), "
+        "just before the scan",
+    )
+    parser.add_argument(
+        "--objects-all-topic",
+        help="the same for every obstacle in range, seen or not",
+    )
+    parser.add_argument(
+        "--objects-min-points",
+        type=int,
+        default=10,
+        help="points of the scan an obstacle needs to count as visible (default 10)",
+    )
+    parser.add_argument(
+        "--objects-frame",
+        default="map",
+        help="header.frame_id of the objects: the frame of --gt or --reference-frame "
+        "poses (default map)",
     )
     parser.add_argument("--reliable", action="store_true", help="reliable subscription")
     args = parser.parse_args(argv)
@@ -1804,6 +1939,29 @@ def main(argv=None) -> int:
         QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
     )
 
+    objects_publisher = objects_all_publisher = None
+    if args.objects_topic or args.objects_all_topic:
+        try:
+            import vision_msgs.msg  # noqa: F401
+        except ImportError:
+            print(
+                "--objects-topic needs vision_msgs: "
+                "sudo apt install ros-$ROS_DISTRO-vision-msgs",
+                file=sys.stderr,
+            )
+            return 2
+        from vision_msgs.msg import Detection3DArray
+
+        reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+        if args.objects_topic:
+            objects_publisher = node.create_publisher(
+                Detection3DArray, args.objects_topic, reliable
+            )
+        if args.objects_all_topic:
+            objects_all_publisher = node.create_publisher(
+                Detection3DArray, args.objects_all_topic, reliable
+            )
+
     label_publisher = (
         node.create_publisher(
             PointCloud2,
@@ -1877,6 +2035,24 @@ def main(argv=None) -> int:
             labels.row_step = count * msg.point_step
             labels.data = rows[len(rows) - count :].tobytes()
             label_publisher.publish(labels)
+        if objects_publisher is not None or objects_all_publisher is not None:
+            # Also before the scan. Obstacles not rendered (outside the trajectory,
+            # the active window) are no ground truth.
+            shape = getattr(args, "person_shape", "box")
+            owners = rendered.owners if rendered is not None else np.zeros(0, int)
+            rendered_obstacles = obstacles[: rendered.shown] if rendered else []
+            for target, minimum in (
+                (objects_publisher, args.objects_min_points),
+                (objects_all_publisher, 0),
+            ):
+                if target is not None:
+                    target.publish(
+                        objects_message(
+                            object_boxes(rendered_obstacles, owners, minimum, shape),
+                            msg.header.stamp,
+                            args.objects_frame,
+                        )
+                    )
         publisher.publish(out)
         if writer:
             writer.writerow(

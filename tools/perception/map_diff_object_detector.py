@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Remove tracked moving objects from LiDAR scans before registration (experiment).
+"""Detect moving objects by comparing LiDAR scans with the map, using the localizer's pose.
 
-A prefilter between a cloud source and the localizer: cloud in, filtered cloud out.
-Per scan it
+A node that reads the sensor's scans and the localizer's pose and finds the things
+that are not part of the map and are moving: people, vehicles. Per scan it
 
-1. takes the sensor's pose in the map from the odometry prediction: the localizer's
-   last ``map -> odom`` (the latest on TF, not this scan's registration) composed
-   with ``odom -> sensor`` at the scan stamp. Without it the scan passes unchanged;
+1. takes the sensor's pose in the map: ``map -> sensor`` from TF at the scan's stamp
+   (a scan waits up to ``--tf-timeout`` for the localizer to have registered it), or
+   else the localizer's latest ``map -> odom`` composed with ``odom -> sensor`` at the
+   scan stamp (the odometry prediction). Without a pose the scan is skipped (the
+   inline filter passes it unchanged);
 2. picks the off-map candidates: points at least ``--off-map-m`` from the map (a
    voxel test against the map loaded once, see MapIndex) between
    ``--ground-clearance-m`` and ``--max-height-m`` above the map's local ground;
@@ -15,41 +17,69 @@ Per scan it
 4. tracks the clusters in the map frame (greedy nearest-neighbour association
    within ``--gate-m``, widened by ``--gate-growth-mps`` with the time since a track
    was last seen; a constant-velocity Kalman filter per track);
-5. removes the points of clusters whose track is confirmed dynamic: seen in at least
-   ``--min-track-scans`` scans and moving faster than ``--dynamic-speed-mps`` over
-   ``--speed-window-sec`` (window displacement and filtered velocity both), or
-   displaced more than ``--dynamic-displacement-m`` from where it was first seen.
-   A track once dynamic stays dynamic (a walker who stops is still not map).
-   Clusters within ``--near-track-m`` of a dynamic track's prediction go too. Static
-   off-map clusters are kept: that is the difference from the localizer's
-   map-distance filter. If more than ``--max-removed-ratio`` of the scan would go,
-   only the most confident clusters (longest dynamic) are removed, up to it.
-   ``--expand-removal true`` also removes the other points in a removed cluster's
-   cells from ``--expand-min-height-m`` over the ground (legs near the ground).
+5. calls a track dynamic once it was seen in at least ``--min-track-scans`` scans and
+   moves faster than ``--dynamic-speed-mps`` over ``--speed-window-sec`` (window
+   displacement and filtered velocity both), or has moved more than
+   ``--dynamic-displacement-m`` from where it was first seen. A track once dynamic
+   stays dynamic (a walker who stops is still not map). Static off-map clusters are
+   not reported: that is the difference from a plain map-distance filter. The
+   clusters of dynamic tracks within ``--merge-gap-m`` of each other (a person seen as
+   legs, torso and arms) are reported as one object, with the id of the track that has
+   been dynamic longest.
 
-Measured on Koide 02b with a simulated crowd (docs/benchmark.md, "Removing tracked
-moving objects before registration"): it finds the people while the pose is good,
-but did not make the localization more robust there. An experiment, not a product.
+Two modes (``--mode``):
 
-``--labels TOPIC`` reads a cloud of the obstacle points a scan was given (from
-``dynamic_obstacles.py --label-topic``, which appends them after the real points),
-only to score the filter: the log then counts the removed points that were injected.
+``detect`` (default)
+    Subscribes to the raw scan and publishes, per scan, a
+    ``vision_msgs/Detection3DArray`` on ``--detections-topic`` (default
+    ``dynamic_objects``): header.stamp is the scan's stamp, header.frame_id the map
+    frame, one Detection3D per dynamic track seen in this scan with ``bbox.center``
+    (position, yaw of its heading), ``bbox.size`` (x, y, z extents including height),
+    ``id`` (the track id as a string) and one hypothesis ``class_id`` "dynamic" with
+    a ``score`` in [0, 1] (1 - exp(-N / 5) for a track dynamic for N scans). The
+    points of those objects go on ``--points-topic`` (default ``dynamic_points``,
+    sensor frame, the scan's header and fields; "" turns it off). The scan is not
+    republished.
+``filter``
+    Also republishes the scan without the points of dynamic clusters on ``--output``
+    (and the clusters near a dynamic track), for an experiment that puts the filter
+    in front of the localizer (run_benchmark.py ``--prefilter``). The pose then can
+    only be the odometry composition, as the localizer waits for this scan. If more
+    than ``--max-removed-ratio`` of the scan would go, only the most confident
+    clusters (longest dynamic) are removed, up to it. ``--expand-removal true`` also
+    removes the other points in a removed cluster's cells from
+    ``--expand-min-height-m`` over the ground (legs near the ground). Detections are
+    published as well.
 
-``--log CSV`` writes one row per scan: points in, candidates, clusters, tracks,
-confirmed dynamic tracks, points removed, the time taken and, with labels, the
-injected points and those of them removed.
+Measured on Koide outdoor_hard_02b with a simulated crowd (docs/perception.md,
+docs/benchmark.md): it finds the people while the pose is good, but removing them
+before registration did not make the localization more robust there.
 
-The core (MapIndex, Tracker, DynamicObjectFilter) needs only numpy.
+Every parameter is both a command-line option and a ROS parameter (a ``-p name:=value``
+overrides the option). ``--labels TOPIC`` reads a cloud of the obstacle points a scan
+was given (from ``dynamic_obstacles.py --label-topic``, which appends them after the
+real points), only to score the detector: ``--log CSV`` then counts the injected
+points flagged. ``--log CSV`` writes one row per scan: points in, candidates,
+clusters, tracks, dynamic tracks, detections, points flagged, the pose source, the
+time the scan waited for its pose, the time taken and, with labels, the injected
+points and those of them flagged.
 
-usage: dynamic_object_filter.py --input T_in --output T --map MAP
-                                [--map-frame map] [--odom-frame odom]
-                                [--labels T_labels] [--log CSV] [--tracks-topic T]
+The core (MapIndex, Tracker, DynamicObjectFilter) needs only numpy. The node needs
+``vision_msgs`` (``ros-<distro>-vision-msgs``, version 4 or later: Humble, Jazzy).
+
+usage: map_diff_object_detector.py --input T_scan --map MAP [--mode detect|filter]
+                                   [--output T_filtered] [--map-frame map]
+                                   [--odom-frame odom] [--sensor-frame F]
+                                   [--detections-topic dynamic_objects]
+                                   [--points-topic dynamic_points]
+                                   [--labels T_labels] [--log CSV]
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import math
 import sys
 import time
 from collections import deque
@@ -102,6 +132,7 @@ class FilterParams:
     speed_window_sec: float = 0.5
     dynamic_displacement_m: float = 1.0
     near_track_m: float = 0.5
+    merge_gap_m: float = 0.4
     expand_removal: bool = False
     expand_min_height_m: float = 0.1
     max_removed_ratio: float = 0.5
@@ -357,6 +388,92 @@ class Tracker:
 
 
 @dataclass
+class Detection:
+    """A dynamic track seen in one scan, in the map frame."""
+
+    id: int
+    center: np.ndarray  # x, y, z of the box centre
+    size: np.ndarray  # extents along the box's x and y (yaw) and z
+    yaw: float
+    speed: float
+    score: float
+    points: np.ndarray  # indices of its points in the scan
+    xyz: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))  # in the map
+
+
+def merge_detections(detections: list, gap: float) -> list:
+    """DETECTIONS with those whose points lie within GAP of each other (the gap
+    between their x, y bounds) made one: a person seen as legs, torso and arms is
+    one box. The merged detection keeps the id, heading and score of its longest
+    dynamic member (the highest score). 0 merges nothing."""
+    n = len(detections)
+    if gap <= 0.0 or n < 2:
+        return detections
+    lo = np.array([d.xyz[:, :2].min(axis=0) for d in detections])
+    hi = np.array([d.xyz[:, :2].max(axis=0) for d in detections])
+    # Gap between two boxes: zero where they overlap on an axis.
+    between = np.maximum(
+        0.0,
+        np.maximum(lo[:, None, :] - hi[None, :, :], lo[None, :, :] - hi[:, None, :]),
+    )
+    close = np.hypot(between[..., 0], between[..., 1]) <= gap
+    parent = list(range(n))
+
+    def find(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in zip(*np.nonzero(np.triu(close, 1))):
+        parent[find(int(j))] = find(int(i))
+    groups: dict[int, list] = {}
+    for i in range(n):
+        groups.setdefault(find(i), []).append(detections[i])
+    out = []
+    for members in groups.values():
+        if len(members) == 1:
+            out.append(members[0])
+            continue
+        lead = max(members, key=lambda d: (d.score, -d.id))
+        xyz = np.vstack([d.xyz for d in members])
+        centre, size = oriented_box(xyz, lead.yaw)
+        out.append(
+            Detection(
+                lead.id,
+                centre,
+                size,
+                lead.yaw,
+                lead.speed,
+                lead.score,
+                np.concatenate([d.points for d in members]),
+                xyz,
+            )
+        )
+    return out
+
+
+def detection_score(dynamic_scans: int) -> float:
+    """Confidence in [0, 1) of a track that has been dynamic for DYNAMIC_SCANS scans."""
+    return float(1.0 - math.exp(-max(0, dynamic_scans) / 5.0))
+
+
+def oriented_box(points: np.ndarray, yaw: float) -> tuple[np.ndarray, np.ndarray]:
+    """(centre, size) of the box with heading YAW round POINTS (N, 3): the extents in
+    the heading's frame in x and y, the height in z."""
+    c, s = math.cos(yaw), math.sin(yaw)
+    along = points[:, 0] * c + points[:, 1] * s
+    across = -points[:, 0] * s + points[:, 1] * c
+    lo = np.array([along.min(), across.min(), points[:, 2].min()])
+    hi = np.array([along.max(), across.max(), points[:, 2].max()])
+    mid = 0.5 * (lo + hi)
+    centre = np.array(
+        [c * mid[0] - s * mid[1], s * mid[0] + c * mid[1], mid[2]], dtype=float
+    )
+    return centre, hi - lo
+
+
+@dataclass
 class ScanResult:
     keep: np.ndarray
     candidates: int = 0
@@ -366,6 +483,7 @@ class ScanResult:
     removed: int = 0
     status: str = "applied"
     dynamic_positions: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    detections: list = field(default_factory=list)
     candidate_index: np.ndarray = field(
         default_factory=lambda: np.zeros(0, dtype=np.int64)
     )
@@ -431,12 +549,16 @@ class DynamicObjectFilter:
         for ci, track in enumerate(assigned):
             if track is not None and track.dynamic:
                 chosen.append((track.dynamic_scans, ci))
+                result.detections.append(
+                    self._detection(track, world[members[ci]], index[members[ci]])
+                )
             elif len(dynamic) and p.near_track_m > 0.0:
                 gap = np.linalg.norm(
                     result.dynamic_positions - centroids[ci], axis=1
                 ).min()
                 if gap <= p.near_track_m:
                     chosen.append((0, ci))
+        result.detections = merge_detections(result.detections, p.merge_gap_m)
         chosen.sort(key=lambda item: -item[0])
         groups = [index[members[ci]] for _, ci in chosen]
         if p.expand_removal and groups:
@@ -454,6 +576,24 @@ class DynamicObjectFilter:
             removed += len(group)
         result.removed = removed
         return result
+
+    @staticmethod
+    def _detection(track: Track, world: np.ndarray, index: np.ndarray) -> Detection:
+        """The box round a dynamic track's cluster (WORLD, in the map frame)."""
+        speed = float(np.linalg.norm(track.x[2:]))
+        # The heading of a mover; a track that has stopped faces along x.
+        yaw = float(math.atan2(track.x[3], track.x[2])) if speed >= 0.3 else 0.0
+        centre, size = oriented_box(world, yaw)
+        return Detection(
+            track.id,
+            centre,
+            size,
+            yaw,
+            speed,
+            detection_score(track.dynamic_scans),
+            index,
+            world,
+        )
 
     def _ground(self, xy: np.ndarray, position: np.ndarray) -> np.ndarray:
         ground = self.map.ground(xy)
@@ -490,25 +630,35 @@ class DynamicObjectFilter:
 # ----------------------------------------------------------------------------------
 # ROS
 
-
-def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--input", required=True, help="cloud topic to read")
-    parser.add_argument("--output", required=True, help="cloud topic to publish")
-    parser.add_argument("--map", required=True, type=Path, help="PLY or PCD map")
-    parser.add_argument("--map-frame", default="map")
-    parser.add_argument("--odom-frame", default="odom")
-    parser.add_argument("--sensor-frame", help="default: the cloud's frame_id")
-    parser.add_argument("--tf-timeout", type=float, default=0.1)
-    parser.add_argument("--labels", help="obstacle-point clouds, to score the filter")
-    parser.add_argument("--tracks-topic", help="publish dynamic tracks as a PoseArray")
-    parser.add_argument("--log", type=Path)
-    parser.add_argument("--reliable", action="store_true", help="reliable subscription")
-    defaults = FilterParams()
-    for name, value in vars(defaults).items():
-        kind = _flag if isinstance(value, bool) else type(value)
-        parser.add_argument("--" + name.replace("_", "-"), type=kind, default=value)
-    return parser.parse_args(argv)
+# Options of the node that are not FilterParams: (name, default, type, help). Each is
+# also a ROS parameter of that name.
+NODE_OPTIONS = (
+    ("input", "", str, "scan topic to read (sensor_msgs/PointCloud2)"),
+    ("mode", "detect", str, "detect: detections only; filter: also republish the scan"),
+    ("output", "", str, "filter mode: the scan without the dynamic points"),
+    ("map_path", "", str, "binary float32 PLY or PCD map, in the map frame"),
+    ("map_frame", "map", str, "the localizer's map frame"),
+    ("odom_frame", "odom", str, "the odometry frame (map -> odom is the localizer's)"),
+    ("sensor_frame", "", str, "the sensor's TF frame (default: the scan's frame_id)"),
+    (
+        "pose_source",
+        "auto",
+        str,
+        "stamped: map -> sensor at the scan stamp, else composed; composed: the "
+        "latest map -> odom with odom -> sensor; auto: stamped in detect mode, "
+        "composed in filter mode (the localizer waits for the filtered scan)",
+    ),
+    ("tf_timeout", 0.2, float, "seconds to wait for a pose in TF at the scan stamp"),
+    ("detections_topic", "dynamic_objects", str, "Detection3DArray topic"),
+    ("points_topic", "dynamic_points", str, "dynamic points topic ('' off)"),
+    ("labels", "", str, "obstacle-point clouds, only to score the points flagged"),
+    ("log", "", str, "per-scan CSV log"),
+    ("reliable", False, bool, "reliable subscription (default best effort)"),
+)
+MODES = ("detect", "filter")
+# Scans waiting for their pose at most; the oldest is dropped past it.
+PENDING_SCANS = 20
+POSE_SOURCES = ("auto", "stamped", "composed")
 
 
 def _flag(text: str) -> bool:
@@ -517,6 +667,31 @@ def _flag(text: str) -> bool:
     if text.lower() in ("0", "false", "no", "off"):
         return False
     raise argparse.ArgumentTypeError(f"not a boolean: {text!r}")
+
+
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    for name, default, kind, text in NODE_OPTIONS:
+        flag = "--" + name.replace("_", "-")
+        if name == "map_path":
+            flag = "--map"
+        if kind is bool:
+            parser.add_argument(
+                flag,
+                dest=name,
+                type=_flag,
+                nargs="?",
+                const=True,
+                default=default,
+                help=text,
+            )
+        else:
+            parser.add_argument(flag, dest=name, type=kind, default=default, help=text)
+    defaults = FilterParams()
+    for name, value in vars(defaults).items():
+        kind = _flag if isinstance(value, bool) else type(value)
+        parser.add_argument("--" + name.replace("_", "-"), type=kind, default=value)
+    return parser.parse_args(argv)
 
 
 def params_from_args(args) -> FilterParams:
@@ -542,14 +717,67 @@ def transform_matrix(tf) -> np.ndarray:
     return m
 
 
+VISION_MSGS_HELP = (
+    "map_diff_object_detector.py needs vision_msgs 4 or later (Humble, Jazzy): "
+    "sudo apt install ros-$ROS_DISTRO-vision-msgs"
+)
+
+
+def import_vision_msgs():
+    """(Detection3D, Detection3DArray, ObjectHypothesisWithPose); SystemExit with the
+    package to install if vision_msgs is missing or older than 4."""
+    try:
+        from vision_msgs.msg import (
+            Detection3D,
+            Detection3DArray,
+            ObjectHypothesisWithPose,
+        )
+
+        if not hasattr(ObjectHypothesisWithPose(), "hypothesis"):
+            raise ImportError("vision_msgs older than 4")
+    except ImportError as error:
+        raise SystemExit(f"{VISION_MSGS_HELP} ({error})") from error
+    return Detection3D, Detection3DArray, ObjectHypothesisWithPose
+
+
+def build_detection_array(detections, stamp, frame_id, class_id="dynamic"):
+    """A vision_msgs/Detection3DArray of DETECTIONS (Detection objects in the map
+    frame) with header.stamp STAMP (a builtin_interfaces/Time) and FRAME_ID."""
+    Detection3D, Detection3DArray, ObjectHypothesisWithPose = import_vision_msgs()
+    array = Detection3DArray()
+    array.header.stamp = stamp
+    array.header.frame_id = frame_id
+    for d in detections:
+        msg = Detection3D()
+        msg.header = array.header
+        msg.id = str(d.id)
+        center = msg.bbox.center
+        center.position.x, center.position.y, center.position.z = (
+            float(v) for v in d.center
+        )
+        center.orientation.z = math.sin(0.5 * d.yaw)
+        center.orientation.w = math.cos(0.5 * d.yaw)
+        msg.bbox.size.x, msg.bbox.size.y, msg.bbox.size.z = (float(v) for v in d.size)
+        hypothesis = ObjectHypothesisWithPose()
+        hypothesis.hypothesis.class_id = class_id
+        hypothesis.hypothesis.score = float(d.score)
+        hypothesis.pose.pose = center
+        msg.results.append(hypothesis)
+        array.detections.append(msg)
+    return array
+
+
 def main(argv=None) -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
+    # Beside it when installed; in a source tree, with the injector's tools.
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
     import dynamic_obstacles as dyn
 
     ros_argv = list(sys.argv if argv is None else [sys.argv[0], *argv])
     args = parse_args(dyn.strip_ros_args(ros_argv[1:]))
+    import_vision_msgs()
     import rclpy
-    from geometry_msgs.msg import Pose, PoseArray
+    from rcl_interfaces.msg import ParameterDescriptor
     from rclpy.executors import ExternalShutdownException
     from rclpy.node import Node
     from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -557,45 +785,87 @@ def main(argv=None) -> int:
     from sensor_msgs.msg import PointCloud2
     from tf2_ros import Buffer, TransformListener
 
+    rclpy.init(args=ros_argv)
+    node = Node("map_diff_object_detector")
+    # Every option is also a ROS parameter, taking the command line's value as its
+    # default; the type follows the option's.
+    dynamic = ParameterDescriptor(dynamic_typing=True)
+    resolved = {}
+    for name, value in {**vars(args)}.items():
+        node.declare_parameter(name, value, dynamic)
+        got = node.get_parameter(name).value
+        resolved[name] = type(value)(got) if value is not None else got
+    for name, value in resolved.items():
+        setattr(args, name, value)
+    if args.mode not in MODES or args.pose_source not in POSE_SOURCES:
+        print(f"mode is one of {MODES}, pose_source one of {POSE_SOURCES}")
+        return 2
+    if not args.input or not args.map_path:
+        print("an input scan topic and a map are required (input, map)")
+        return 2
+    if args.mode == "filter" and not args.output:
+        print("mode filter needs an output topic")
+        return 2
+    stamped = args.pose_source == "stamped" or (
+        args.pose_source == "auto" and args.mode == "detect"
+    )
+    # Filter mode cannot wait long: the localizer waits for the filtered scan.
+    tf_timeout = args.tf_timeout if args.mode == "detect" else min(args.tf_timeout, 0.1)
+    params = params_from_args(args)
+    if args.mode == "detect":
+        params.max_removed_ratio = 1.0  # every dynamic point is reported
     began = time.perf_counter()
-    core = DynamicObjectFilter(dyn.read_map_points(args.map), params_from_args(args))
+    core = DynamicObjectFilter(dyn.read_map_points(Path(args.map_path)), params)
     print(
-        f"map: {core.map.voxels} voxels of {core.params.off_map_m} m, "
+        f"map: {core.map.voxels} voxels of {params.off_map_m} m, "
         f"{len(core.map.ground_keys)} ground columns, "
-        f"{time.perf_counter() - began:.1f} s",
+        f"{time.perf_counter() - began:.1f} s; mode {args.mode}, pose from "
+        f"{'the stamped map -> sensor TF, else ' if stamped else ''}map -> odom "
+        "composed with odom -> sensor",
         file=sys.stderr,
         flush=True,
     )
-    log = args.log.open("w", newline="", encoding="utf-8") if args.log else None
+    log = (
+        Path(args.log).open("w", newline="", encoding="utf-8")  # noqa: SIM115
+        if args.log
+        else None
+    )
     writer = csv.writer(log) if log else None
     if writer:
         writer.writerow(
             [
                 "stamp",
                 "status",
+                "pose",
                 "points_in",
                 "candidates",
                 "clusters",
                 "tracks",
                 "dynamic_tracks",
+                "detections",
                 "removed",
                 "injected",
                 "removed_injected",
+                "wait_ms",
                 "ms",
             ]
         )
-    rclpy.init(args=ros_argv)
-    node = Node("dynamic_object_filter")
     buffer = Buffer()
     TransformListener(buffer, node, spin_thread=True)
-    publisher = node.create_publisher(
-        PointCloud2,
-        args.output,
-        QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+    reliable = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+    detections_pub = (
+        node.create_publisher(import_vision_msgs()[1], args.detections_topic, reliable)
+        if args.detections_topic
+        else None
     )
-    tracks_pub = (
-        node.create_publisher(PoseArray, args.tracks_topic, 10)
-        if args.tracks_topic
+    points_pub = (
+        node.create_publisher(PointCloud2, args.points_topic, reliable)
+        if args.points_topic
+        else None
+    )
+    filtered_pub = (
+        node.create_publisher(PointCloud2, args.output, reliable)
+        if args.mode == "filter"
         else None
     )
     qos = QoSProfile(
@@ -616,65 +886,77 @@ def main(argv=None) -> int:
     if args.labels:
         node.create_subscription(PointCloud2, args.labels, on_labels, qos)
 
-    def pose_of(msg):
-        """The sensor's pose in the map from the odometry prediction, or None."""
-        sensor = args.sensor_frame or msg.header.frame_id
+    def lookup(target, source, stamp):
         try:
-            map_odom = buffer.lookup_transform(args.map_frame, args.odom_frame, Time())
-        except Exception:  # noqa: BLE001 - no localization yet
+            return buffer.lookup_transform(target, source, stamp)
+        except Exception:  # noqa: BLE001 - not there (yet)
             return None
-        deadline = time.monotonic() + args.tf_timeout
-        while True:
-            try:
-                odom_sensor = buffer.lookup_transform(
-                    args.odom_frame, sensor, Time.from_msg(msg.header.stamp)
-                )
-                break
-            except Exception:  # noqa: BLE001
-                if time.monotonic() >= deadline:
-                    try:  # the latest odometry, as the localizer would
-                        odom_sensor = buffer.lookup_transform(
-                            args.odom_frame, sensor, Time()
-                        )
-                        break
-                    except Exception:  # noqa: BLE001
-                        return None
-                time.sleep(0.003)
-        return transform_matrix(map_odom) @ transform_matrix(odom_sensor)
 
-    def on_cloud(msg):
-        began = time.perf_counter()
-        stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
-        stamp = stamp_ns * 1e-9
-        raw, xyz, _ = dyn.cloud_arrays(msg)
-        pose = pose_of(msg)
-        if pose is None:
-            result = ScanResult(keep=np.ones(len(xyz), dtype=bool), status="no_pose")
-        else:
-            result = core.process(stamp, xyz, pose[:3, :3], pose[:3, 3])
+    def try_pose(msg, final):
+        """(sensor's pose in the map, how it was found), or (None, "wait") while the
+        pose may still come (not FINAL), or (None, why not). Never blocks."""
+        sensor = args.sensor_frame or msg.header.frame_id
+        at = Time.from_msg(msg.header.stamp)
+        map_odom = lookup(args.map_frame, args.odom_frame, Time())
+        if map_odom is None:  # no localization yet: nothing to wait for
+            return None, "no_map_odom"
+        if stamped:
+            tf = lookup(args.map_frame, sensor, at)
+            if tf is not None:
+                return transform_matrix(tf), "stamped"
+            if not final:
+                return None, "wait"
+        odom_sensor = lookup(args.odom_frame, sensor, at)
+        if odom_sensor is None:
+            if not final:
+                return None, "wait"
+            # The latest odometry, as the localizer would.
+            odom_sensor = lookup(args.odom_frame, sensor, Time())
+            if odom_sensor is None:
+                return None, "no_odom_sensor"
+        return transform_matrix(map_odom) @ transform_matrix(odom_sensor), "composed"
+
+    def copy_header(msg, rows):
         out = PointCloud2()
         out.header = msg.header
         out.fields = msg.fields
         out.is_bigendian = msg.is_bigendian
         out.point_step = msg.point_step
         out.is_dense = msg.is_dense
-        rows = raw if result.removed == 0 else np.ascontiguousarray(raw[result.keep])
         out.height = 1
         out.width = len(rows)
         out.row_step = out.width * out.point_step
         out.data = rows.tobytes()
-        publisher.publish(out)
+        return out
+
+    def process_scan(msg, pose, how, arrived):
+        began = time.perf_counter()
+        wait_ms = 1000 * (time.monotonic() - arrived)
+        stamp_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
+        stamp = stamp_ns * 1e-9
+        raw, xyz, _ = dyn.cloud_arrays(msg)
+        if pose is None:
+            result = ScanResult(keep=np.ones(len(xyz), dtype=bool), status=how)
+            how = ""
+        else:
+            result = core.process(stamp, xyz, pose[:3, :3], pose[:3, 3])
+        if filtered_pub is not None:
+            rows = (
+                raw if result.removed == 0 else np.ascontiguousarray(raw[result.keep])
+            )
+            filtered_pub.publish(copy_header(msg, rows))
+        if pose is not None:
+            if detections_pub is not None:
+                detections_pub.publish(
+                    build_detection_array(
+                        result.detections, msg.header.stamp, args.map_frame
+                    )
+                )
+            if points_pub is not None:
+                points_pub.publish(
+                    copy_header(msg, np.ascontiguousarray(raw[~result.keep]))
+                )
         elapsed_ms = 1000 * (time.perf_counter() - began)
-        if tracks_pub is not None and len(result.dynamic_positions):
-            poses = PoseArray()
-            poses.header.stamp = msg.header.stamp
-            poses.header.frame_id = args.map_frame
-            for x, y in result.dynamic_positions:
-                pose_msg = Pose()
-                pose_msg.position.x, pose_msg.position.y = float(x), float(y)
-                pose_msg.orientation.w = 1.0
-                poses.poses.append(pose_msg)
-            tracks_pub.publish(poses)
         if writer:
             injected, removed_injected = "", ""
             label = labels.pop(stamp_ns, None) if args.labels else None
@@ -688,20 +970,51 @@ def main(argv=None) -> int:
                 [
                     f"{stamp:.6f}",
                     result.status,
+                    how,
                     len(xyz),
                     result.candidates,
                     result.clusters,
                     result.tracks,
                     result.dynamic_tracks,
+                    len(result.detections),
                     result.removed,
                     injected,
                     removed_injected,
+                    f"{wait_ms:.0f}",
                     f"{elapsed_ms:.1f}",
                 ]
             )
             log.flush()
 
+    # Scans wait here, in order, for their pose: TF at a stamp comes when the
+    # localizer has registered the scan, and the tracks need the scans in order.
+    pending: deque = deque(maxlen=PENDING_SCANS)
+    dropped = [0]
+
+    def drain():
+        while pending:
+            msg, arrived = pending[0]
+            final = time.monotonic() - arrived >= tf_timeout
+            pose, how = try_pose(msg, final)
+            if how == "wait":
+                return
+            pending.popleft()
+            process_scan(msg, pose, how, arrived)
+
+    def on_cloud(msg):
+        if len(pending) == pending.maxlen:
+            dropped[0] += 1
+            if dropped[0] in (1, 10, 100) or dropped[0] % 1000 == 0:
+                print(
+                    f"{dropped[0]} scans dropped: the detector is behind the scans",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        pending.append((msg, time.monotonic()))
+        drain()
+
     node.create_subscription(PointCloud2, args.input, on_cloud, qos)
+    node.create_timer(0.01, drain)
     try:
         rclpy.spin(node)
     except (KeyboardInterrupt, ExternalShutdownException):

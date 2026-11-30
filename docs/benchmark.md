@@ -1837,8 +1837,10 @@ this benchmark.** The prototype finds the people well while the pose is good, an
 alignments get faster, but the runs are lost where they are lost without people, and
 it lost more seeds than no filter did.
 
-**The prototype** is `tools/benchmark/dynamic_object_filter.py`, a ROS 2 Python node
-between the injector and the localizer (`run_benchmark.py --prefilter ARGS`). Per scan:
+**The prototype** was `tools/benchmark/dynamic_object_filter.py` (now
+`tools/perception/map_diff_object_detector.py --mode filter`, see
+[perception.md](perception.md)), a ROS 2 Python node between the injector and the
+localizer (`run_benchmark.py --prefilter ARGS`). Per scan:
 
 1. **Pose.** The localizer's latest `map -> odom` composed with `odom -> sensor` at the
    scan stamp: the odometry prediction, not this scan's registration. Without a
@@ -1865,7 +1867,7 @@ between the injector and the localizer (`run_benchmark.py --prefilter ARGS`). Pe
 
 The injector's new `--label-topic` publishes each scan's obstacle points (the last rows
 of its output cloud) just before the scan, for scoring. All parameters are options;
-the core needs only numpy and has unit tests (`test/test_dynamic_object_filter.py`).
+the core needs only numpy and has unit tests (`test/test_map_diff_object_detector.py`).
 
 **Setup.** Koide `outdoor_hard_02b`, `--scenario pedestrians --people 150 --person-shape
 human --active 40:`, seeds 1-5 (the request was 1-3; 4 and 5 were added when 1-3 did
@@ -2160,6 +2162,100 @@ after the initial pose), so it does not touch the global starts.
   (`--seed-correction-tilt-deg 0`).
 - One sequence; one run per seed live; the crowd runs are not replayed deterministically
   (the replay has the bag's clean scans only).
+
+### Map-difference object detection with the localizer's pose (2026-11-30)
+
+The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`
+(detection only: it reads the scan the localizer reads and publishes a
+`vision_msgs/Detection3DArray`, [perception.md](perception.md)), scored against the
+injector's people in the same run as the localization. The question here is not
+whether it helps registration (above: it did not) but how good the boxes are, and how
+much that depends on the localizer's pose. **Where the pose is right (under 0.3 m
+off), the detector finds about 62% of the visible people with 80% of its boxes right,
+and flags 66% of the injected points at 98% precision. Its tracks do not last (16% of
+the matches change id), and in a run without people it still reports about 10 objects
+a scan.**
+
+**Setup.** Koide `outdoor_hard_02b`, `--scenario pedestrians --people 150 --person-shape
+human --active 40:`, seeds 1-3, one run each, on `main` at `d47b7ac` (with the tilt
+guard, so none of the runs is lost) plus this change, `--detector ""` (the detector's
+defaults), Release, Jazzy, 4 vCPUs, 1x, RKO-LIO odometry on the clean cloud, quickstart
+defaults. The localizer reads the injected cloud directly (no filter); the detector
+reads the same cloud, plus its CPU. One clean run (`--people 0`). The ground truth is
+each person with at least 10 injected points in the scan (about 73 per scan, up to 45
+m away); a detection matches a person within 1 m in x, y, one to one, closest first.
+The localization is the nearest pose within 0.25 s against the ground truth. Localization
+of the runs (median / p95 / max m): seed 1 0.14 / 0.87 / 3.07, seed 2 0.15 / 0.81 /
+1.45, seed 3 0.13 / 0.98 / 1.46, clean 0.08 / 0.26 / 1.45. Perception pooled over
+the three seeds' scans after the first person (40 s on):
+
+| localization at the scan | scans | people | objects P | objects R | ID switches | points P | points R |
+|---|---|---|---|---|---|---|---|
+| under 0.3 m | 2941 | 214298 | 80% | 62% | 19262 | 98% | 66% |
+| 0.3-1 m | 1660 | 122415 | 57% | 53% | 14297 | 79% | 69% |
+| 1 m and more | 193 | 13358 | 36% | 26% | 1455 | 81% | 45% |
+| no pose within 0.25 s | 612 | 45314 | 67% | 51% | 5297 | 88% | 62% |
+
+Per seed (P / R of the objects):
+
+| seed | under 0.3 m | 0.3-1 m | 1 m and more | median centre error under 0.3 m / 0.3-1 m (m) |
+|---|---|---|---|---|
+| 1 | 81% / 61% | 59% / 54% | 40% / 22% | 0.22 / 0.57 |
+| 2 | 80% / 62% | 58% / 55% | 48% / 25% | 0.21 / 0.58 |
+| 3 | 80% / 62% | 55% / 49% | 33% / 30% | 0.20 / 0.62 |
+
+- **The pose matters.** Precision and recall fall as the pose error grows, the points'
+  precision from 98% to 79%, and the boxes' centres move with it (median error 0.2 m
+  under 0.3 m, 0.6 m at 0.3-1 m). The 1 m and more bucket has few scans (193) in these
+  tracked runs, so its numbers are loose; a localizer that is really lost gets almost
+  nothing from the detector, which was seen in runs on the code before the tilt guard
+  and is not measured here.
+- **ID switches** are high: 19262 over 123 k matches (15%) under 0.3 m. A person's track
+  breaks and a new one has to be confirmed (5 scans) before it is reported again.
+  `--merge-gap-m` (0.4 m: fragments of one person are one box) is on; it was not
+  compared with it off. Where the misses are (a person not yet dynamic, merged with a
+  neighbour, split into fragments) was not broken down.
+- **Latency** (receive less the scan's stamp, sim time): 0.34-0.36 s median, 0.64-0.73 s
+  p95 in the crowd runs (0.14 / 0.44 s clean). The scan waits for the localizer's
+  `map -> sensor` at its stamp (a median of 66-78 ms, up to the 0.2 s `tf_timeout`;
+  71-75% of the crowd scans got the stamped pose, 90% of the clean ones, the rest the
+  odometry composition), and the node computes 29-32 ms at the median (90-103 ms p95).
+  At 1x it keeps up with the scans it receives.
+
+**False positives from real moving things, and noise.** The clean run gave 9.7
+detections per scan on average (89% of the scans had at least one; 33 at p95) while
+the localizer tracked. The crowd runs before the people start gave 7.3-10.6 per scan.
+There is no ground truth for the real scene, so this counts everything: real pedestrians
+and cars, and what the map does not hold (vegetation, a car that was not there when
+the map was built, a place the map lacks), whose clusters move in x, y as the view of
+them changes. The same objects count among the false positives after the people
+start, so the precision above is a lower bound for the people. **This is the
+detector's weak point: it is not usable as a "people only" detector on this scene
+without more filtering.**
+
+**Limits.**
+
+- One bag, one simulated obstacle type, 3 seeds, one run each; the 1 m and more
+  bucket is small.
+- The detector adds a Python process (30 ms a scan) and the recorder; they were not
+  run against a no-detector control on this `main`, so the detector's CPU is not shown
+  to be harmless for the localization (all three runs tracked).
+- A detection counts for a person only within 1 m of the box's centre; a box over two
+  people matches one.
+- The score covers injected people only; real objects in the bag are not in the
+  ground truth, and the points' score likewise.
+- `summary.md` flags every run, the clean one and earlier runs without the detector
+  included, as "odometry stalled": RKO-LIO's worst single registration loop took 11-12
+  s (its exit profile: 2131 loops, 148 ms on average, worst case 0.08 Hz; healthy
+  replays peak at about 6 s, on the first scan). It appears with the machine otherwise
+  idle (the run holds the CPU lock) and looks like one start-up outlier, not a
+  stall; the check's 10 s threshold is below it here. It was not investigated further
+  and not changed.
+- Recall is bounded by the 5-scan confirmation (about 0.5-1 s of every person's walk is
+  not reported) and by the 40 m range.
+- Humble and Jazzy ship `vision_msgs` 4. Foxy ships 2.x, which has no
+  `ObjectHypothesisWithPose.hypothesis`; the node exits there with an install hint
+  (not run on Foxy or Humble).
 
 ### Failure modes
 
