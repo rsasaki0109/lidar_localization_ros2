@@ -148,13 +148,18 @@ Without odometry prediction they keep 3.0 m and off. quickstart prints
 the values it uses, with their source, on its `Settings:` line. Explicit flags win; the
 behaviour before these defaults is `--seed-correction-window-sec 0
 --global-nms-radius-m 3 --global-consensus-near-alias-samples 0
---seed-correction-agreement-release-scans 0 --seed-correction-odometry-jump-release-m 0`.
+--seed-correction-agreement-release-scans 0 --seed-correction-odometry-jump-release-m 0
+--seed-correction-tilt-deg 0`.
 Quickstart also turns on the odometry jump release
 (`--seed-correction-odometry-jump-release-m 0.3`) when odometry prediction and the
 agreement release are on: the guards then also accept an agreeing correction that
 undoes a jump of the odometry itself. Every release in the live re-run was right, but
-more Koide 02b runs with it went off at 120-155 s, for a reason not yet found
-([why](benchmark.md#re-run-live-with-the-detector-as-committed)).
+more Koide 02b runs with it went off at 120-155 s; those losses came from tilted
+registrations of a fast-swinging handheld sensor. Quickstart also turns on the tilt
+guard (`--seed-correction-tilt-deg 5`) with odometry prediction: a scan match that
+would tilt `map -> odom` more than 5 degrees from where it was once tracking settled
+is rejected, since the odometry carries the vertical
+([why](benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)).
 
 Measured with the commands on this page (default profile, RKO-LIO odometry) on the
 JEPLO Go2 and Koide replays against the old defaults (two runs per case): on the 16

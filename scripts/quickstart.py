@@ -556,6 +556,18 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ),
     )
     tuning.add_argument(
+        "--seed-correction-tilt-deg",
+        type=float,
+        default=None,
+        help=advanced(
+            "with odometry prediction, reject a scan whose registration would tilt "
+            "map -> odom by more than this many degrees from where it was once the "
+            "seed guards warmed up: the odometry's gravity keeps the vertical "
+            "(0: off; default: 5 with odometry prediction, else 0; "
+            "docs/benchmark.md)"
+        ),
+    )
+    tuning.add_argument(
         "--map-distance-filter-m",
         type=float,
         default=0.0,
@@ -834,6 +846,8 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
                 str(args.seed_correction_odometry_jump_release_m),
             ]
         )
+    if args.seed_correction_tilt_deg > 0.0:
+        argv.extend(["--seed-correction-tilt-deg", str(args.seed_correction_tilt_deg)])
     return config_tool.build_arg_parser().parse_args(argv)
 
 

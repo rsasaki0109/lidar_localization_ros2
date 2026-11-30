@@ -15,6 +15,7 @@
 #include <limits>
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 
 #include "lidar_localization/alignment_attempt_policy.hpp"
 #include "lidar_localization/alignment_pipeline_policy.hpp"
@@ -51,6 +52,16 @@ public:
   bool last_gate_agreement_released{false};
   // Odometry jump release: the jumps of the odometry seeds.
   OdometryJumpHistory odometry_jump_history;
+  // Tilt guard (seed_correction_guard_tilt_deg): whether its reference is set,
+  // the map's vertical turned by the rotations of the corrections accepted
+  // since (map frame), whether the scan being gated was seeded by odometry,
+  // the map-frame rotation of the last gated correction, and whether the
+  // last gated scan passed at the guards' release.
+  bool tilt_reference_valid{false};
+  Eigen::Vector3d tilt_up{Eigen::Vector3d::UnitZ()};
+  bool seed_from_odometry{false};
+  Eigen::Matrix3d last_gated_correction_rotation{Eigen::Matrix3d::Identity()};
+  bool last_gate_guard_released{false};
 
   // Starts over at a pose (an initial pose, a reinitialization).
   void reset(const Eigen::Matrix4f & pose_matrix, double stamp_sec);
@@ -75,6 +86,10 @@ public:
   void observeSeed(
     const Eigen::Matrix4f & seed_matrix, double stamp_sec, bool odometry_seeded,
     const MeasurementGateParamConfig & gate_config);
+  // The tilt of map -> odom from the tilt guard's reference if the attempt
+  // were accepted, degrees; 0 when the guard does not apply to it.
+  double mapOdomTiltDeg(
+    const AlignmentAttempt & attempt, const MeasurementGateParamConfig & gate_config) const;
   // How far the attempt's seed is from the last accepted pose, in distance,
   // yaw and time.
   void fillSeedMetrics(AlignmentAttempt & attempt, double scan_stamp_sec) const;
@@ -92,6 +107,8 @@ public:
     const MeasurementGateParamConfig & gate_config);
   // The attempt's yaw correction, signed, degrees.
   static double signedCorrectionYawDeg(const AlignmentAttempt & attempt);
+  // The attempt's correction as a map-frame rotation (result = it * seed).
+  static Eigen::Matrix3d correctionRotation(const AlignmentAttempt & attempt);
 };
 
 // How one alignment is scored (the node's parameters of the same names).

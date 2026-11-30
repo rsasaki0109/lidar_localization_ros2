@@ -212,6 +212,7 @@ These keys are diagnostics only — they never change acceptance behavior.
 | `seed_correction_window_guard_rejected` | the corrections accepted within `seed_correction_window_guard_sec`, plus this scan's, would move the pose more than `seed_correction_window_guard_translation_m` from the odometry (opt-in) | expected while degraded scans pull the track along a weak axis; persistent streaks mean the odometry itself drifted |
 | `seed_correction_guard_release_disagreed` | the guards' rejection streak reached `seed_correction_guard_release_rejections`, but this scan's correction disagrees with the last `seed_correction_guard_release_agreement_scans` rejected ones (opt-in) | expected while NDT flickers onto an alias during a long streak; persistent streaks mean the odometry itself drifted or the answers never settle |
 | `seed_correction_guard_rejected` | result jumped more than `seed_correction_guard_translation_m` / `_yaw_deg` from the seed (opt-in guard) | expected while an aliased match is suppressed; persistent streaks mean the seed itself drifted |
+| `seed_correction_tilt_guard_rejected` | with an odometry seed, the result would tilt `map -> odom` more than `seed_correction_guard_tilt_deg` from where it was once the guards first warmed up (0 = off; quickstart sets 5 with odometry prediction) | expected now and then while the sensor turns fast (smeared scans); a long streak means the odometry's own vertical changed (it gives way at the guards' release), or the odometry has no real roll and pitch (a planar wheel odometry: set it to 0) |
 | `seed_correction_guard_agreement_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it takes the pose back to the odometry (quickstart: 4 with odometry prediction) | expected now and then after accepted scans slid the pose; frequent releases on a static robot mean the odometry and the map disagree |
 | `seed_correction_guard_odometry_jump_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it undoes a jump of the odometry of at least `seed_correction_guard_odometry_jump_release_m` (0 = off; quickstart sets 0.3 with odometry prediction and the agreement release) | the odometry jumped (a re-anchoring front end, a glitch); frequent releases mean the odometry jumps often, check its own logs |
 | `recovery_retry_from_last_pose_recovered` | retry from last good pose succeeded | transient glitch; usually OK |
@@ -698,7 +699,7 @@ looks good; previous-delta prediction then extrapolates the jump.
   turns it off), and the node parameter is 0 otherwise (it needs the agreement release
   on). Re-run live with its detector as committed, every release was right. But Koide 02b went more than 2 m off at 120-155 s
   more often with it (6 of 20 clean runs against 1 of 24). It never acted in those
-  runs, and the reason is not yet explained. The odometry-seeded scans are then watched for a
+  runs; those losses came from tilted registrations (next item). The odometry-seeded scans are then watched for a
   jump: the seed's motion since the previous scan differs from what the velocity of the
   scans before predicts by at least that much (half of it on one scan and the rest on
   the next counts too). A correction beyond the guard is accepted when it agrees with
@@ -708,6 +709,16 @@ looks good; previous-delta prediction then extrapolates the jump.
   drift of the odometry, or a jump spread over more than two of its updates, is not a
   jump; those still wait for the guards' release
   ([benchmark.md](benchmark.md#releasing-toward-an-odometry-jump-the-odometry-jump-release)).
+- if the published height drifts away (metres) while the odometry carries the pose
+  and `seed_correction_guard_rejected` / `_release_disagreed` reject corrections that
+  grow as the robot moves, an accepted registration probably tilted `map -> odom`
+  (a fast-turning sensor without deskew, a smeared scan): the tilt turns the distance
+  travelled into a height error. `seed_correction_guard_tilt_deg` (quickstart: 5 with
+  odometry prediction, `--seed-correction-tilt-deg 0` turns it off; node default 0)
+  keeps the vertical of `map -> odom` within that many degrees of where it was when the
+  guards first warmed up, through odometry seed gaps; it reports
+  `seed_correction_tilt_guard_rejected` and gives way at the guards' release
+  ([benchmark.md](benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)).
 
 ## Symptom: Tracking Does Not Recover After Leaving the Map With External Odometry
 

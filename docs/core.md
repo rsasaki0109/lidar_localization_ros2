@@ -78,7 +78,9 @@ and scans but no ROS graph. It is the same code the node runs, not a copy.
      `seed_correction_guard_agreement_release_*` and
      `seed_correction_guard_odometry_jump_release_*` fields of `lidarloc_tracking`,
      0 = off; the odometry jump release is 0 in `lidarloc_default_tracking`; its jumps
-     are those of the seeds the caller passes).
+     are those of the seeds the caller passes), and the tilt guard
+     (`seed_correction_guard_tilt_deg`, 0 = off in `lidarloc_default_tracking`; it
+     holds the scans seeded by the caller's seed).
   6. The update of the tracked pose and the prediction, as the node's raw registration pose
      backend does.
   7. With `lidarloc_set_reacquisition`, local re-acquisition after rejected scans given a

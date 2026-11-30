@@ -320,6 +320,14 @@ def make_params(args: argparse.Namespace) -> dict[str, object]:
         if getattr(args, "odom_tf_prediction", False)
         and int(getattr(args, "seed_correction_agreement_release_scans", 0)) > 0
         else 0.0,
+        # Opt-in: keep the vertical of map -> odom within this many degrees of
+        # where it was once the guards warmed up; a registration that tilts the
+        # pose further is rejected (docs/benchmark.md).
+        "seed_correction_guard_tilt_deg": max(
+            float(getattr(args, "seed_correction_tilt_deg", 0.0)), 0.0
+        )
+        if getattr(args, "odom_tf_prediction", False)
+        else 0.0,
         # Opt-in: an initial pose whose covariance claims at most this horizontal
         # standard deviation (quickstart's confirmed global fixes) is held to the
         # odometry from the first scan, without the warmup (docs/benchmark.md).
@@ -559,6 +567,15 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="With --odom-tf-prediction and --seed-correction-agreement-release-scans: "
         "also accept such corrections when they undo a jump of the odometry of at "
         "least this many metres between two scans (0: off).",
+    )
+    parser.add_argument(
+        "--seed-correction-tilt-deg",
+        type=float,
+        default=0.0,
+        help="With --odom-tf-prediction: once the seed correction guards have warmed "
+        "up after the initial pose, reject an odometry-seeded scan whose correction "
+        "would tilt map -> odom by more than this many degrees from where it was "
+        "then: the odometry's gravity keeps the vertical (0: off).",
     )
     parser.add_argument(
         "--trusted-global-start-std-m",

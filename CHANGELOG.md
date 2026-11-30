@@ -3,6 +3,68 @@
 ## Unreleased
 
 **Upgrading / behaviour change for anyone running `quickstart.py` with an odometry
+TF:** with odometry prediction on (discovered or `--odom-tf-prediction`), quickstart
+now also sets `seed_correction_guard_tilt_deg: 5.0`, under every profile
+(`--seed-correction-tilt-deg`; 0 without odometry prediction). Once the seed correction
+guards have warmed up after the initial pose, a scan whose registration would tilt
+`map -> odom` more than 5 degrees from where it was then is rejected
+(`seed_correction_tilt_guard_rejected`, below). It assumes the odometry carries the
+vertical, as a lidar-inertial odometry does; with a planar (wheel) odometry on ramps,
+or any odometry without a real roll and pitch, turn it off:
+
+```bash
+quickstart.py ... --seed-correction-tilt-deg 0
+```
+
+An explicit flag wins; the `Settings:` line and the head of the generated parameter
+file show the value and its source. The node parameter defaults to 0 (off), and so do
+the config generator (`create_lidar_localization_config.py`, `--seed-correction-tilt-deg`
+with `--odom-tf-prediction`), `param/mid360_legged.yaml` and `quickstart.launch.py`
+called directly. The benchmark suites that run with odometry get it; add the flag
+above to a suite's `quickstart_args` to compare with earlier results.
+
+**Fixed: Koide `outdoor_hard_02b` lost at 115-160 s by a tilted registration (the
+"rejection streak while the odometry drifts").** Where the walker swings the handheld
+MID-360 by 15-80 degrees at up to 150 degrees per second (106-121 s), single scans
+(smeared, no deskew) registered with 10-33 degree roll and pitch errors and good
+fitness, and the guards, which check translation and yaw only, accepted them. The tilt
+went into `map -> odom`; the odometry, right to 0.1-0.4 m, carried the pose 20 m on,
+and the tilt turned that into a vertical error growing 0.15-0.5 m per second (median
+height error 9-13 m in the lost runs). The registrations that pointed back were
+rejected as corrections beyond 0.3 m, and at the guards' release as disagreeing (they
+grow with the distance), until the walker stopped at 136 s: runs whose height error was
+then within NDT's reach recovered, the others were lost. RKO-LIO did not drift there in
+8 of 9 runs with its TF logged. The new **tilt guard** (`seed_correction_guard_tilt_deg`, 0 = off;
+quickstart 5 with odometry prediction) keeps the vertical of `map -> odom`: the map's
+z axis turned by the rotations of the corrections accepted since the guards first
+warmed up after an initial pose must stay within that many degrees of where it was. An
+odometry-seeded scan whose correction would take it further is rejected with
+`seed_correction_tilt_guard_rejected` (warn), which counts as a seed correction guard
+rejection (the guards' release after 30, with the release agreement of 10 scans, lets
+it go, and a scan accepted then is the new reference). Unlike the other guards it is
+kept through the warmup after an odometry seed gap: the odometry keeps its vertical
+there. Neither early release lets a tilt beyond it through. It lives in `ScanTracker`,
+so the node and `lidarloc_localize` share it; `lidarloc_tracking` gained
+`seed_correction_guard_tilt_deg` at its end (0 from `lidarloc_default_tracking`), so C
+API callers must rebuild. Measured on Koide `outdoor_hard_02b` (RKO-LIO, quickstart
+defaults): in a deterministic replay of the inputs of two lost clean runs (the bag's scans
+and the runs' logged odometry) the pose tracked with the guard (median 0.09-0.10 m, max
+1.4-2.6 m) where it was lost without (3.9-6.8 m median); live, every run kept the
+height within 2.5 m at 136 s (up to 7.5 m before) and the three clean runs tracked with
+a p95 of 0.27-0.46 m (0.30-0.94 m before). It does not hold the heading: two of five
+crowd seeds were still lost, by a heading error that grew while the guards held it,
+as on `main` (one drifting, one lost), and where the height no longer hides it that
+heading error shows: in two replayed clean inputs the max went from 1.44 m to 2.4-2.5 m
+(p95 down from 0.48-0.60 to 0.33-0.38 m). When the odometry's own vertical breaks, the
+guard holds the right corrections until the release (one replayed input: 2.3 m max
+against 1.45 m). On the Go2 cross-session suite (15 cases) it never let a start go wrong (14 initialized,
+1 manual pose) and kept every run within 0.65 m; it rejected about 5% of the scans on
+the EIL_Box map, with no streaks and the same or lower errors than `main` there. Unit
+tests: `test_measurement_gate_policy`, `test_scan_tracker` (the reference, chains of
+small tilts, odometry seed gaps, the release), the quickstart and config tests
+([measured](docs/benchmark.md#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)).
+
+**Upgrading / behaviour change for anyone running `quickstart.py` with an odometry
 TF:** with odometry prediction on (discovered or `--odom-tf-prediction`) and the
 agreement release on (its default of 4 with odometry prediction), quickstart now also
 sets `seed_correction_guard_odometry_jump_release_m: 0.3`, under every profile

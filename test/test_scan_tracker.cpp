@@ -1,6 +1,7 @@
 // ScanTracker's measurement gate over a sequence of scans: the agreement
-// release of the seed correction guards (seed_correction_guard_agreement_release_*)
-// and the odometry jump release (seed_correction_guard_odometry_jump_release_*).
+// release of the seed correction guards (seed_correction_guard_agreement_release_*),
+// the odometry jump release (seed_correction_guard_odometry_jump_release_*) and
+// the tilt guard (seed_correction_guard_tilt_deg).
 // Each scan is aligned from an odometry seed (the tracked pose moved by the
 // odometry, which is right here unless a test says otherwise); the
 // registration's answer is given, and the scan is accepted or rejected as the
@@ -56,10 +57,25 @@ struct Step
   std::string status;
 };
 
+// The pose turned about the map's y axis (a pitch in the map frame) by deg.
+Eigen::Matrix4f pitched(const Eigen::Matrix4f & m, double deg)
+{
+  const double a = deg * M_PI / 180.0;
+  Eigen::Matrix4f r = Eigen::Matrix4f::Identity();
+  r(0, 0) = static_cast<float>(std::cos(a));
+  r(0, 2) = static_cast<float>(std::sin(a));
+  r(2, 0) = static_cast<float>(-std::sin(a));
+  r(2, 2) = static_cast<float>(std::cos(a));
+  Eigen::Matrix4f out = m;
+  out.block<3, 3>(0, 0) = r.block<3, 3>(0, 0) * m.block<3, 3>(0, 0);
+  return out;
+}
+
 // One scan: aligned from seed, the registration answers result.
 Step scan(
   ll::ScanTracker & tracker, const ll::MeasurementGateParamConfig & config, double stamp_sec,
-  const Eigen::Matrix4f & seed, const Eigen::Matrix4f & result, double fitness = 0.05)
+  const Eigen::Matrix4f & seed, const Eigen::Matrix4f & result, double fitness = 0.05,
+  bool odometry_seeded = true)
 {
   ll::AlignmentAttempt attempt;
   attempt.target_ready = true;
@@ -70,7 +86,7 @@ Step scan(
   const auto correction = ll::computeAlignmentCorrectionMetrics(seed, result);
   attempt.correction_translation_m = correction.translation_m;
   attempt.correction_yaw_deg = correction.yaw_deg;
-  tracker.observeSeed(seed, stamp_sec, true, config);
+  tracker.observeSeed(seed, stamp_sec, odometry_seeded, config);
   tracker.gate_scan_stamp_sec = stamp_sec;
   tracker.fillSeedMetrics(attempt, stamp_sec);
   const auto gate = tracker.evaluateGate(attempt, config);
@@ -588,8 +604,146 @@ void test_reset_clears_the_jumps()
 
 }  // namespace
 
+ll::MeasurementGateParamConfig tiltConfig(double tilt_deg)
+{
+  auto config = gateConfig(4);
+  config.seed_correction_guard_odometry_jump_release_m = 0.3;
+  config.seed_correction_guard_release_agreement_scans = 10;
+  config.seed_correction_guard_release_agreement_translation_m = 0.3;
+  config.seed_correction_guard_release_agreement_yaw_deg = 5.0;
+  config.seed_correction_guard_tilt_deg = tilt_deg;
+  return config;
+}
+
+// A registration that tilts the pose by 8 degrees is rejected; one by 3 is
+// accepted, and so is the next 3, but not a third: the guard bounds the tilt
+// of map -> odom from where the track was established, not each correction.
+// Off, all are accepted.
+void test_tilt_guard_holds_the_odometry_vertical()
+{
+  for (const double tilt : {0.0, 5.0}) {
+    const auto config = tiltConfig(tilt);
+    ll::ScanTracker tracker;
+    Track t = track(tracker, config);
+    assert(tilt == 0.0 || tracker.tilt_reference_valid);
+    t.advance();
+    auto step = scan(tracker, config, t.stamp, t.seed(), pitched(t.seed(), 8.0));
+    if (tilt == 0.0) {
+      assert(step.accepted);
+      continue;
+    }
+    assert(!step.accepted && step.status == "seed_correction_tilt_guard_rejected");
+    // A registration adds 3 degrees: accepted, and map -> odom carries it into
+    // the next seeds; 3 more on top are not.
+    t.advance();
+    step = scan(tracker, config, t.stamp, t.seed(), pitched(t.seed(), 3.0));
+    assert(step.accepted && step.status == "ok");
+    for (int k = 1; k <= 2; ++k) {
+      t.advance();
+      step = scan(tracker, config, t.stamp, pitched(t.seed(), 3.0), pitched(t.seed(), 6.0));
+      assert(!step.accepted && step.status == "seed_correction_tilt_guard_rejected");
+    }
+    // Back toward the vertical is accepted.
+    t.advance();
+    step = scan(tracker, config, t.stamp, pitched(t.seed(), 3.0), t.seed());
+    assert(step.accepted && step.status == "ok");
+    // A turn about the vertical is no tilt.
+    t.advance();
+    step = scan(tracker, config, t.stamp, t.seed(), pose(t.x, 0.0, 10.0 * M_PI / 180.0));
+    assert(step.accepted && step.status == "ok");
+  }
+}
+
+// Before the warmup first completes after an initial pose the registration may
+// set the attitude; a scan not seeded by the odometry is not held to it.
+void test_tilt_guard_waits_for_the_track()
+{
+  const auto config = tiltConfig(5.0);
+  ll::ScanTracker tracker;
+  Track t;
+  tracker.reset(t.truth(), t.stamp);
+  t.advance();
+  auto step = scan(tracker, config, t.stamp, t.seed(), pitched(t.seed(), 8.0));
+  assert(step.accepted);
+  assert(!tracker.tilt_reference_valid);
+  for (int k = 1; k <= 5; ++k) {
+    t.advance();
+    step = scan(tracker, config, t.stamp, pitched(t.seed(), 8.0), pitched(t.seed(), 8.0));
+    assert(step.accepted);
+  }
+  assert(tracker.tilt_reference_valid);
+  // Established at 8 degrees: that is the reference now.
+  t.advance();
+  step = scan(tracker, config, t.stamp, pitched(t.seed(), 8.0), pitched(t.seed(), 10.0));
+  assert(step.accepted && step.status == "ok");
+  t.advance();
+  step = scan(tracker, config, t.stamp, pitched(t.seed(), 10.0), pitched(t.seed(), 20.0));
+  assert(!step.accepted && step.status == "seed_correction_tilt_guard_rejected");
+  t.advance();
+  step = scan(
+    tracker, config, t.stamp, pitched(t.seed(), 10.0), pitched(t.seed(), 20.0), 0.05, false);
+  assert(step.accepted);
+  // A reset (a new initial pose) starts over.
+  tracker.reset(t.truth(), t.stamp);
+  assert(!tracker.tilt_reference_valid);
+}
+
+// The node restarts the guards' warmup after an odometry seed gap; the tilt
+// guard keeps its reference: the odometry kept its vertical.
+void test_tilt_guard_holds_through_an_odometry_seed_gap()
+{
+  const auto config = tiltConfig(5.0);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  // As component_alignment.cpp on a gap.
+  tracker.settled_accepts_since_reset = 0;
+  tracker.seed_correction_window.clear();
+  tracker.seed_correction_release_history.clear();
+  tracker.seed_correction_agreement_history.clear();
+  tracker.accepted_correction_history.clear();
+  tracker.odometry_jump_history.clear();
+  t.advance(1.5, 1.5);
+  // A 0.5 m correction goes through in the warmup; a tilted one does not.
+  auto step = scan(tracker, config, t.stamp, pose(t.x, 0.5), pitched(t.truth(), 12.0));
+  assert(!step.accepted && step.status == "seed_correction_tilt_guard_rejected");
+  t.advance();
+  step = scan(tracker, config, t.stamp, pose(t.x, 0.5), t.truth());
+  assert(step.accepted && step.status == "ok");
+}
+
+// When the odometry's own vertical changes, the answers the guard rejects
+// agree with each other; at the guards' release one is accepted and becomes
+// the reference, and the answers at that tilt pass from then on.
+void test_tilt_guard_release_is_the_new_reference()
+{
+  const auto config = tiltConfig(5.0);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  int released_at = -1;
+  for (int k = 1; k <= 40 && released_at < 0; ++k) {
+    t.advance();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), pitched(t.seed(), 10.0));
+    if (step.accepted) {
+      released_at = k;
+    } else {
+      assert(step.status == "seed_correction_tilt_guard_rejected");
+    }
+  }
+  assert(released_at == 31);
+  for (int k = 1; k <= 5; ++k) {
+    t.advance();
+    const auto seed = pitched(t.seed(), 10.0);
+    const auto step = scan(tracker, config, t.stamp, seed, pitched(t.seed(), 11.0));
+    assert(step.accepted && step.status == "ok");
+  }
+}
+
 int main()
 {
+  test_tilt_guard_holds_the_odometry_vertical();
+  test_tilt_guard_waits_for_the_track();
+  test_tilt_guard_holds_through_an_odometry_seed_gap();
+  test_tilt_guard_release_is_the_new_reference();
   test_agreeing_corrections_back_to_the_odometry_are_released();
   test_corrections_away_from_the_odometry_are_held();
   test_old_drift_does_not_count();

@@ -1904,7 +1904,9 @@ same node, hop and CPU) tracked clean (0.08 / 0.28 / 1.45) and seed 1 (0.14 / 1.
   and drifting ones 0-9. The clean C run that was lost had under 1% of its points removed in
   110-130 s. It is the "rejection streak while the odometry drifts"
   [above](#a-slow-scan-restarted-the-guards-warmup), and on this sequence it decides
-  most runs, people or not.
+  most runs, people or not. (A later look found the cause was not the odometry but an
+  accepted alignment that tilted `map -> odom`; see
+  [below](#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30).)
 - **B seed 3: a warmup restart.** The node waited 1.1 s for a scan at 115.0 s, the
   guards' warmup restarted, and corrections of 0.5-1.8 m went through at 116-121 s
   with the map-distance filter applied (keeping 73-98% of the points): the filter
@@ -1978,6 +1980,186 @@ are not what loses these runs: the same 115-130 s rejection streak loses clean r
 and neither filter changes it. A tracking prefilter could be re-measured once that
 failure is fixed, on a sequence whose losses come from the crowd; the faster
 alignments are the one gain seen here.
+
+### The 115-130 s rejection streak on outdoor_hard_02b (2026-11-30)
+
+In the runs of the tracking-prefilter experiment (PR #372), 7 of 9 losses on Koide
+`outdoor_hard_02b` began the same way, clean runs included: from about 115 s the seed
+correction guards rejected 0.4-1.6 m corrections, from 130 s as
+`seed_correction_guard_release_disagreed`, and the pose followed the odometry 5-21 m
+away. It looked like RKO-LIO drifting while the guards held. **It is not the odometry.
+An accepted registration tilted `map -> odom` by 10-33 degrees**, and the odometry,
+right, carried the pose on through that tilt.
+
+Data: the 22 runs of that experiment, 3 earlier clean runs with the odometry's TF
+logged (2026-11-28, `eval/odometry-jump-deterministic`), and 11 new runs with it logged
+(below). Ground truth gives the attitude as well as the position, so the published
+pose's tilt (the angle between its vertical and the truth's) and height error can be
+read for every run.
+
+**What the odometry does at 110-135 s.** Fitted to the ground truth at 104-110 s, RKO-LIO
+was 0.4-0.5 m off horizontally and 0.1-0.4 m vertically at 136 s, after 35 m, in 8 of
+the 9 runs with its TF logged; its roll and pitch held. In one (the lost clean run of
+2026-11-28) its attitude broke at about 127 s, 10-15 degrees, and it was 1.9 m and
+2.6 m (height) off at 136 s. So the drift is not deterministic, and it is small where
+the streak starts.
+
+**What the sensor does.** At 106-135 s the walker carries the handheld MID-360 along a
+street at 1.5 m/s and swings it: 15-78 degrees from vertical, turning at up to 150-175
+degrees per second (ground truth). Without deskew such a scan is smeared over 10-15
+degrees. At 136-146 s the walker stops.
+
+**What goes wrong.** Registrations of those scans came back tilted 10-33 degrees with a
+good fitness (replay of the lost clean run: the scan accepted at 120.0 s was 33 degrees
+off in tilt, fitness 0.53, inlier ratio 0.82, a 0.26 m correction). The guards check
+the correction's translation (0.3 m) and its yaw (15 degrees), not its roll and pitch,
+and passed them. The tilt goes into `map -> odom`; as the odometry carries the pose on,
+the tilt turns the distance walked into a height error: 0.15-0.5 m per second here. The
+lost runs ended with a median height error of 9-13 m against 2-5 m horizontally.
+Published pose, tilt error (degrees) / height error (m):
+
+| run | 113 s | 119 s | 124 s | 130 s | 136 s | result |
+|---|---|---|---|---|---|---|
+| clean, 2026-11-28, lost | 2 / +0.1 | 5 / +0.1 | 33 / -2.5 | 26 / -6.0 | 32 / -7.4 | lost: 6.8 m median |
+| clean, prefilter arm, lost | 2 / +0.1 | 5 / +0.1 | 19 / +2.9 | 18 / +5.7 | 18 / +7.7 | lost: 1.9 m median |
+| crowd seed 5, no filter, lost | 10 / +0.5 | 11 / +1.6 | 10 / +2.3 | 16 / +4.7 | 18 / +7.5 | lost: 2.5 m median |
+| crowd seed 3, no filter | 8 / +0.3 | 7 / +1.4 | 11 / +1.6 | 10 / +2.6 | 11 / +3.0 | tracked |
+| clean, `main` (this session) | 10 / +0.6 | 10 / +1.6 | 10 / +2.5 | 15 / +4.1 | 15 / +4.8 | tracked (p95 0.94 m) |
+| clean, this change | 5 / -0.3 | 1 / +0.0 | 1 / -0.0 | 2 / -0.2 | 1 / -0.0 | tracked (p95 0.28 m) |
+
+**Why the corrections back are rejected.** The registrations that point back are
+corrections beyond 0.3 m (mostly height). The agreement release lets go only of an
+offset that accepted horizontal corrections made, and the odometry jump release of a
+jump; this offset is a rotation. At the guards' release after 30 rejections the release
+agreement asks the last 10 rejected corrections to agree within 0.3 m and 5 degrees,
+but a correction from a rotated `map -> odom` grows with the distance from where it was
+accepted, so they disagree as long as the walker walks. In the replay of a tracked clean
+run, every correction rejected at 121.6-136.0 s put the pose 0.02-0.5 m from the truth
+while the seed was 0.4-1.1 m off horizontally and 0.1-2.0 m vertically: they were right.
+At 136.0 s, with the walker stopped, 10 agreed and the release took the pose from 1.1 m
+to 0.08 m. In the lost run the seed was 33 degrees tilted and the registrations from it
+were wrong (1-3 m off): there the guards were right to reject them.
+
+**What differs in the runs that recovered** is how far the height had gone when the
+walker stopped. At 133 s, just before the stop, the runs that recovered in 136-160 s
+were 1.0-4.6 m off in height (published tilt 6-15 degrees at 130 s); the lost ones
+5.1-7.0 m (14-26 degrees), out of NDT's reach once they stood still. The three lost runs
+of the map-distance arm differ: one by a warmup restart (documented there), two by a
+horizontal offset with the height within 1.4 m.
+
+**The fix: the tilt guard** (`seed_correction_guard_tilt_deg`, quickstart 5 with
+odometry prediction, `--seed-correction-tilt-deg`). A lidar-inertial odometry knows the
+vertical from gravity; a single registration of a fast-turning scan does not. Once the
+guards have warmed up after an initial pose, the guard keeps the vertical of
+`map -> odom` within 5 degrees of where it was then: the map's z axis, turned by the
+rotations of the corrections accepted since, must stay within 5 degrees of vertical, and
+an odometry-seeded scan whose correction would take it further is rejected
+(`seed_correction_tilt_guard_rejected`). It bounds the sum, not each correction: with a
+per-scan limit of 5 degrees, a chain of 1-4 degree tilts built 11 degrees in one replay. Unlike the
+other guards it holds through the warmup after an odometry seed gap (the odometry keeps
+its vertical there; a gap restarted the warmup at 116-117 s in the lost replay and let
+the tilt in). It gives way at the guards' release like the others, and a scan accepted
+then is the new reference; neither early release lets a tilt beyond it through.
+Accepted tilt corrections are 0.3 degrees at the median and 2.2 at p90 in a whole run,
+so 5 leaves room for the odometry's own slow change of the vertical (2 degrees over the
+run against the ground truth).
+
+**Deterministic replay** (the core's `lidarloc_localize` fed the bag's scans and a run's
+logged odometry, the same gate configuration as live; `live` replays the scans the run
+processed and its warmup restarts, `all` every scan; median / p95 / max horizontal error
+in m, height error at 136 s):
+
+| input (odometry of) | mode | `main` | tilt guard (5 degrees) |
+|---|---|---|---|
+| clean, 2026-11-28, lost live | live | **lost**: 6.75 / 34.2 / 37.8, -7.4 m | 0.10 / 1.45 / 2.59, +3.5 m |
+| clean, 2026-11-28, tracked live | live | **lost**: 3.92 / 21.2 / 26.4, -9.5 m | 0.09 / 0.38 / 1.44, -0.0 m |
+| clean, 2026-11-28, tracked live | live | 0.09 / 0.63 / 1.96, -0.0 m (+1.3 m at 130 s) | 0.09 / 0.40 / 1.45, -0.0 m |
+| clean, `main` (this session) 1 | live | 0.08 / 0.38 / 1.45, -0.0 m | the same |
+| clean, `main` (this session) 2 | live | 0.08 / 0.60 / 1.44, +4.7 m | 0.08 / 0.33 / 2.50, +0.3 m |
+| clean, this change 1 | live | 0.08 / 0.27 / 1.45, -0.0 m | the same |
+| clean, this change 2 | live | 0.08 / 0.48 / 1.44, +2.8 m | 0.08 / 0.38 / 2.36, +0.4 m |
+| the 3 runs of 2026-11-28, this change 1, `main` 1 | all | 0.09 / 0.38-0.44 / 1.44-1.45 | the same, except the lost one: 0.10 / 1.37 / 2.28 |
+
+(The 2026-11-28 runs were on an older build; replayed on this core they track or are
+lost by the same mechanism, which is why one tracked live and is lost here. One stray
+pose at 195 s, 32.9 m off in both arms of one input, is left out of its max. A
+3-degree guard did about as well: 0.09 / 0.98 / 2.22 m on the first input, 0.09 / 0.38
+/ 1.44 m on the second.)
+
+What the replay shows: the two lost inputs track with the guard, and the height stays
+within 0.4 m at 136 s wherever the odometry's own vertical holds. Where the height no
+longer swallows it, the heading error the same swings leave in `map -> odom` shows:
+in two inputs the horizontal error grew to 2.4-2.5 m at 130-137 s (against 1.44 m
+without the guard, where the height error was the larger one) until the walker
+stopped and the release took it back. With every scan aligned (no scan dropped, no
+warmup restart) no input was lost without the guard either; the one input whose
+odometry broke its own vertical at 127 s went to 2.3 m with the guard, until its
+release (below).
+
+**Live** (Jazzy, 4 vCPUs, 1x, RKO-LIO on the clean cloud, quickstart defaults, injector
+in the loop; `main` is `91f42e1`, the crowd `--scenario pedestrians --people 150
+--person-shape human --active 40:`; the `main` crowd runs are arm A of the prefilter
+experiment, the same build and setup, run the same day):
+
+| run | `main`: median / p95 / max (m), height error at 136 s | this change |
+|---|---|---|
+| clean 1 | 0.08 / 0.30 / 1.78, -0.0 m | 0.08 / 0.28 / 1.45, -0.0 m |
+| clean 2 | 0.09 / 0.94 / 1.45, +4.8 m | 0.08 / 0.46 / 2.57, +0.4 m |
+| clean 3 | 0.08 / 0.60 / 1.44, +4.7 m | 0.08 / 0.27 / 1.45, -0.0 m |
+| crowd, seed 1 | 0.17 / 1.70 / 2.10, +2.8 m | 0.17 / 0.87 / 1.45, -2.5 m |
+| crowd, seed 2 | 0.15 / 0.84 / 2.62, -1.0 m | 0.15 / 0.81 / 1.45, -0.2 m |
+| crowd, seed 3 | 0.16 / 0.55 / 1.46, +3.0 m | 0.14 / 0.70 / 1.63, -1.5 m |
+| crowd, seed 4 | 0.63 / 2.14 / 2.41 (drifting), +4.1 m | **lost**: 1.27 / 8.04 / 8.43, -1.5 m |
+| crowd, seed 5 | **lost**: 2.52 / 9.72 / 11.4, +7.5 m | **lost**: 2.26 / 11.6 / 12.2, -1.1 m |
+
+`main` clean 1 and the crowd are arm A of the prefilter experiment; `main` clean 2-3
+were run in this session with the odometry logged. Seed 2 of this change was run twice:
+the first run asked for a manual pose at 18 s (six ambiguous global queries before the
+people came, as Koide's start has done before) and is not counted. Every run of this
+change kept the height within 2.5 m at 136 s (`main`: up to 7.5 m), and every clean
+run tracked with a p95 of 0.27-0.46 m (`main` 0.30-0.94 m). The crowd seeds 4 and 5,
+the ones `main` drifted on and lost, were lost with this change too, by the heading
+(below): with one run per seed that is not separable from `main`'s outcome.
+
+**Go2 cross-session** (`go2_jeplo_cross_session.yaml`, 15 of its 16 cases: the
+Long_Stairs bag is not on this machine; one run each, this change): 14 initialized, none
+wrong, one (Long_Stairs map → EIL_Stairs) asked for a manual pose (all six global
+queries ambiguous; that case did so before, see
+[above](#defaults-with-odometry-prediction)); median 0.02-0.07 m, p95 0.04-0.21 m,
+max 0.07-0.65 m. The guard did reject scans there: 0-10 per run on most cases, 32-58
+on the EIL_Box map (EIL_Mask1, EIL_Mix, EIL_Stairs), scattered (about 5% of the scans,
+no streaks; the Go2 pitches as it steps). Those four cases on `main`, the same session:
+
+| case (map → scans) | `main` | this change | tilt rejections |
+|---|---|---|---|
+| EIL_Box → EIL_Mask1 | 0.03 / 0.10 / 0.38 | 0.03 / 0.08 / 0.17 | 34 |
+| EIL_Box → EIL_Mix | 0.03 / 0.08 / 0.51 | 0.03 / 0.08 / 0.35 | 32 |
+| EIL_Box → EIL_Stairs | 0.02 / 0.12 / 0.45 | 0.02 / 0.13 / 0.43 | 58 |
+| EIL_Mix → EIL_Stairs | 0.02 / 0.12 / 0.53 | 0.02 / 0.12 / 0.30 | 10 |
+
+The guard only acts after the startup (its reference is set once the warmup completes
+after the initial pose), so it does not touch the global starts.
+
+**What is left.**
+
+- **Heading.** The same swing also turns `map -> odom` in yaw (one clean run of this
+  change: 7 degrees at 127 s, the horizontal error grew to 2.6 m until the walker
+  stopped). The guard does not hold yaw (an odometry's heading drifts; `map -> odom`
+  must follow it). In the crowd, seeds 4 and 5 were lost this way: the tilt held (height
+  1.1-1.5 m off at 136 s, against 4.1 and 7.5 m on `main`), but a horizontal offset of
+  1-2 m grew, and among the people the corrections back (inlier ratio 0.65-0.7) never
+  agreed within 0.3 m, so the guards held it for 10-30 s at a time while it grew. On
+  `main` seed 4 drifted (0.63 m median, 2.4 m max) and seed 5 was lost (2.5 m median).
+- **Within the band** a tilt of up to 5 degrees still turns distance into height (crowd
+  seed 1: 2.5 m at 136 s, recovered).
+- **When the odometry's own vertical breaks** (the 2026-11-28 run at 127 s), the guard
+  rejects the right corrections until the release: replayed with every scan, that input
+  tracked on `main` (max 1.45 m) and went to 2.3 m with the guard before the release.
+- **Odometry without a real roll and pitch.** The guard assumes one. With a planar wheel
+  odometry on a ramp `map -> odom` must tilt; turn it off there
+  (`--seed-correction-tilt-deg 0`).
+- One sequence; one run per seed live; the crowd runs are not replayed deterministically
+  (the replay has the bag's clean scans only).
 
 ### Failure modes
 

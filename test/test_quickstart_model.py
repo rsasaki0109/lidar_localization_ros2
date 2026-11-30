@@ -267,6 +267,7 @@ NOT_GIVEN = {
     "global_consensus_near_alias_samples": None,
     "seed_correction_agreement_release_scans": None,
     "seed_correction_odometry_jump_release_m": None,
+    "seed_correction_tilt_deg": None,
 }
 OLD_DEFAULTS = {
     "seed_correction_window_sec": 0.0,
@@ -274,6 +275,7 @@ OLD_DEFAULTS = {
     "global_consensus_near_alias_samples": 0,
     "seed_correction_agreement_release_scans": 0,
     "seed_correction_odometry_jump_release_m": 0.0,
+    "seed_correction_tilt_deg": 0.0,
 }
 
 
@@ -294,6 +296,7 @@ class TestOdometrySettings(unittest.TestCase):
                 "global_consensus_near_alias_samples": 3,
                 "seed_correction_agreement_release_scans": 4,
                 "seed_correction_odometry_jump_release_m": 0.3,
+                "seed_correction_tilt_deg": 5.0,
             },
         )
         self.assertEqual(self.sources(settings), {MODEL.SETTING_FROM_ODOMETRY_DEFAULT})
@@ -308,6 +311,7 @@ class TestOdometrySettings(unittest.TestCase):
                 "prediction)",
                 "seed_correction_odometry_jump_release_m=0.3 (default with odometry "
                 "prediction)",
+                "seed_correction_tilt_deg=5 (default with odometry prediction)",
             ],
         )
 

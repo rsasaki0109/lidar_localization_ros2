@@ -277,6 +277,7 @@ static void check_agreement_release(
    * initializer refines a few centimetres off. */
   tracking.seed_correction_guard_agreement_release_drift_sec = 0.75;
   assert(tracking.seed_correction_guard_odometry_jump_release_m == 0.0);
+  assert(tracking.seed_correction_guard_tilt_deg == 0.0);
   if (jump) {
     tracking.seed_correction_guard_odometry_jump_release_m = 0.3;
   }
