@@ -4,15 +4,32 @@
 
 #ifdef LIDAR_LOCALIZATION_HAVE_VISION_MSGS
 #include <vision_msgs/msg/detection3_d_array.hpp>
-// ObjectHypothesis (and results[].hypothesis) arrived with vision_msgs 3 (Galactic);
-// Foxy's 2.x keeps the score in results[].score.
-#if __has_include(<vision_msgs/msg/object_hypothesis.hpp>)
-#define LIDAR_LOCALIZATION_VISION_MSGS_HYPOTHESIS 1
 #endif
-#endif
+
+#include <type_traits>
+#include <utility>
 
 namespace
 {
+
+// results[].hypothesis.score arrived with vision_msgs 3 (Galactic); Foxy's 2.x
+// keeps the score in results[].score. Detect the member rather than a header:
+// Foxy also ships object_hypothesis.hpp.
+template<typename T, typename = void>
+struct HasHypothesisMember : std::false_type {};
+template<typename T>
+struct HasHypothesisMember<T, std::void_t<decltype(std::declval<const T &>().hypothesis)>>
+  : std::true_type {};
+
+template<typename Result>
+double hypothesisScore(const Result & result)
+{
+  if constexpr (HasHypothesisMember<Result>::value) {
+    return static_cast<double>(result.hypothesis.score);
+  } else {
+    return static_cast<double>(result.score);
+  }
+}
 
 // How many arrays are kept to pick the one for a scan (at 10 Hz, 2 s).
 constexpr std::size_t kDynamicObjectsHistoryDepth = 20;
@@ -41,11 +58,7 @@ void PCLLocalization::initializeDynamicObjectsSubscription()
         if (dynamic_objects_min_score_ > 0.0 && !detection.results.empty()) {
           double score = -std::numeric_limits<double>::infinity();
           for (const auto & result : detection.results) {
-#ifdef LIDAR_LOCALIZATION_VISION_MSGS_HYPOTHESIS
-            score = std::max(score, static_cast<double>(result.hypothesis.score));
-#else
-            score = std::max(score, static_cast<double>(result.score));
-#endif
+            score = std::max(score, hypothesisScore(result));
           }
           if (score < dynamic_objects_min_score_) {
             continue;
