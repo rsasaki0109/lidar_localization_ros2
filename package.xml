@@ -37,6 +37,8 @@
   <exec_depend>sensor_msgs</exec_depend>
   <exec_depend>nav_msgs</exec_depend>
   <exec_depend>visualization_msgs</exec_depend>
+  <!-- Needed only by map_diff_object_detector.py and the injector objects topic -->
+  <exec_depend>vision_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>tf2_msgs</exec_depend>
   <exec_depend>tf2_sensor_msgs</exec_depend>

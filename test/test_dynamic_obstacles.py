@@ -688,3 +688,74 @@ def test_command_line_reference_and_presets():
         ]
     ) == ["--gt", "x", "--seed", "2"]
     assert dyn.strip_ros_args(["--ros-args", "-p", "use_sim_time:=true"]) == []
+
+
+def test_render_attributes_each_obstacle_point_to_its_obstacle():
+    xyz = _ring_scan()
+    near = dyn.Obstacle("truck", 0.0, 5.0, -1.0, 0.0)
+    far = dyn.Obstacle("car", -8.0, -8.0, -1.0, 0.5)
+    boxes = [dyn.box_in_sensor(o, np.eye(3), np.zeros(3)) for o in (near, far)]
+    pattern = dyn.RayPattern.parse("rings:-15:15:31:1")
+    for leaf in (0.0, 0.3):
+        rendered = dyn.render(
+            xyz, boxes, pattern, np.random.default_rng(0), None, leaf, 0.5, 100.0
+        )
+        assert len(rendered.owners) == len(rendered.obstacle_points) > 0
+        assert set(np.unique(rendered.owners)) == {0, 1}
+        # The points of obstacle 0 are on the truck: within its footprint's reach.
+        mine = rendered.obstacle_points[rendered.owners == 0]
+        assert np.abs(mine[:, 1] - 5.0).max() < 1.6 and np.abs(mine[:, 0]).max() < 5.5
+        other = rendered.obstacle_points[rendered.owners == 1]
+        assert np.linalg.norm(other[:, :2] - [-8.0, -8.0], axis=1).max() < 3.5
+
+
+def test_object_boxes_are_the_obstacles_footprint_and_height():
+    person = dyn.Obstacle("pedestrian", 3.0, -2.0, 0.4, 0.5, 1.8, 1.0, None, 12)
+    car = dyn.Obstacle("car", 10.0, 0.0, 0.0, 1.0, ident=3)
+    box = dyn.object_box(person, 40)
+    assert (box.ident, box.class_id, box.points) == (12, "person", 40)
+    assert box.size == (0.5, 0.5, 1.7)
+    assert box.center == (3.0, -2.0, 0.4 + 1.7 / 2)
+    assert box.yaw == 0.5
+    # A human body is as tall as its stature.
+    assert dyn.object_box(person, 1, "human").size == (0.5, 0.5, 1.8)
+    assert dyn.object_box(person, 1, "human").center[2] == 0.4 + 0.9
+    assert dyn.object_box(car, 1, "human").size == (4.5, 1.8, 1.5)
+    assert dyn.object_box(car, 1).class_id == "car"
+
+
+def test_object_boxes_keep_the_obstacles_with_enough_points():
+    obstacles = [
+        dyn.Obstacle("pedestrian", float(i), 0.0, 0.0, 0.0, ident=i) for i in range(3)
+    ]
+    owners = np.array([0] * 12 + [2] * 3)
+    visible = dyn.object_boxes(obstacles, owners, 10)
+    assert [b.ident for b in visible] == [0]
+    assert visible[0].points == 12
+    everyone = dyn.object_boxes(obstacles, owners, 0)
+    assert [(b.ident, b.points) for b in everyone] == [(0, 12), (1, 0), (2, 3)]
+    assert dyn.object_boxes(obstacles, np.zeros(0, dtype=int), 1) == []
+
+
+def test_pedestrian_obstacles_carry_their_crowd_index():
+    crowd, _ = _crowd(count=6)
+    obstacles = crowd.obstacles(105.0)
+    assert [o.ident for o in obstacles] == list(range(6))
+
+
+def test_objects_message_follows_the_detection_interface():
+    try:
+        import vision_msgs.msg as vm
+        from builtin_interfaces.msg import Time
+    except ImportError:
+        return  # vision_msgs 4 is only needed for --objects-topic
+    if not hasattr(vm.ObjectHypothesisWithPose(), "hypothesis"):
+        return
+    box = dyn.ObjectBox(5, "person", (1.0, 2.0, 0.85), (0.5, 0.5, 1.7), 0.0, 33)
+    array = dyn.objects_message([box], Time(sec=7, nanosec=9), "map")
+    assert array.header.frame_id == "map"
+    assert (array.header.stamp.sec, array.header.stamp.nanosec) == (7, 9)
+    msg = array.detections[0]
+    assert msg.id == "5" and msg.results[0].hypothesis.class_id == "person"
+    assert (msg.bbox.size.x, msg.bbox.size.z) == (0.5, 1.7)
+    assert (msg.bbox.center.position.y, msg.bbox.center.orientation.w) == (2.0, 1.0)

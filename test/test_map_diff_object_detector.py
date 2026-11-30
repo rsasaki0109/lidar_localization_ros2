@@ -10,9 +10,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "benchmark"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "perception"))
 
-import dynamic_object_filter as dof
+import map_diff_object_detector as dof
 
 
 def _ground_and_wall(step=0.1):
@@ -173,6 +173,32 @@ class FilterTest(unittest.TestCase):
         self.assertEqual(removed[: walker.start].sum(), 0)
         self.assertGreaterEqual(result.dynamic_tracks, 1)
 
+    def test_reports_the_walker_as_a_box_and_not_the_static_object(self):
+        _, walker, _, result = self._walk()
+        self.assertEqual(len(result.detections), 1)
+        d = result.detections[0]
+        # The walker of the last scan (t = 2.9 s) is at x = -4 + 2.9, y = 3.
+        np.testing.assert_allclose(d.center[:2], [-1.1, 3.0], atol=0.3)
+        self.assertGreater(d.speed, 0.7)
+        self.assertAlmostEqual(d.yaw, 0.0, delta=0.4)  # heading +x
+        # The box is its size in x and y, and the points above the near ground in z.
+        self.assertTrue(0.3 < d.size[0] < 0.9 and 0.3 < d.size[1] < 0.9)
+        self.assertGreater(d.size[2], 0.8)
+        self.assertTrue(0.0 < d.score < 1.0)
+        # All its points are the walker's.
+        self.assertTrue(np.isin(d.points, np.arange(walker.start, walker.stop)).all())
+
+    def test_a_detection_is_reported_only_while_the_track_is_seen(self):
+        core = dof.DynamicObjectFilter(self.map_points)
+        rng = np.random.default_rng(2)
+        eye, position = np.eye(3), np.array([0.0, 0.0, 1.5])
+        for k in range(30):
+            scan, _, _ = self._scan(0.1 * k, rng, with_static=False)
+            result = core.process(0.1 * k, scan, eye, position)
+        self.assertEqual(len(result.detections), 1)
+        empty = core.process(3.0, scan[:3000], eye, position)  # the map only
+        self.assertEqual(len(empty.detections), 0)
+
     def test_expanded_removal_takes_the_legs_too(self):
         _, walker, static, plain = self._walk()
         _, _, _, expanded = self._walk(dof.FilterParams(expand_removal=True))
@@ -201,11 +227,108 @@ class FilterTest(unittest.TestCase):
         self.assertTrue(result.keep.all())
 
 
+def _detection(ident, x, y, scans=5):
+    """A detection of a 0.3 m blob at (x, y), 1 m high."""
+    xyz = np.array([[x - 0.15, y - 0.15, 0.2], [x + 0.15, y + 0.15, 1.2], [x, y, 0.7]])
+    centre, size = dof.oriented_box(xyz, 0.0)
+    return dof.Detection(
+        ident, centre, size, 0.0, 1.0, dof.detection_score(scans), np.arange(3), xyz
+    )
+
+
+class MergeTest(unittest.TestCase):
+    def test_fragments_of_one_person_become_one_box(self):
+        parts = [_detection(3, 0.0, 0.0, 9), _detection(4, 0.6, 0.0, 2)]
+        # The blobs' edges are 0.3 m apart: within the gap, apart without it.
+        self.assertEqual(len(dof.merge_detections(parts, 0.0)), 2)
+        (merged,) = dof.merge_detections(parts, 0.4)
+        self.assertEqual(merged.id, 3)  # the longer-dynamic track's
+        self.assertEqual(len(merged.points), 6)
+        np.testing.assert_allclose(merged.center[:2], [0.3, 0.0], atol=1e-9)
+        self.assertAlmostEqual(merged.size[0], 0.9)
+        self.assertAlmostEqual(merged.size[2], 1.0)
+
+    def test_people_apart_stay_apart_and_chains_merge(self):
+        apart = [_detection(1, 0.0, 0.0), _detection(2, 2.0, 0.0)]
+        self.assertEqual(len(dof.merge_detections(apart, 0.4)), 2)
+        chain = [_detection(i, 0.6 * i, 0.0) for i in range(4)]
+        self.assertEqual(len(dof.merge_detections(chain, 0.4)), 1)
+        self.assertEqual(dof.merge_detections([], 0.4), [])
+
+
+class BoxTest(unittest.TestCase):
+    def test_oriented_box_round_points_heading_along_y(self):
+        # A 2 x 1 m footprint along y, 1.5 m high, centred on (5, 3).
+        corners = np.array(
+            [[4.5, 2.0, 0.2], [5.5, 4.0, 1.7], [4.5, 4.0, 0.9], [5.5, 2.0, 1.0]]
+        )
+        centre, size = dof.oriented_box(corners, np.pi / 2)
+        np.testing.assert_allclose(centre, [5.0, 3.0, 0.95], atol=1e-9)
+        np.testing.assert_allclose(size, [2.0, 1.0, 1.5], atol=1e-9)
+
+    def test_score_grows_with_the_scans_a_track_has_been_dynamic(self):
+        scores = [dof.detection_score(n) for n in (0, 1, 5, 20)]
+        self.assertEqual(scores[0], 0.0)
+        self.assertEqual(sorted(scores), scores)
+        self.assertTrue(all(0.0 <= v < 1.0 for v in scores))
+
+
+def _have_vision_msgs():
+    try:
+        import vision_msgs.msg as vm
+
+        return hasattr(vm.ObjectHypothesisWithPose(), "hypothesis")
+    except ImportError:
+        return False
+
+
+@unittest.skipUnless(_have_vision_msgs(), "vision_msgs 4 not installed")
+class MessageTest(unittest.TestCase):
+    def test_detection_array_follows_the_interface(self):
+        from builtin_interfaces.msg import Time
+
+        detection = dof.Detection(
+            7,
+            np.array([1.0, 2.0, 0.9]),
+            np.array([0.6, 0.5, 1.7]),
+            np.pi / 2,
+            1.2,
+            0.8,
+            np.arange(3),
+        )
+        array = dof.build_detection_array([detection], Time(sec=12, nanosec=5), "map")
+        self.assertEqual((array.header.stamp.sec, array.header.stamp.nanosec), (12, 5))
+        self.assertEqual(array.header.frame_id, "map")
+        msg = array.detections[0]
+        self.assertEqual(msg.id, "7")
+        self.assertEqual(msg.header.frame_id, "map")
+        self.assertEqual(
+            (msg.bbox.center.position.x, msg.bbox.center.position.z), (1.0, 0.9)
+        )
+        self.assertAlmostEqual(msg.bbox.center.orientation.z, np.sqrt(0.5))
+        self.assertAlmostEqual(msg.bbox.center.orientation.w, np.sqrt(0.5))
+        self.assertEqual(
+            (msg.bbox.size.x, msg.bbox.size.y, msg.bbox.size.z), (0.6, 0.5, 1.7)
+        )
+        self.assertEqual(len(msg.results), 1)
+        self.assertEqual(msg.results[0].hypothesis.class_id, "dynamic")
+        self.assertAlmostEqual(msg.results[0].hypothesis.score, 0.8)
+
+    def test_no_detections_is_an_empty_array_with_the_stamp(self):
+        from builtin_interfaces.msg import Time
+
+        array = dof.build_detection_array([], Time(sec=3), "map")
+        self.assertEqual(len(array.detections), 0)
+        self.assertEqual(array.header.stamp.sec, 3)
+
+
 class ArgsTest(unittest.TestCase):
     def test_every_parameter_is_an_option(self):
         args = dof.parse_args(
             ["--input", "a", "--output", "b", "--map", "m.ply", "--off-map-m", "0.4"]
         )
+        self.assertEqual((args.input, args.output, args.map_path), ("a", "b", "m.ply"))
+        self.assertEqual(args.mode, "detect")
         params = dof.params_from_args(args)
         self.assertEqual(params.off_map_m, 0.4)
         self.assertEqual(params.min_track_scans, dof.FilterParams().min_track_scans)
