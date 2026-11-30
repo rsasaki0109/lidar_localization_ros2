@@ -186,6 +186,11 @@ share of the points on obstacles (`point_fraction`), obstacles shown, and the ti
 took (`ms`). Check that the share is what you want, and that `ms` stays below your scan
 period.
 
+`--label-topic TOPIC` also publishes each scan's obstacle points alone on TOPIC, just
+before the scan. They are the last rows of the output cloud, so a filter downstream can
+be scored point by point against them (as `tools/benchmark/dynamic_object_filter.py
+--labels` does).
+
 Then compare the localization with and without obstacles:
 
 1. Record `/pcl_pose` in a clean run (`--people 0`, or `--fraction 0`) and in a run with

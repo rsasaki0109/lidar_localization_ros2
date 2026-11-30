@@ -78,6 +78,9 @@ used, for a second run with ``--gt``.
 
 ``--log CSV`` writes one row per scan: the achieved share, the share after a voxel
 filter of ``--count-leaf`` (the localizer's), the obstacles shown and the time taken.
+``--label-topic T`` publishes each scan's obstacle points alone on T, just before the
+scan: they are the last rows of the output cloud, so a filter can be scored against
+them (dynamic_object_filter.py ``--labels``).
 
 usage: dynamic_obstacles.py --input T_raw --output T --scenario S
                             (--gt GT.tum | --reference-frame F [--fixed-frame O]
@@ -87,6 +90,7 @@ usage: dynamic_obstacles.py --input T_raw --output T --scenario S
                             [--map MAP] [--save-trajectory TUM]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
                             [--person-shape box|human] [--people N]
+                            [--label-topic T]
 """
 
 from __future__ import annotations
@@ -1628,6 +1632,12 @@ def parse_args(argv=None):
     parser.add_argument("--map", type=Path, help="skip obstacles that cut this map")
     parser.add_argument("--active", help="START:END seconds from the first scan")
     parser.add_argument("--log", type=Path)
+    parser.add_argument(
+        "--label-topic",
+        help="also publish each scan's obstacle points alone on this topic (the "
+        "same header and fields; they are the last rows of the output cloud), "
+        "e.g. to score a filter",
+    )
     parser.add_argument("--reliable", action="store_true", help="reliable subscription")
     args = parser.parse_args(argv)
     args.pattern = resolve_pattern(args.pattern, args.sensor)
@@ -1794,6 +1804,16 @@ def main(argv=None) -> int:
         QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
     )
 
+    label_publisher = (
+        node.create_publisher(
+            PointCloud2,
+            args.label_topic,
+            QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE),
+        )
+        if args.label_topic
+        else None
+    )
+
     def on_cloud(msg):
         began = time.perf_counter()
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -1841,6 +1861,22 @@ def main(argv=None) -> int:
         out.width = len(rows)
         out.row_step = out.width * out.point_step
         out.data = rows.tobytes()
+        if label_publisher is not None:
+            # Published first, so a subscriber has it before the scan.
+            labels = PointCloud2()
+            labels.header = msg.header
+            labels.fields = msg.fields
+            labels.is_bigendian = msg.is_bigendian
+            labels.point_step = msg.point_step
+            labels.is_dense = False
+            # compose_rows appends the obstacle rows after the kept real ones (and
+            # drops them only when no real point is kept).
+            count = stats[0] if len(rows) > stats[0] else 0
+            labels.height = 1
+            labels.width = count
+            labels.row_step = count * msg.point_step
+            labels.data = rows[len(rows) - count :].tobytes()
+            label_publisher.publish(labels)
         publisher.publish(out)
         if writer:
             writer.writerow(
