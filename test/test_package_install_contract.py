@@ -101,6 +101,28 @@ class TestPackageInstallContract(unittest.TestCase):
             (REPO_ROOT / "launch" / "dynamic_obstacles.launch.py").is_file()
         )
 
+    def test_map_diff_object_detector_is_installed_with_its_launch_file(self):
+        cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        relative_path = "tools/perception/map_diff_object_detector.py"
+
+        self.assertRegex(
+            cmake_text,
+            r"install\(PROGRAMS\s+" + re.escape(relative_path) + r"\s+"
+            r"DESTINATION\s+lib/\$\{PROJECT_NAME\}\)",
+        )
+        self.assertTrue(os.access(REPO_ROOT / relative_path, os.X_OK))
+        self.assertTrue(
+            (REPO_ROOT / "launch" / "map_diff_object_detector.launch.py").is_file()
+        )
+        # The detector imports its map reader from the injector, installed beside it.
+        self.assertIn("tools/benchmark/dynamic_obstacles.py", cmake_text)
+        package_text = (REPO_ROOT / "package.xml").read_text(encoding="utf-8")
+        # A run-time dependency: <depend> (the localizer also builds against it)
+        # covers it as well as <exec_depend>.
+        self.assertRegex(
+            package_text, r"<(?:exec_)?depend>vision_msgs</(?:exec_)?depend>"
+        )
+
     def test_lidar_localization_mid360_helper_package_is_installed_as_directory(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
 

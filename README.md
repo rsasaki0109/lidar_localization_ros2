@@ -279,6 +279,7 @@ Using it:
 - [Frames](docs/frame_contract.md) and [troubleshooting](docs/troubleshooting.md)
 - [Map alignment](docs/map_alignment.md): map frame and pose offsets
 - [Dynamic obstacles](docs/dynamic_obstacles.md): stress-test your localization with synthetic people and vehicles in your own bag
+- [Moving-object detection](docs/perception.md): detect moving objects by comparing scans with the map at the localizer's pose, and score it against the simulator's people
 
 How it works:
 

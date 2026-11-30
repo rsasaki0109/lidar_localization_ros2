@@ -334,6 +334,13 @@ install(PROGRAMS
   tools/benchmark/dynamic_obstacles.py
   DESTINATION lib/${PROJECT_NAME})
 
+# The map-difference object detector (docs/perception.md): a node that publishes
+# vision_msgs/Detection3DArray. It imports its helpers from dynamic_obstacles.py,
+# installed beside it, and needs vision_msgs 4 (Humble, Jazzy) at run time only.
+install(PROGRAMS
+  tools/perception/map_diff_object_detector.py
+  DESTINATION lib/${PROJECT_NAME})
+
 # Shared pure-Python helper module imported by installed scripts and the
 # runtime global-localization nodes from the same directory.
 install(FILES

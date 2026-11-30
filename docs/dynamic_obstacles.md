@@ -188,8 +188,21 @@ period.
 
 `--label-topic TOPIC` also publishes each scan's obstacle points alone on TOPIC, just
 before the scan. They are the last rows of the output cloud, so a filter downstream can
-be scored point by point against them (as `tools/benchmark/dynamic_object_filter.py
+be scored point by point against them (as `tools/perception/map_diff_object_detector.py
 --labels` does).
+
+`--objects-topic TOPIC` publishes the obstacles themselves as ground truth for an object
+detector: a `vision_msgs/Detection3DArray` per scan (`header.stamp` the scan's,
+`header.frame_id` `--objects-frame`, default `map`, which must be the frame of your
+`--gt` or `--reference-frame` poses), one `Detection3D` for each obstacle that has at
+least `--objects-min-points` (10) of the scan's injected points. `bbox.center` is the
+footprint's centre at half the height, with the obstacle's yaw; `bbox.size` its length,
+width and height (a `--person-shape human` is as tall as its stature); `id` is the
+person's index in the crowd (for the other scenarios, the obstacle's place in the
+scenario's fixed order, which is not stable across their episodes), `class_id` is
+`person`, `car` or `truck`. An empty array is published for every scan that gets no
+obstacle. `--objects-all-topic` publishes every obstacle in range, seen or not. Needs
+`vision_msgs` 4. [perception.md](perception.md) scores a detector against it.
 
 Then compare the localization with and without obstacles:
 

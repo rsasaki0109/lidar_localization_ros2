@@ -184,10 +184,14 @@ class TestRunBenchmark(unittest.TestCase):
             ],
         )
         command = rb.prefilter_command(case, Path("run"), ["--off-map-m", "0.4"])
-        self.assertEqual(command[1], str(rb.TOOL_DIR / "dynamic_object_filter.py"))
+        self.assertEqual(
+            command[1], str(rb.PERCEPTION_DIR / "map_diff_object_detector.py")
+        )
         self.assertEqual(
             command[2:],
             [
+                "--mode",
+                "filter",
                 "--input",
                 "/livox/points_injected",
                 "--output",
@@ -207,6 +211,46 @@ class TestRunBenchmark(unittest.TestCase):
         self.assertIsNone(rb.prefilter_command(case, Path("run"), None))
         case["prefilter"] = []
         self.assertIsNotNone(rb.prefilter_command(case, Path("run"), None))
+
+    def test_a_detector_listens_beside_the_localizer(self):
+        case = {
+            "topics": ["/livox/points", "/livox/imu"],
+            "gt": "gt.txt",
+            "map": "map.ply",
+            "inject": ["--seed=1"],
+        }
+        # The localizer keeps /livox/points; the injector adds labels and objects.
+        injector = rb.injector_command(case, Path("run"), [], perceived=True)
+        self.assertEqual(
+            injector[2:12],
+            [
+                "--input",
+                "/livox/points_raw",
+                "--output",
+                "/livox/points",
+                "--label-topic",
+                "/livox/points_labels",
+                "--objects-topic",
+                "/livox/points_objects_gt",
+                "--gt",
+                "gt.txt",
+            ],
+        )
+        command = rb.detector_command(case, Path("run"), ["--min-track-scans", "7"])
+        self.assertEqual(
+            command[1], str(rb.PERCEPTION_DIR / "map_diff_object_detector.py")
+        )
+        self.assertEqual(command[2:6], ["--mode", "detect", "--input", "/livox/points"])
+        self.assertIn("--reliable", command)
+        self.assertIn("/livox/points_labels", command)
+        self.assertEqual(command[-5:-1], ["--min-track-scans", "7", "--ros-args", "-p"])
+        self.assertEqual(command[-1], "use_sim_time:=true")
+        recorder = rb.perception_recorder_command(case, Path("run"))
+        self.assertIn("/livox/points_objects_gt", recorder)
+        self.assertIn(rb.DETECTIONS_TOPIC, recorder)
+        self.assertIsNone(rb.detector_command(case, Path("run"), None))
+        case["detector"] = []
+        self.assertIsNotNone(rb.detector_command(case, Path("run"), None))
 
     def test_odom_fault_relays_the_renamed_odometry_tf(self):
         case = {"odometry_launch": "pkg odom.launch.py", "odom_fault": ["--at", "5"]}

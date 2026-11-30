@@ -114,6 +114,21 @@ the config generator (`create_lidar_localization_config.py`),
 suites that run with odometry get it; add the flag above to a suite's
 `quickstart_args` to compare with earlier results.
 
+**New: a moving-object detector that uses the localizer's pose, and a joint score of
+localization and perception.** `map_diff_object_detector.py` (`ros2 run`, or
+`ros2 launch lidar_localization_ros2 map_diff_object_detector.launch.py`; needs
+`vision_msgs` 4) compares each scan with the localizer's map at the scan's pose
+(`map -> sensor` from TF, else the odometry prediction), tracks what is off the map and
+publishes the moving objects as a `vision_msgs/Detection3DArray` (`dynamic_objects`, map
+frame, one box per track) and their points (`dynamic_points`); `mode:=filter` also
+republishes the scan without them. It is the prefilter experiment of docs/benchmark.md
+(`dynamic_object_filter.py`), productised and moved to `tools/perception/`. The injector's `--objects-topic` publishes
+the injected people as ground-truth boxes, and `run_benchmark.py --detector ARGS` scores
+the detector next to the localization (object precision and recall, ID switches, centre
+error, latency, point precision and recall, split by whether the localization error is
+under 0.3 m). See [docs/perception.md](docs/perception.md) and the measurement in
+[docs/benchmark.md](docs/benchmark.md#map-difference-object-detection-with-the-localizers-pose-2026-11-30).
+
 **New: the odometry jump release of the seed correction guards, a quickstart default
 with odometry prediction.** The node parameter keeps 0 (off), and so do the config
 generator, `param/mid360_legged.yaml` and `quickstart.launch.py`. Quickstart turns it

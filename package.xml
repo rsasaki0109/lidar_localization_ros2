@@ -59,8 +59,9 @@
   <test_depend>launch</test_depend>
 
   <depend>ndt_omp_ros2</depend>
-  <!-- Detection3DArray of the objects excluded from registration (dynamic_objects_topic).
-       The build degrades gracefully (the option warns and stays off) if it is unavailable. -->
+  <!-- Detection3DArray: the objects excluded from registration (dynamic_objects_topic;
+       the build degrades gracefully, the option warns and stays off, if it is unavailable),
+       map_diff_object_detector.py and the injector's objects topic. -->
   <depend>vision_msgs</depend>
 
   <export>
