@@ -88,6 +88,10 @@ PCLLocalization::PreparedScanCloud PCLLocalization::prepareScanForRegistration(
 {
   PreparedScanCloud prepared_scan;
   latest_continuous_time_deskew_applied_ = false;
+  latest_dynamic_objects_status_ = dynamic_objects_sub_ ? "not_run" : "disabled";
+  latest_dynamic_objects_boxes_ = 0;
+  latest_dynamic_objects_excluded_points_ = 0;
+  latest_dynamic_objects_age_sec_ = std::numeric_limits<double>::quiet_NaN();
   latest_continuous_time_deskew_status_ = use_continuous_time_deskew_ ?
     "continuous_time_deskew_scan_not_prepared" :
     "continuous_time_deskew_disabled";

@@ -123,6 +123,8 @@ void PCLLocalization::initializePubSub()
     std::bind(&PCLLocalization::imuReceived, this, std::placeholders::_1),
     imu_subscription_options);
 
+  initializeDynamicObjectsSubscription();
+
   if (enable_timer_publishing_) {
     pose_publish_callback_group_ =
       create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
@@ -716,11 +718,19 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   }
   const SelectedRegistrationSeed selected_seed =
     selectRegistrationSeed(msg->header.stamp, scan_stamp_sec);
+  // The points of detected objects (dynamic_objects_topic) leave the source of every
+  // attempt and of the local reacquisition; the stale-reset replay above keeps them.
+  const pcl::PointCloud<pcl::PointXYZI>::Ptr registration_cloud = excludeDynamicObjects(
+    tmp_ptr, selected_seed.init_guess, msg->header.stamp, scan_stamp_sec);
+  if (registration_cloud != tmp_ptr) {
+    setRegistrationSourceCloud(registration_cloud);
+  }
   const bool imu_prediction_ready = selected_seed.imu_prediction_ready;
   std::string registration_seed_source =
     lidar_localization::registrationSeedSourceName(selected_seed.source);
   Eigen::Matrix4f init_guess =
-    registration_engine_.refineSeedWithNdtInitializer(tmp_ptr, selected_seed.init_guess);
+    registration_engine_.refineSeedWithNdtInitializer(
+    registration_cloud, selected_seed.init_guess);
   auto pipeline_result = runAlignmentPipelineForScan(
     init_guess,
     selected_seed.imu_retry_guess,
@@ -759,7 +769,7 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   {
     finishLocalReacquisitionConfirmation(false);
     maybeRunLocalReacquisition(
-      tmp_ptr, selected_seed, scan_stamp_sec, state_lock, seed_generation);
+      registration_cloud, selected_seed, scan_stamp_sec, state_lock, seed_generation);
     publishBridgePoseAsRejectedOutput(msg->header.stamp);
     return;
   }
@@ -773,7 +783,7 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   {
     finishLocalReacquisitionConfirmation(false);
     maybeRunLocalReacquisition(
-      tmp_ptr, selected_seed, scan_stamp_sec, state_lock, seed_generation);
+      registration_cloud, selected_seed, scan_stamp_sec, state_lock, seed_generation);
     publishBridgePoseAsRejectedOutput(msg->header.stamp);
     return;
   }

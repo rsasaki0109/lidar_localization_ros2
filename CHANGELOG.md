@@ -2,6 +2,36 @@
 
 ## Unreleased
 
+**New: exclude detected objects from registration (`dynamic_objects_topic`, off by
+default).** Given a `vision_msgs/Detection3DArray` topic (stamped with the scan the
+detections came from; boxes in the map frame or any frame with TF), the node leaves
+the scan points inside the boxes, grown by `dynamic_objects_margin_m` (0.3), out of
+every alignment attempt of a scan, the NDT initializer and the local reacquisition,
+after deskew and the voxel filter and before the map-distance prefilter. Boxes in the
+map frame are moved into the scan by the scan's seed; other frames go through TF (from
+the detection's stamp to the scan's, across the odometry frame). A scan uses the array
+stamped nearest to it within `dynamic_objects_max_age_sec` (0.5); detections scored
+below `dynamic_objects_min_score` (0) are dropped; a scan that would lose more than
+`dynamic_objects_max_excluded_ratio` (0.5) of its points, or keep fewer than
+`min_registration_points`, is aligned whole. The subscription has its own callback
+group. `/alignment_status` gains `dynamic_objects_status`, `dynamic_objects_boxes`,
+`dynamic_objects_excluded_points` and `dynamic_objects_age_sec` (also kept by
+`tools/benchmark/record_pose.py`); `quickstart.py` and
+`create_lidar_localization_config.py` gain `--dynamic-objects-topic`. The box test is a
+header without ROS types (`dynamic_object_exclusion.hpp`, unit-tested). The package now
+depends on `vision_msgs` (Foxy's 2.x message layout is handled at compile time;
+built and tested on Jazzy only here); a build without it still works and the
+node warns that the topic is ignored. Measured on the Koide crowd (150 people, 32% of
+the points) with an oracle built from the simulator's obstacle points: perfect boxes
+took every run to the clean runs' median (0.08-0.10 m against 0.14-0.15 m, p95
+0.30-1.41 m against 0.67-4.6 m, 7 runs each); degraded ones (30% missed, 0.3 m noise,
+0.1 s late, in the map frame) gave about half of that, and one of their runs was lost by
+a wrong reinitialization in the stretch every arm rejects. The crowd seeds 4 and 5 lost
+in the tilt-guard runs tracked here with and without the exclusion (2 runs each), so
+whether it prevents that loss is not shown. Quickstart defaults are unchanged
+([benchmark](docs/benchmark.md#excluding-detected-objects-from-registration-2026-11-30),
+[how](docs/dynamic_obstacles.md#excluding-detected-objects)).
+
 **Upgrading / behaviour change for anyone running `quickstart.py` with an odometry
 TF:** with odometry prediction on (discovered or `--odom-tf-prediction`), quickstart
 now also sets `seed_correction_guard_tilt_deg: 5.0`, under every profile

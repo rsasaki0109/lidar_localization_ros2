@@ -221,6 +221,28 @@ void PCLLocalization::initializeParameters()
   }
   map_distance_filter_params_.warmup_accepts =
     std::max(0, map_distance_filter_params_.warmup_accepts);
+  get_parameter("dynamic_objects_topic", dynamic_objects_topic_);
+  get_parameter("dynamic_objects_margin_m", dynamic_objects_params_.margin_m);
+  get_parameter("dynamic_objects_max_age_sec", dynamic_objects_max_age_sec_);
+  get_parameter("dynamic_objects_min_score", dynamic_objects_min_score_);
+  get_parameter(
+    "dynamic_objects_max_excluded_ratio", dynamic_objects_params_.max_excluded_ratio);
+  if (!(dynamic_objects_params_.margin_m >= 0.0) ||
+    !std::isfinite(dynamic_objects_params_.margin_m) ||
+    !(dynamic_objects_max_age_sec_ > 0.0) ||
+    !std::isfinite(dynamic_objects_min_score_) ||
+    !(dynamic_objects_params_.max_excluded_ratio >= 0.0 &&
+    dynamic_objects_params_.max_excluded_ratio <= 1.0))
+  {
+    if (!dynamic_objects_topic_.empty()) {
+      RCLCPP_WARN(
+        get_logger(),
+        "dynamic_objects_margin_m must be at least 0, dynamic_objects_max_age_sec above 0, "
+        "dynamic_objects_min_score finite and dynamic_objects_max_excluded_ratio in [0, 1]: "
+        "detected objects are not excluded");
+    }
+    dynamic_objects_topic_.clear();
+  }
   get_parameter("ndt_max_iterations", ndt_max_iterations_);
   get_parameter("gicp_corr_randomness", gicp_corr_randomness_);
   get_parameter("gicp_max_correspondence_distance", gicp_max_correspondence_distance_);

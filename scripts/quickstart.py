@@ -579,6 +579,16 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ),
     )
     tuning.add_argument(
+        "--dynamic-objects-topic",
+        default="",
+        help=advanced(
+            "leave the scan points inside the boxes of the detected objects on this "
+            "vision_msgs/Detection3DArray topic (a detector or tracker, boxes in the "
+            "map frame or any frame with TF) out of the registration "
+            "(empty: off; docs/dynamic_obstacles.md)"
+        ),
+    )
+    tuning.add_argument(
         "--trusted-global-start-std-m",
         type=float,
         default=0.0,
@@ -832,6 +842,8 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
         )
     if args.map_distance_filter_m > 0.0:
         argv.extend(["--map-distance-filter-m", str(args.map_distance_filter_m)])
+    if args.dynamic_objects_topic:
+        argv.extend(["--dynamic-objects-topic", args.dynamic_objects_topic])
     if args.seed_correction_agreement_release_scans > 0:
         argv.extend(
             [

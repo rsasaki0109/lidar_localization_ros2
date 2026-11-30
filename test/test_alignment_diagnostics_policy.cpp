@@ -149,9 +149,12 @@ void test_build_alignment_diagnostic_values_order_and_strings()
   input.map_distance_filter_status = "applied";
   input.map_distance_filter_m = 1.25;
   input.map_distance_filter_kept_ratio = 0.75;
+  input.dynamic_objects_status = "applied";
+  input.dynamic_objects_boxes = 7;
+  input.dynamic_objects_excluded_points = 321;
 
   const auto values = ll::buildAlignmentDiagnosticValues(input);
-  assert(values.size() == 111);
+  assert(values.size() == 115);
   assert(values[0].first == "registration_method");
   assert(values[0].second == "NDT");
   assert(values[1].first == "has_converged");
@@ -293,6 +296,11 @@ void test_build_alignment_diagnostic_values_order_and_strings()
   assert(values[109].first == "map_distance_filter_kept_ratio");
   assert(values[109].second.find("0.750") == 0);
   assert(values[110].first == "map_distance_filter_time_sec" && values[110].second == "nan");
+  assert(values[111].first == "dynamic_objects_status" && values[111].second == "applied");
+  assert(values[112].first == "dynamic_objects_boxes" && values[112].second == "7");
+  assert(values[113].first == "dynamic_objects_excluded_points");
+  assert(values[113].second == "321");
+  assert(values[114].first == "dynamic_objects_age_sec" && values[114].second == "nan");
 }
 
 int main()

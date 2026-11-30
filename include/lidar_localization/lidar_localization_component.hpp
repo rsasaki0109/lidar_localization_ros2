@@ -73,6 +73,7 @@
 #include "lidar_localization/imu_pose_history_deskew.hpp"
 #include "lidar_localization/localizability_policy.hpp"
 #include "lidar_localization/diagnostic_ndt_omp.hpp"
+#include "lidar_localization/dynamic_object_exclusion.hpp"
 #include "lidar_localization/alignment_retry_policy.hpp"
 #include "lidar_localization/alignment_pipeline_policy.hpp"
 #include "lidar_localization/alignment_status_policy.hpp"
@@ -506,6 +507,29 @@ public:
   lidar_localization::MapDistanceFilterDecision map_distance_filter_decision_;
   pcl::PointCloud<pcl::PointXYZI>::Ptr registration_full_source_;
   bool registration_source_filtered_{false};
+  // Detected dynamic objects (dynamic_object_exclusion.hpp): the boxes of the last
+  // Detection3DArray messages on dynamic_objects_topic, kept by their own callback
+  // group under dynamic_objects_mutex_ (taken after the state lock, never the other
+  // way), and what this scan's exclusion did, for /alignment_status.
+  struct DynamicObjectDetections
+  {
+    double stamp_sec{0.0};
+    builtin_interfaces::msg::Time stamp;
+    std::string frame_id;
+    std::vector<lidar_localization::ExclusionBox> boxes;
+  };
+  std::string dynamic_objects_topic_;
+  lidar_localization::DynamicObjectExclusionParams dynamic_objects_params_;
+  double dynamic_objects_max_age_sec_{0.5};
+  double dynamic_objects_min_score_{0.0};
+  rclcpp::SubscriptionBase::SharedPtr dynamic_objects_sub_;
+  rclcpp::CallbackGroup::SharedPtr dynamic_objects_callback_group_;
+  std::mutex dynamic_objects_mutex_;
+  std::deque<DynamicObjectDetections> dynamic_objects_history_;
+  std::string latest_dynamic_objects_status_{"disabled"};
+  std::size_t latest_dynamic_objects_boxes_{0};
+  std::size_t latest_dynamic_objects_excluded_points_{0};
+  double latest_dynamic_objects_age_sec_{std::numeric_limits<double>::quiet_NaN()};
   int ndt_max_iterations_;
 
   double pose_publish_frequency_;
@@ -596,6 +620,16 @@ public:
   void broadcastTransform(const geometry_msgs::msg::TransformStamped & transform);
   void applyMapDistanceFilter(
     lidar_localization::AlignmentAttempt & attempt, bool filter_by_map_distance);
+  void initializeDynamicObjectsSubscription();
+  void storeDynamicObjects(DynamicObjectDetections detections);
+  // CLOUD without the points inside the detected objects for the scan at
+  // SCAN_STAMP_SEC (boxes in the map frame moved by SEED, the map -> base pose the scan
+  // is about to be aligned from), or CLOUD itself.
+  pcl::PointCloud<pcl::PointXYZI>::Ptr excludeDynamicObjects(
+    const pcl::PointCloud<pcl::PointXYZI>::Ptr & cloud,
+    const Eigen::Matrix4f & seed,
+    const builtin_interfaces::msg::Time & stamp,
+    double scan_stamp_sec);
   // With FILTER_BY_MAP_DISTANCE (the primary attempt of a scan), the source is the
   // scan's points near the map at the guess when map_distance_filter_decision_ says
   // so; otherwise the whole scan.

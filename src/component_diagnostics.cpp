@@ -281,6 +281,10 @@ PCLLocalization::prepareAlignmentDiagnosticValuesInput(
   diagnostic_input.map_distance_filter_m = status_map_distance_filter_m_;
   diagnostic_input.map_distance_filter_kept_ratio = status_map_distance_filter_kept_ratio_;
   diagnostic_input.map_distance_filter_time_sec = status_map_distance_filter_time_sec_;
+  diagnostic_input.dynamic_objects_status = latest_dynamic_objects_status_;
+  diagnostic_input.dynamic_objects_boxes = latest_dynamic_objects_boxes_;
+  diagnostic_input.dynamic_objects_excluded_points = latest_dynamic_objects_excluded_points_;
+  diagnostic_input.dynamic_objects_age_sec = latest_dynamic_objects_age_sec_;
   if (use_imu_preintegration_) {
     std::lock_guard<std::mutex> lock(imu_preintegration_mutex_);
     if (imu_smoother_.isInitialized()) {

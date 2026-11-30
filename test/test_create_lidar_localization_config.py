@@ -218,6 +218,15 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
             config_tool.make_params(args(seed_correction_tilt_deg=5.0))[key], 0.0
         )
 
+    def test_dynamic_objects_topic_is_opt_in(self):
+        self.assertEqual(config_tool.make_params(args())["dynamic_objects_topic"], "")
+        self.assertEqual(
+            config_tool.make_params(args(dynamic_objects_topic="/objects"))[
+                "dynamic_objects_topic"
+            ],
+            "/objects",
+        )
+
     def test_map_distance_filter_is_opt_in(self):
         self.assertEqual(config_tool.make_params(args())["map_distance_filter_m"], 0.0)
         self.assertEqual(

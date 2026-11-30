@@ -59,6 +59,9 @@
   <test_depend>launch</test_depend>
 
   <depend>ndt_omp_ros2</depend>
+  <!-- Detection3DArray of the objects excluded from registration (dynamic_objects_topic).
+       The build degrades gracefully (the option warns and stays off) if it is unavailable. -->
+  <depend>vision_msgs</depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -45,6 +45,10 @@ ALIGNMENT_KEYS = (
     "map_distance_filter_status",
     "map_distance_filter_kept_ratio",
     "map_distance_filter_time_sec",
+    "dynamic_objects_status",
+    "dynamic_objects_boxes",
+    "dynamic_objects_excluded_points",
+    "dynamic_objects_age_sec",
 )
 
 

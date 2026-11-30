@@ -393,6 +393,17 @@ What it does not do:
 - **The NDT_OMP and GICP_OMP backends only.** small_gicp has no target search tree to
   filter with (`no_target_tree`).
 
+**When a detector already finds them: exclude its boxes.** With
+`dynamic_objects_topic` set to a `vision_msgs/Detection3DArray` topic, the scan points
+inside the boxes (grown by `dynamic_objects_margin_m`, default 0.3) are left out of the
+registration, for every backend, before the map-distance prefilter
+([how](dynamic_obstacles.md#excluding-detected-objects)). Detections further than
+`dynamic_objects_max_age_sec` (0.5) from the scan are ignored, and a scan that would
+lose more than `dynamic_objects_max_excluded_ratio` (0.5) of its points is aligned whole.
+`/alignment_status` reports `dynamic_objects_status`, `dynamic_objects_boxes`,
+`dynamic_objects_excluded_points` and `dynamic_objects_age_sec`. It is off by default
+([measured](benchmark.md#excluding-detected-objects-from-registration-2026-11-30)).
+
 ## Symptom: Tracking Is Lost on a Fast Turn With Twist Prediction
 
 With `use_twist_prediction`, the seed moves the last pose by the twist's linear

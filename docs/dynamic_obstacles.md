@@ -233,6 +233,59 @@ RKO-LIO odometry, quickstart with its defaults, Jazzy on 4 vCPUs at 1x. Measured
   ([benchmark](benchmark.md#go2-jeplo-quickstart-with-rko-lio-odometry-eil_box-on-the-eil_mix-map)).
   Give the localizer time to start with `--active`, unless startup is what you test.
 
+## Excluding detected objects
+
+If a perception stack already finds the people and vehicles (a detector, a tracker, a
+map-difference detector), the localizer can leave their points out of the registration.
+Publish them as `vision_msgs/msg/Detection3DArray` and point the node at the topic:
+
+```yaml
+dynamic_objects_topic: dynamic_objects   # "" (the default): off
+dynamic_objects_margin_m: 0.3            # every box grows this much on each side
+dynamic_objects_max_age_sec: 0.5         # detections further from the scan in time are ignored
+dynamic_objects_min_score: 0.0           # detections scored below are ignored
+dynamic_objects_max_excluded_ratio: 0.5  # a scan that would lose more is aligned whole
+```
+
+or `quickstart.py ... --dynamic-objects-topic /dynamic_objects`.
+
+- **The message.** `header.stamp` is the stamp of the scan the detections were made
+  from, `header.frame_id` any frame with TF (normally `map`). Each `Detection3D` gives
+  an oriented box: `bbox.center` (position and orientation, usually a yaw) and
+  `bbox.size` (full extents). With `dynamic_objects_min_score` above 0, a detection
+  whose best `results[].hypothesis.score` is below it is dropped (one without results
+  is kept).
+- **Which detections a scan uses.** The array stamped nearest to the scan, within
+  `dynamic_objects_max_age_sec` either way; the last 20 arrays are kept, so a detector
+  a scan or two behind still matches.
+- **Where the boxes go.** Boxes in the map frame (`global_frame_id`) are moved into the
+  scan by the seed the scan is about to be aligned from (the predicted `map -> base`
+  pose). A box is then only as well placed as the prediction: a seed 1 m off puts the
+  box 1 m off the object, which the margin has to cover. Boxes in any other frame (the
+  sensor's, `odom`) go through TF, from the detection's stamp to the scan's across
+  `odom_frame_id` when the odometry seeds the scan, so a detection made in the sensor
+  frame one scan earlier still lands on the object (up to its own motion).
+- **Where it runs.** After the scan is cropped, deskewed and voxel-filtered, before the
+  NDT initializer and every alignment attempt of the scan (retries from other seeds
+  and the local reacquisition use the same reduced scan), and before the map-distance
+  prefilter, which then works on what is left. The stale-reset replay keeps whole scans.
+  Global localization does not use it.
+- **The cap.** A scan that would lose more than `dynamic_objects_max_excluded_ratio` of
+  its points, or keep fewer than `min_registration_points`, is aligned whole
+  (`too_many_excluded`): a detector that boxes a wall, or boxes at a wrong pose, must not
+  starve the alignment.
+- **Status.** `/alignment_status` reports `dynamic_objects_status` (`applied`,
+  `nothing_inside`, `no_boxes`, `no_detections`, `stale`, `no_transform`,
+  `too_many_excluded`, `not_run`, `disabled`), `dynamic_objects_boxes`,
+  `dynamic_objects_excluded_points` (removed when `applied`) and
+  `dynamic_objects_age_sec` (scan stamp minus the detection's).
+- **Builds without vision_msgs.** The package depends on `vision_msgs`; a build without
+  it still works, and the node warns that the topic is ignored.
+
+What it did on the Koide crowd with perfect and with degraded detections (drawn from the
+simulator's own obstacle points) is in
+[benchmark.md](benchmark.md#excluding-detected-objects-from-registration-2026-11-30).
+
 ## Limitations
 
 - **Boxes only.** Obstacles are boxes or bodies made of boxes, with no material or
