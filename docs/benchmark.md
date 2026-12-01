@@ -2402,6 +2402,14 @@ RKO-LIO, quickstart defaults, the crowd of [the injector](dynamic_obstacles.md))
 does not, in a way these runs can see**. This section is what was measured, and the one
 change it leaves in the repository, which is opt-in.
 
+**Caveat: these runs played the unscaled bag.** The machine's `KOIDE_ROOT` pointed
+`sequences/outdoor_hard_02b` at the download as is, whose IMU acceleration is in g, not at
+the scaled bag that [the Koide replay](koide-online-replay.md) prescribes. The scans, their
+stamps and gaps, and the CPU and TF timing below do not depend on the IMU scale. The
+accuracy table and the seed 1 spread do: with the IMU in g RKO-LIO's own attitude can go
+off, which is what made the first check run lose track. Do not compare those numbers with
+the other sections.
+
 **What the search is.** `global_localization_node` answered queries of 3-8 s (mean 3.6 s;
 `g2_candidate_source:=bbs`, 8 candidates scored by `g2_ndt_score` on one thread:
 `ndt_num_threads` 1, and the 2D search has no OpenMP). Per-thread CPU of the node
@@ -2467,8 +2475,9 @@ the localizer's time matters more than the search's (the Go2 class of
 [low-resource](#low-resource-budget-go2-mid-360) budgets) it is the first thing to try; it
 was not measured there.
 
-**Localizer accuracy** (median / p95 / max xy in m, one run per cell; `main`'s seed 1
-varied between runs: medians of 1.63, 0.18 and 2.81 m in three):
+**Localizer accuracy** (median / p95 / max xy in m, one run per cell, on the unscaled
+bag, see the caveat above; `main`'s seed 1 varied between runs: medians of 1.63, 0.18 and
+2.81 m in three):
 
 | run | `main` | search at nice 19 |
 |---|---|---|
@@ -2478,7 +2487,8 @@ varied between runs: medians of 1.63, 0.18 and 2.81 m in three):
 | clean | 0.09 / 0.43 / 1.45 | 0.08 / 0.36 / 1.45 |
 
 **The first check run.** The seed 1 run that gave a median of 10.9 m and `Odometry
-stalled (registration loop over 10 s)` is not explained by G2 here. Of 14 later runs, 3
+stalled (registration loop over 10 s)` is not explained by G2 here; it too played the
+unscaled bag. Of 14 later runs, 3
 (all with the crowd, `main` or nice 19) also ended with a worst RKO-LIO `ROS Registration
 Loop` of 14 s (the others 3.4-5.9 s), and the odom TF of those runs has no stamp gap
 over 2.1 s; the profile has no time for the loop, so it is not tied to a query. The
