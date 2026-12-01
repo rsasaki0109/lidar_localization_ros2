@@ -247,7 +247,12 @@ end blinded while the sensor is covered) cannot vouch for motion across the gap,
 robot carried meanwhile keeps a pose that is metres off. For
 `odometry_confirmation_window_sec` after such a dropout, the supervisor:
 
-- accepts a single gated answer without odometry confirmation;
+- accepts a single gated answer without odometry confirmation, if the gaps can explain
+  how far it is: from the bridged pose before the first gap, at most
+  `odometry_dropout_max_speed_mps` (5 m/s) over each gap plus the bridged motion between
+  and after the gaps, plus 2 m. A farther answer needs a second one, as without a
+  dropout (`... but the answer is N m from the bridged pose before the gap ...; waiting
+  for a second G2 answer`). 0 removes the bound;
 - queries G2 on its own once scans have failed for `query_after_odometry_dropout_sec`
   (5 s; 0 disables). The localizer's own request needs 30 s without an accepted scan,
   and one accepted scan at the wrong pose restarts that wait. If this episode gives
@@ -258,7 +263,10 @@ raised the share of time within 3 m after the first carry from 0.11-0.34 to 0.57
 with every reset within 2 m.
 
 The same waiver let one answer reset the pose 128 m away on an `outdoor_hard_02b`
-benchmark run, after RKO-LIO dropped frames for a few seconds. An experimental opt-in,
+benchmark run, after RKO-LIO dropped frames for a few seconds, and on a crowd run of
+2026-11-30 one answer 63 m off, 18 s after a 3.7 s stall of RKO-LIO; the bound above stops
+both kinds
+([benchmark](benchmark.md#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)). An experimental opt-in,
 `--supervisor-odometry-confirmation-mode segment_defer`
 (`odometry_confirmation_mode` on the node), replaces the waiver:
 

@@ -45,3 +45,14 @@ def test_no_variant_changes_behavior_without_external_odometry():
     for _, function in dc.VARIANTS.values():
         result = dc.simulate(function, fixture, dc.Params())
         assert result["trace"] == ["30:reset:no_bridged_pose"]
+
+
+def test_reach_bound_keeps_every_baseline_pass_and_stops_the_02b_resets():
+    results = dc.run()["variants"]
+    baseline = results["window_waiver"]["fixtures"]
+    bounded = results["window_waiver_reach_bound"]["fixtures"]
+    for name, outcome in baseline.items():
+        if outcome["pass"]:
+            assert bounded[name] == outcome, name
+    assert bounded["hard02b_crowd_wrong_answer_after_g2_stall"]["pass"]
+    assert bounded["hard02b_wrong_answer_after_short_dropout"]["pass"]

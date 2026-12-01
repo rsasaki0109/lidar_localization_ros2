@@ -70,7 +70,8 @@ Measured 2026-10-06 on `main` (Jazzy, replay at 1x, three runs per case unless n
 The kidnap cases are far off while the sensor is carried, until recovery. In one
 outdoor_hard_02b run the RKO-LIO odometry dropped scans with too few ICP keypoints;
 the recovery supervisor then reset on a single unconfirmed answer 128 m away
-(the confirmation is waived while odometry is out).
+(the confirmation is waived while odometry is out; since 2026-11-30 only for an answer
+the gap can explain, [below](#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)).
 
 How `/alignment_status` tracked the error on the Koide runs (two per case, with #201):
 
@@ -2249,10 +2250,12 @@ What the numbers say:
 - **(†) C seed 3 was lost by the recovery, not by the exclusion.** Its pose was within
   1.3 m until 265 s. From 165 s to the end of the bag every arm rejects most scans
   (`fitness_score_over_threshold_rejected`, 76-85% of them in the three seed-3 runs;
-  the odometry carries the pose). In that run only, the reinitialization supervisor took
-  the long failure for an odometry dropout, did not wait for a second G2 answer, and
-  reset to a candidate 28 m away, motion-compensated across 7.2 s at 8.6 m/s. Global
-  localization does not use the exclusion. The re-run tracked (0.11 / 0.43 / 1.46).
+  the odometry carries the pose). In that run only, RKO-LIO stalled for 3.7 s while G2
+  searched, so the reinitialization supervisor did not wait for a second G2 answer, and
+  reset onto an answer 63 m off, motion-compensated across 7.2 s at 8.6 m/s; the error
+  reached 28 m at 270 s. Global localization does not use the exclusion. The re-run
+  tracked (0.11 / 0.43 / 1.46). Analysed and fixed
+  [below](#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30).
 
 **Limits.**
 
@@ -2271,6 +2274,123 @@ What the numbers say:
 
 So it stays opt-in. It pays where a detector already runs; it is not a reason to add
 one for localization alone, and the quickstart defaults are unchanged.
+
+### A reinitialization reset to a candidate 28 m away (2026-11-30)
+
+The lost C seed-3 run above ([excluding detected objects](#excluding-detected-objects-from-registration-2026-11-30))
+was lost by the reinitialization supervisor (`reinitialization_supervisor_node.py`), not
+by the localizer. From its log (bag seconds; the bag starts at 1694534018.26):
+
+| time | what happened |
+|---|---|
+| 165-254 s | 76-85% of the scans rejected on fitness; RKO-LIO's odometry carries the pose, 0.1 m from the ground truth at 254 s |
+| 220, 232, 243 s | G2 answers 1-3 of the episode, each withheld as aliased (top fitness 3.98, 17.1, 11.8) |
+| 231.7-236.8 s | G2 searches for 5.1 s; RKO-LIO's odom TF stops from 232.6 to 236.3 s (`odom -> livox_frame lookup failed ... latest data at 1694534250.60`, `odometry seed gap of 3.70 s`) |
+| 254.0 s | the scan of answer 4: top (-42.9, -74.4, 90 deg), score 0.33, fitness 4.05 (the best candidate more than 5 m away: 11.3, so it passes the aliasing gate), 63 m from the ground truth (-105.8, -79.1) and 52 deg off in yaw |
+| 262 s | `odometry dropped out within 120 s; not waiting for a second G2 answer`, then `published /initialpose reset to (-103.61, -86.65, ...) (motion-compensated from -42.90, -74.36; sim fix-to-fix 8.60m/s, staleness 7.20s)` |
+| 262-300 s | the error grows from 17.6 m (262 s) to 28 m (270 s) and 64 m (max) |
+
+Three things lined up:
+
+- **The dropout was real, but short and self-inflicted.** The supervisor calls any odom TF
+  gap over `odometry_max_gap_sec` (2 s) in the last 120 s a dropout, and then waives
+  the second, agreeing G2 answer it otherwise waits for. The odometry kept publishing
+  for 18 s after the gap, and before it; it stopped for 3.7 s while G2's query ran
+  (BBS and NDT scoring for 5.1 s on 4 vCPUs, beside a localizer rejecting scans). In
+  the no-op control run (`ctl_empty`) the waiver fired the same way, in a 2.3 s gap
+  during a 4.6 s query, and its answers were withheld as aliased.
+- **The waiver is for a different case.** It came with `outdoor_kidnap_b` (sensor
+  covered 14-34 s and carried; [quickstart](quickstart.md)), where the bridged pose
+  is off by the carried distance and one gated answer must be enough. It was not
+  bounded by that distance: after a 3.7 s gap it accepted an answer 83 m from the
+  bridged pose before the gap, as it accepted one 128 m away on a clean
+  `outdoor_hard_02b` run before ([results](#results)).
+- **The compensation counted the motion twice, at a velocity from wrong answers.**
+  The fix-to-fix velocity paired the top of answer 3 (54.9, -54.6), withheld as
+  aliased, with answer 4's, 100 m apart in 11.6 s: 8.6 m/s, below the 30 m/s limit.
+  The reset is stamped with its scan (254.0 s), and the localizer anchors `map -> odom`
+  there through the odom TF, so the odometry moves it on to the present; moving it 7.2 s
+  ahead as well pushed it on twice (13 m of odometry after the reset, at 262 s). By
+  chance the compensated x landed 0.6 m from the truth; y was 20 m off and yaw 52 deg.
+
+**The fix** (supervisor only):
+
+- The waiver releases an answer only within reach of the bridged pose before the first
+  gap in the window: `odometry_dropout_max_speed_mps` (5 m/s, twice the fastest carry
+  in the `outdoor_kidnap` ground truth) over each gap, plus the length of the bridged
+  motion between and after the gaps (a yaw missed in a gap turns it, but keeps its
+  length), plus 2 m. A farther answer goes through the ordinary confirmation. Here:
+  2 + 5 x 5.3 s (bridged poses at 232.0 and 237.2 s) + 23.4 m = 52 m, against 83 m.
+  It is a triangle inequality, so it never withholds an answer the gaps could explain
+  at that speed; without bridged poses at the gap's edges, an open gap or a speed of 0,
+  the waiver is unchanged.
+- With an odom bridge pose at the answer's scan stamp, the seed motion compensation is
+  skipped: the localizer carries the reset from that stamp by odometry. Without
+  odometry nothing changes.
+
+**Replay of the logged inputs.** The supervisor's inputs from the run (G2 answers 1-4
+with all candidates, the odom TF gap, and the published pose as the bridged pose) fed
+through `_on_query_response` and `_compensate_seed` of the real node
+(`test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide`):
+
+| | answer 4 | the reset it would publish |
+|---|---|---|
+| `main` (e883ea6) | released, score 0.33 | (-103.61, -86.65), "sim fix-to-fix 8.60m/s, staleness 7.20s": the logged reset |
+| fix | withheld (83 m > 52 m), waits for a second answer | none; if released, (-42.9, -74.36) uncompensated |
+
+In the synthetic comparison of
+[experiments/odometry_dropout_confirmation](../experiments/odometry_dropout_confirmation/README.md#a-reach-bound-on-the-waiver-2026-11-30)
+(a fixture of this timeline added) the bounded waiver passes 8 of 11 fixtures against 6:
+the same outcome and recovery time on every fixture the old waiver passed (the covered
+carry, answers during the cover, intermittent odometry, odometry lost for good, no
+odometry), and both 02b fixtures with a wrong answer after a gap.
+
+**Live, with the fix** (Koide `outdoor_hard_02b`, RKO-LIO, quickstart defaults,
+4 vCPUs; median / p95 / max xy in m):
+
+| run | result | supervisor |
+|---|---|---|
+| C seed 3 (pedestrians, degraded exclusion; the lost configuration), 2 runs | 0.11 / 0.42 / 2.50; 0.11 / 0.46 / 1.46 | 5 queries each, all withheld as aliased; no reset |
+| clean, 2 runs | 0.09 / 0.38 / 1.45; 0.09 / 0.38 / 1.45 | 6 queries each, withheld; no reset |
+| pedestrians seed 1, 2 | 0.17 / 0.83 / 1.45; 0.14 / 0.85 / 1.45 | 4 and 6 queries, withheld; no reset |
+| pedestrians seed 3, 2 runs | 1.38 / 7.54 / 7.80 **lost**; 3.61 / 20.05 / 22.63 **lost** (‡) | 7 and 6 queries, withheld; gave up; no reset |
+| control: pedestrians seed 3 with `main`'s supervisor, 2 runs | 0.14 / 0.54 / 1.45; 0.14 / 0.82 / 1.46 | 5 queries each, withheld; no reset |
+
+(‡) Lost by the localizer, before the supervisor did anything. A heading error from the
+swing (-6 and -21 deg at 130 s, then -3 and -8 deg) carried the pose up to 7.8 m and
+22.6 m;
+the supervisor's first action (arming a query) came at 203 and 222 s, and it never
+published a pose. Until then its code path is the same as `main`'s (the changed code
+runs only on a G2 answer after a dropout, and on a reset), so the two lost runs against
+two tracked `main` runs are the run-to-run variation of the crowd heading loss that the
+tilt guard does not hold ([above](#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)),
+not the change. The control swapped only the supervisor script, in the same build.
+
+The waiver did not fire in any of these runs; it fired in 2 of the 21 runs
+of the exclusion measurement, so whether a live run reaches the changed code is chance.
+The live runs show only that nothing else moved.
+
+**Can it happen without people?** Yes. It needs an odom TF gap over 2 s, scans failing
+long enough to query G2, and a wrong answer that passes the score and aliasing gates.
+RKO-LIO gaps happen on clean runs on this machine (the waiver fired in 2 of 3
+`window_waiver` runs of the 2026-10-11 replay, and in the clean control above), and a
+clean `outdoor_hard_02b` run of 2026-10-06 reset 128 m away this way ([results](#results)).
+People make the third condition likelier: more rejected scans, more queries, weaker
+answers.
+
+**Limits.**
+
+- Not run: `outdoor_kidnap_b` (not on this machine), the case the waiver exists for. The
+  bound passes the synthetic covered-carry fixtures and the existing unit case (46 m
+  after a 20 s gap); a carry faster than 5 m/s, or a pose already off before the gap,
+  now needs a second answer, one query cycle later.
+- Not run: the Boreas 10 s stop with the recovery nodes (`soak_replay.py --companion`)
+  and the localizer stalls of `run_koide_public_bag.py --stall`. The first has no
+  odometry, so neither change applies there; the second runs no supervisor.
+- Still open: an answer from a scan inside the gap (no bridged pose, released as before),
+  and aliases close enough to be reachable.
+- The speed is platform-specific: a vehicle above 5 m/s through a gap waits for a
+  second answer.
 
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 

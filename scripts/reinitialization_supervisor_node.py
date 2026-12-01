@@ -139,6 +139,12 @@ class ReinitializationSupervisorNode(Node):
         # gated answer to recover, as before confirmation existed.
         self.declare_parameter("odom_frame_id", "odom")
         self.declare_parameter("odometry_max_gap_sec", 2.0)
+        # The waiver covers only the motion the odometry missed: an answer farther
+        # from the bridged pose before the gaps than these many m/s over the gaps
+        # (plus the bridged motion between and after them) still needs a second
+        # answer. 0 waives without a bound, as before. A sensor carried while
+        # covered (Koide outdoor_kidnap) moved at up to 2.5 m/s.
+        self.declare_parameter("odometry_dropout_max_speed_mps", 5.0)
         # After such a dropout the bridged pose may be far off while the localizer
         # keeps rejecting scans; its own request needs 30 s without an accepted scan,
         # and one lucky accept restarts that. Query once scans have failed this long.
@@ -251,6 +257,9 @@ class ReinitializationSupervisorNode(Node):
             self.get_parameter("odometry_max_gap_sec").value
         )
         self._odometry_stamps = deque()
+        self.odometry_dropout_max_speed_mps = float(
+            self.get_parameter("odometry_dropout_max_speed_mps").value
+        )
         self.query_after_odometry_dropout_sec = float(
             self.get_parameter("query_after_odometry_dropout_sec").value
         )
@@ -1092,6 +1101,77 @@ class ReinitializationSupervisorNode(Node):
             for earlier, later in zip(stamps, stamps[1:])
         )
 
+    def _dropout_reach(self, stamp_sec, bridged):
+        """Where an answer can be if the odometry gaps are all that went wrong.
+
+        Returns (x, y, reach_m): the bridged position before the first gap in the
+        window, and how far from it the answer may lie. The odometry missed at
+        most odometry_dropout_max_speed_mps over each gap; between and after the
+        gaps it measured the motion, though maybe turned by a yaw it missed,
+        which keeps the length of each stretch. None means no bound: the bound is
+        off, or a gap is open or has no bridged pose at its edges.
+        """
+        speed = self.odometry_dropout_max_speed_mps
+        if speed <= 0.0 or bridged is None:
+            return None
+        start = stamp_sec - self.odometry_confirmation_window_sec
+        stamps = sorted(s for s in self._odometry_stamps if start <= s <= stamp_sec)
+        if not stamps or stamp_sec - stamps[-1] > self.odometry_max_gap_sec:
+            return None
+        gaps = [
+            (earlier, later)
+            for earlier, later in zip(stamps, stamps[1:])
+            if later - earlier > self.odometry_max_gap_sec
+        ]
+        if not gaps:
+            return None
+        history = sorted(self._odom_bridge_history)
+        origin = None
+        previous = None
+        reach = self.registration_params.global_consensus_translation_m
+        for gap_start, gap_end in gaps:
+            before = next(
+                (
+                    e
+                    for e in reversed(history)
+                    if gap_start - self.odometry_max_gap_sec <= e[0] <= gap_start
+                ),
+                None,
+            )
+            after = next(
+                (
+                    e
+                    for e in history
+                    if gap_end <= e[0] <= gap_end + self.odometry_max_gap_sec
+                ),
+                None,
+            )
+            if before is None or after is None:
+                return None
+            if origin is None:
+                origin = before
+            else:
+                reach += math.hypot(before[1] - previous[1], before[2] - previous[2])
+            reach += speed * (after[0] - before[0])
+            previous = after
+        reach += math.hypot(bridged[1] - previous[1], bridged[2] - previous[2])
+        return origin[1], origin[2], reach
+
+    def _reset_carried_by_odometry(self) -> bool:
+        """The localizer anchors the reset at its scan stamp and moves it by odometry.
+
+        A reset is stamped with its query's scan. With an odom bridge pose at that
+        stamp, the localizer composes map -> odom there, so the odometry already
+        carries the reset to now; extrapolating the seed as well counts the
+        motion twice.
+        """
+        stamp = self._current_query_scan_stamp_sec
+        return (
+            stamp is not None
+            and self._nearest_history_entry(self._odom_bridge_history, stamp, 0.5)
+            is not None
+        )
+
     def _odometry_out(self, stamp_sec=None) -> bool:
         """segment_defer: odom TF seen within the window has stopped for a while."""
         if stamp_sec is None:
@@ -1131,14 +1211,30 @@ class ReinitializationSupervisorNode(Node):
                 return tuple(0.0 for _ in scores)
             return scores
         if not self.segment_confirmation and not self._odometry_continuous(stamp):
+            top = candidates[0]
+            reach = self._dropout_reach(stamp, bridge)
+            distance = (
+                None
+                if reach is None
+                else math.hypot(float(top["x"]) - reach[0], float(top["y"]) - reach[1])
+            )
+            if distance is None or distance <= reach[2]:
+                self.get_logger().info(
+                    "odometry dropped out within "
+                    f"{self.odometry_confirmation_window_sec:.0f} s; not waiting for a "
+                    "second G2 answer",
+                    throttle_duration_sec=10.0,
+                )
+                self._confirmation_anchors.clear()
+                return scores
             self.get_logger().info(
                 "odometry dropped out within "
-                f"{self.odometry_confirmation_window_sec:.0f} s; not waiting for a "
-                "second G2 answer",
-                throttle_duration_sec=10.0,
+                f"{self.odometry_confirmation_window_sec:.0f} s, but the answer is "
+                f"{distance:.0f} m from the bridged pose before the gap, beyond the "
+                f"{reach[2]:.0f} m the gaps (at "
+                f"{self.odometry_dropout_max_speed_mps:.1f} m/s) and the bridged "
+                "motion since can explain; waiting for a second G2 answer"
             )
-            self._confirmation_anchors.clear()
-            return scores
         bridged = bridge[1:4]
         top = candidates[0]
         pose = (float(top["x"]), float(top["y"]), math.radians(float(top["yaw_deg"])))
@@ -1504,6 +1600,11 @@ class ReinitializationSupervisorNode(Node):
         issue = self._query_issue_time
         self._last_seed_motion_status = "disabled"
         sim_delta = None
+        if self.enable_seed_motion and self._reset_carried_by_odometry():
+            self._last_seed_motion_status = (
+                "the localizer carries the reset from its scan stamp by odometry"
+            )
+            return raw_x, raw_y
         if self.enable_seed_motion:
             sim_delta = self._estimate_pose_delta_sim_fix()
             if sim_delta is not None:

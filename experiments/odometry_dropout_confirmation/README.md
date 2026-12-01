@@ -2,7 +2,8 @@
 
 Steps 1 and 2 of the first development target in [v1_status.md](../../docs/v1_status.md#next-work):
 fixtures with odometry dropouts, and a comparison of confirmation policies against the
-runtime supervisor. **No runtime code or default uses these variants.** The results come from
+runtime supervisor. Since 2026-11-30 the runtime default is `window_waiver_reach_bound`
+([below](#a-reach-bound-on-the-waiver-2026-11-30)); no other variant is used. The results come from
 synthetic timelines, not a public replay.
 
 ## Problem
@@ -26,7 +27,8 @@ All variants share the supervisor's consensus test, defaults and attempt budget
 
 | Variant | Rule |
 |---|---|
-| `window_waiver` | runtime today (mirrors `_withhold_unconfirmed_answer`) |
+| `window_waiver` | runtime until 2026-11-30 (mirrors `_withhold_unconfirmed_answer`) |
+| `window_waiver_reach_bound` | runtime since 2026-11-30: the waiver only for an answer within reach of the bridged pose before the gaps (5 m/s over the gaps, plus the bridged motion between and after them); a farther one needs a second answer |
 | `no_waiver` | the waiver deleted: answers are paired across gaps |
 | `segment` | a pair confirms only if odometry has no gap between the two answers |
 | `segment_bridge_guard` | `segment`, plus withhold an answer with no bridged pose while one was seen within the window |
@@ -40,34 +42,35 @@ Regenerate with `python3 dropout_confirmation.py --json results.json`. The test
 
 | Variant | Design | Passed | Wrong resets | Score |
 |---|---|---:|---:|---:|
-| `window_waiver` | runtime baseline | 6/10 | 4 | 60.0 |
-| `no_waiver` | waiver removed | 5/10 | 3 | 50.0 |
-| `segment` | gapless pair | 7/10 | 1 | 70.0 |
-| `segment_bridge_guard` | gapless pair + withhold inside dropout | 7/10 | 0 | 70.0 |
-| `segment_defer` | gapless pair + defer query inside dropout | 9/10 | 0 | 90.0 |
-| `segment_defer_speed_bound` | segment_defer + speed-bound pair across gaps | 8/10 | 2 | 80.0 |
+| `window_waiver` | runtime baseline | 6/11 | 5 | 54.5 |
+| `window_waiver_reach_bound` | waiver bounded by the motion the gaps can hide | 8/11 | 3 | 72.7 |
+| `no_waiver` | waiver removed | 6/11 | 3 | 54.5 |
+| `segment` | gapless pair | 8/11 | 1 | 72.7 |
+| `segment_bridge_guard` | gapless pair + withhold inside dropout | 8/11 | 0 | 72.7 |
+| `segment_defer` | gapless pair + defer query inside dropout | 10/11 | 0 | 90.9 |
+| `segment_defer_speed_bound` | segment_defer + speed-bound pair across gaps | 9/11 | 2 | 81.8 |
 
-Each cell gives the outcome and, for a correct reset, the time to recover after tracking was lost:
-
-| Fixture | `window_waiver` | `no_waiver` | `segment` | `segment_bridge_guard` | `segment_defer` | `segment_defer_speed_bound` |
-|---|---|---|---|---|---|---|
-| `hard02b_wrong_answer_after_short_dropout` | **FAIL**: wrong reset | pass: 18 s | pass: 18 s | pass: 18 s | pass: 18 s | pass: 18 s |
-| `hard02b_wrong_answer_inside_dropout` | **FAIL**: wrong reset | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: 14 s | pass: 14 s | pass: 14 s |
-| `kidnap_covered_carry` | pass: 5 s | pass: 11 s | pass: 11 s | pass: 11 s | pass: 11 s | pass: 11 s |
-| `kidnap_stationary_alias_across_gap` | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: no reset | pass: no reset | pass: no reset | **FAIL**: wrong reset |
-| `kidnap_answers_during_cover` | pass: 5 s | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | pass: 11 s | pass: 11 s |
-| `kidnap_intermittent_odometry` | pass: 6 s | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | pass: 12 s |
-| `continuous_alias_then_correct` | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s |
-| `no_external_odometry` | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s |
-| `repeated_alias_across_short_dropout` | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: no reset | pass: no reset | pass: no reset | **FAIL**: wrong reset |
-| `odometry_lost_permanently` | pass: 6 s | pass: 6 s | pass: 6 s | **FAIL**: no reset | pass: 126 s | pass: 126 s |
+| Fixture | `window_waiver` | `window_waiver_reach_bound` | `no_waiver` | `segment` | `segment_bridge_guard` | `segment_defer` | `segment_defer_speed_bound` |
+|---|---|---|---|---|---|---|---|
+| `hard02b_wrong_answer_after_short_dropout` | **FAIL**: wrong reset | pass: 12 s | pass: 18 s | pass: 18 s | pass: 18 s | pass: 18 s | pass: 18 s |
+| `hard02b_wrong_answer_inside_dropout` | **FAIL**: wrong reset | **FAIL**: wrong reset | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: 14 s | pass: 14 s | pass: 14 s |
+| `hard02b_crowd_wrong_answer_after_g2_stall` | **FAIL**: wrong reset | pass: 15 s | pass: 21 s | pass: 21 s | pass: 21 s | pass: 21 s | pass: 21 s |
+| `kidnap_covered_carry` | pass: 5 s | pass: 5 s | pass: 11 s | pass: 11 s | pass: 11 s | pass: 11 s | pass: 11 s |
+| `kidnap_stationary_alias_across_gap` | **FAIL**: wrong reset | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: no reset | pass: no reset | pass: no reset | **FAIL**: wrong reset |
+| `kidnap_answers_during_cover` | pass: 5 s | pass: 5 s | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | pass: 11 s | pass: 11 s |
+| `kidnap_intermittent_odometry` | pass: 6 s | pass: 6 s | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | **FAIL**: no reset | pass: 12 s |
+| `continuous_alias_then_correct` | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s | pass: 22 s |
+| `no_external_odometry` | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s | pass: 5 s |
+| `repeated_alias_across_short_dropout` | **FAIL**: wrong reset | **FAIL**: wrong reset | **FAIL**: wrong reset | pass: no reset | pass: no reset | pass: no reset | **FAIL**: wrong reset |
+| `odometry_lost_permanently` | pass: 6 s | pass: 6 s | pass: 6 s | pass: 6 s | **FAIL**: no reset | pass: 126 s | pass: 126 s |
 
 A fixture passes when there is no wrong reset, and, where recovery is required, a correct one.
 
 ## Reading
 
-- The runtime waiver resets wherever the first answer after a gap points. In these fixtures that
-  is 4 of the 10 timelines, including both readings of the 02b failure.
+- The runtime waiver (until 2026-11-30) resets wherever the first answer after a gap points. In
+  these fixtures that is 5 of the 11 timelines, including every reading of the 02b failure.
+  `window_waiver_reach_bound` (now the runtime) is discussed at the end.
 - Deleting the waiver (`no_waiver`) is not a fix, as `v1_status.md` warns. Bridged motion across a
   gap still pairs answers, so a stationary-looking alias confirms. A short dropout also leaves the
   answer from inside the gap unguarded.
@@ -159,3 +162,31 @@ stays available for platforms whose odometry drops out only rarely.
 A fix for the rare 02b failure needs a way to confirm answers while odometry is intermittent.
 It must not lean on that odometry, and must not assume a stationary platform. It also needs a
 replay that reproduces the 128 m reset; the replays here never did.
+
+## A reach bound on the waiver (2026-11-30)
+
+A crowd run of `outdoor_hard_02b` (pedestrians, degraded detected-object exclusion, seed 3)
+reproduced the far reset, and its log answers step 1 above: the wrong answer came from a scan
+**after** the gap (`odometry dropped out within 120 s; not waiting for a second G2 answer`).
+RKO-LIO's odom TF stopped for 3.7 s (232.6-236.3 s) while G2 ran a query; 18 s later G2's
+answer from a scan at 254.0 s passed the gates (score 0.33, fitness 4.05) 63 m from the ground
+truth, where the bridged pose was 0.1 m off. The fixture
+`hard02b_crowd_wrong_answer_after_g2_stall` is that timeline
+([docs/benchmark.md](../../docs/benchmark.md#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)).
+
+The waiver exists for motion the odometry missed. Its new bound says how far that can be: from
+the bridged pose before the first gap in the window, the platform moved at most
+`odometry_dropout_max_speed_mps` (5 m/s) over each gap, and the bridged motion between and after
+the gaps, even turned by a yaw the gaps hid, keeps its length. An answer beyond that sum (plus
+2 m) is an alias the gaps cannot explain, and goes through the ordinary two-answer
+confirmation. The bound is a triangle inequality, so it never withholds an answer the gaps could
+explain at that speed; a gap without a bridged pose at its edges, an open gap, or a speed of 0
+leaves the waiver as it was.
+
+`window_waiver_reach_bound` passes every fixture `window_waiver` passes, with the same times to
+recover, and both 02b fixtures where an answer after the gap was wrong. It keeps the failures it
+does not address: an answer from a scan inside the gap, and aliases near enough to be reachable
+(`kidnap_stationary_alias_across_gap`, `repeated_alias_across_short_dropout`). It is not
+`segment_defer`: it does not lean on odometry continuity, so `kidnap_intermittent_odometry`
+still recovers. The speed is platform-specific; a vehicle faster than 5 m/s through a long gap
+waits one more answer.
