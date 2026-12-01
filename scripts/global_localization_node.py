@@ -42,6 +42,7 @@ from global_localization_query import (
     GLOBAL_SEARCH_ENGINE_BBS3D,
     GlobalLocalizationConfig,
     GlobalLocalizationEngine,
+    SearchRunner,
     level_attitude,
     quaternion_matrix,
 )
@@ -133,6 +134,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("ndt_transform_epsilon", 0.01)
         self.declare_parameter("ndt_max_iterations", 30)
         self.declare_parameter("ndt_num_threads", 1)
+        # Nice value (0-19) of the thread that runs the search; 0 runs it on the
+        # service thread at the node's own priority.
+        self.declare_parameter("search_nice", 0)
         self.declare_parameter("ndt_search_method", "direct7")
         self.declare_parameter("ndt_scan_voxel_leaf_size", 1.0)
         self.declare_parameter("ndt_target_voxel_leaf_size", 0.2)
@@ -339,6 +343,13 @@ class GlobalLocalizationNode(Node):
         # `ros2 topic echo ~/status`. Volatile: late joiners use ~/candidates.
         self.status_pub = self.create_publisher(String, "~/status", 10)
         self._query_seq = 0
+        self._warned_search_priority = False
+        self.search_runner = SearchRunner(int(self.get_parameter("search_nice").value))
+        if self.search_runner.nice > 0:
+            self.get_logger().info(
+                "search thread nice %d (it takes the cores the odometry and the "
+                "localizer leave idle)" % self.search_runner.nice
+            )
         self.query_srv = self.create_service(Trigger, "~/query", self.handle_query)
         self.get_logger().info(
             f"global localization service ready: source={self.engine.candidate_source} map={occupancy_yaml or reference_csv} scan={cloud_topic} backend={self.engine.backend} "
@@ -436,13 +447,19 @@ class GlobalLocalizationNode(Node):
             )
         )
         publish_progress("started")
-        result = self.engine.query(
+        result = self.search_runner.run(
+            self.engine.query,
             points_xyz,
             scan_stamp_sec=scan_stamp_sec,
             progress_callback=lambda phase, done, total: publish_progress(
                 phase, done, total
             ),
         )
+        if self.search_runner.error and not self._warned_search_priority:
+            self._warned_search_priority = True
+            self.get_logger().warn(
+                f"could not lower the search thread's priority: {self.search_runner.error}"
+            )
         publish_progress("done")
         runtime_sec = time.monotonic() - started
         query_end_ros_sec = _stamp_to_sec(self.get_clock().now().to_msg())

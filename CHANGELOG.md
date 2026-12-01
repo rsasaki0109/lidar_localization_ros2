@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- New opt-in `search_nice` (launch `g2_search_nice`, quickstart `--global-search-nice`,
+  0-19, default 0 = unchanged): the G2 search runs on a thread of its own at that nice
+  value. A search of 3-8 s on the 4-vCPU Koide crowd benchmark did not hold RKO-LIO's odom
+  TF up by more than 0.65 s (0.34 s outside queries); the 3.7 s odometry gap of #376
+  was not reproduced as starvation (the odom TF stops for up to 2 s at the same bag
+  seconds with no query, where the bag itself lacks scans). The
+  localizer's alignment time rose 22-29% during a query, and nice 19 did not clearly
+  lower that, so it stays off. See docs/benchmark.md, "Does a G2 query starve the
+  odometry?".
+- `tools/benchmark/record_pose.py` also records every odom TF (`odom_tf.csv`) and
+  `tools/benchmark/g2_starvation_report.py` correlates them, and the localizer's
+  alignment time, with the G2 queries of a run.
+
 ## 1.14.0 - 2026-12-01
 
 **Upgrading:** two behaviours change by default, both only for `quickstart.py` with

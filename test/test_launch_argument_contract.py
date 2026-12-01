@@ -263,6 +263,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_ndt_local_map_radius",
             "g2_ndt_scan_max_range",
             "g2_ndt_num_threads",
+            "g2_search_nice",
         ):
             with self.subTest(key=key):
                 self.assertIn(key, declared)
