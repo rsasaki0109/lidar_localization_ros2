@@ -6,7 +6,8 @@ reset the pose only when a second answer agrees after the bridged odometry motio
 It waives that confirmation for the whole 120 s window once odom TF had a gap over
 2 s. On one Koide `outdoor_hard_02b` quickstart run, RKO-LIO dropped frames
 with too few keypoints, and a single unconfirmed answer reset the pose 128 m away.
-On `outdoor_kidnap_b`, the waiver lets a carried sensor recover.
+On `outdoor_kidnap_b`, the waiver lets a carried sensor recover. Since 2026-11-30 the
+runtime bounds the waiver by the motion the gaps can hide (`window_waiver_reach_bound`).
 
 Every variant here answers the same question for each G2 answer: release it
 (it may reset the pose when it passed the gates) or withhold it. A shared
@@ -53,6 +54,9 @@ class Params:
     # Only for the speed-bound variant: an upper bound on platform speed (a person
     # carrying a handheld MID-360). It is platform-specific, not a general default.
     max_platform_speed_mps: float = 1.5
+    # Only for the reach-bound waiver (the runtime's odometry_dropout_max_speed_mps):
+    # how fast the platform may have moved while the odometry was out.
+    dropout_max_speed_mps: float = 5.0
 
 
 # --- fixtures ----------------------------------------------------------------
@@ -179,6 +183,28 @@ def build_fixtures() -> tuple[Fixture, ...]:
             gap=(100.0, 104.0),
             wrong_stamp=102.0,
             correct_stamps=(108.0, 114.0),
+        )
+    )
+
+    # The crowd run of 2026-11-30: walking at 1.5 m/s with the bridged pose right;
+    # RKO-LIO stalls for 3.7 s while G2 searches, and 18 s later a gated answer
+    # lands 63 m away (fitness 4.05); later answers are correct.
+    truth = _straight(1.5)
+    odometry = _stamps(0.0, 160.0, gaps=[(110.0, 113.7)])
+    fixtures.append(
+        Fixture(
+            "hard02b_crowd_wrong_answer_after_g2_stall",
+            "walking at 1.5 m/s, the bridged pose right; RKO stalls 3.7 s, and the "
+            "first gated answer, 18 s later, is 63 m off; later answers are correct",
+            odometry,
+            _bridge(odometry, truth),
+            (
+                Answer(131.7, _offset(truth(131.7), 62.0, 5.0, -0.9), True, False),
+                Answer(140.0, _offset(truth(140.0), 0.3, -0.2, 0.01), True, True),
+                Answer(146.0, _offset(truth(146.0), -0.2, 0.3, -0.02), True, True),
+            ),
+            125.0,
+            True,
         )
     )
 
@@ -356,6 +382,39 @@ class Timeline:
             return False
         return self._gapless(stamps)
 
+    def dropout_reach(self, stamp: float, bridged: Pose):
+        """`_dropout_reach`: (x, y, reach) the gaps can explain, or None."""
+        params = self.params
+        start = stamp - params.odometry_confirmation_window_sec
+        stamps = [s for s in self.odometry if start <= s <= stamp]
+        gap = params.odometry_max_gap_sec
+        if not stamps or stamp - stamps[-1] > gap:
+            return None
+        gaps = [(a, b) for a, b in zip(stamps, stamps[1:]) if b - a > gap]
+        if not gaps:
+            return None
+        origin = previous = None
+        reach = params.consensus.global_consensus_translation_m
+        for gap_start, gap_end in gaps:
+            before = max(
+                (e for e in self.bridge if gap_start - gap <= e[0] <= gap_start),
+                default=None,
+            )
+            after = min(
+                (e for e in self.bridge if gap_end <= e[0] <= gap_end + gap),
+                default=None,
+            )
+            if before is None or after is None:
+                return None
+            if origin is None:
+                origin = before
+            else:
+                reach += math.hypot(before[1] - previous[1], before[2] - previous[2])
+            reach += params.dropout_max_speed_mps * (after[0] - before[0])
+            previous = after
+        reach += math.hypot(bridged[0] - previous[1], bridged[1] - previous[2])
+        return origin[1], origin[2], reach
+
     def continuous_between(self, start: float, end: float) -> bool:
         """No odometry gap anywhere between two answers, including at either end."""
         gap = self.params.odometry_max_gap_sec
@@ -459,6 +518,25 @@ def window_waiver(ctx: Context, answer: Answer):
     )
 
 
+def window_waiver_reach_bound(ctx: Context, answer: Answer):
+    """Runtime now: the waiver only for answers the gaps' missed motion can explain."""
+    bridged = ctx.timeline.bridge_at(answer.stamp)
+    if bridged is None:
+        return RELEASE, "no_bridged_pose"
+    if not ctx.timeline.window_continuous(answer.stamp):
+        reach = ctx.timeline.dropout_reach(answer.stamp, bridged)
+        if (
+            reach is None
+            or math.hypot(answer.pose[0] - reach[0], answer.pose[1] - reach[1])
+            <= reach[2]
+        ):
+            ctx.anchors.clear()
+            return RELEASE, "dropout_waiver"
+    return _pair_confirmation(
+        ctx, answer, bridged, lambda a: _agrees_by_odometry(ctx, a, answer, bridged)
+    )
+
+
 def no_waiver(ctx: Context, answer: Answer):
     """The waiver removed: pairs are compared even across an odometry gap."""
     bridged = ctx.timeline.bridge_at(answer.stamp)
@@ -522,6 +600,10 @@ def segment_defer_speed_bound(ctx: Context, answer: Answer):
 
 VARIANTS: dict[str, tuple[str, Callable]] = {
     "window_waiver": ("runtime baseline", window_waiver),
+    "window_waiver_reach_bound": (
+        "waiver bounded by the motion the gaps can hide",
+        window_waiver_reach_bound,
+    ),
     "no_waiver": ("waiver removed", no_waiver),
     "segment": ("gapless pair", segment),
     "segment_bridge_guard": (

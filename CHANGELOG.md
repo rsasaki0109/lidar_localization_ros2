@@ -2,6 +2,38 @@
 
 ## Unreleased
 
+**Fixed: a reinitialization reset onto a wrong G2 answer after a short odometry
+stall.** After an odom TF gap of more than 2 s in the last 120 s, the reinitialization
+supervisor reset on a single G2 answer without the second, agreeing one it otherwise
+waits for (the dropout waiver, kept for a sensor carried while covered). On a Koide
+`outdoor_hard_02b` crowd run, RKO-LIO stopped for 3.7 s while G2 searched; 18 s later,
+with the bridged pose 0.1 m from the ground truth, an answer 63 m off (score 0.33,
+registration fitness 4.05) passed every other gate and was published. Seed motion
+compensation then moved it 61 m on a "velocity" from two answers 100 m apart (the
+earlier one withheld as aliased), although the reset was stamped with its scan and the
+localizer carries such a reset to the present by odometry: the run was lost, 64 m at
+most. Now:
+
+- the waiver releases an answer only within reach of the bridged pose before the first
+  gap: `odometry_dropout_max_speed_mps` (new supervisor parameter, default 5 m/s; 0 =
+  the unbounded waiver) over each gap, plus the bridged motion between and after the
+  gaps, plus 2 m. A farther answer waits for a second one that agrees after odometry,
+  as without a dropout, and the log says so (`... but the answer is N m from the bridged
+  pose before the gap ...`). A carried sensor (Koide `outdoor_kidnap`: up to 2.5 m/s)
+  stays within it;
+- with an odom bridge pose at the answer's scan stamp, seed motion compensation is
+  skipped (`the localizer carries the reset from its scan stamp by odometry`); without
+  odometry it is unchanged.
+
+A replay of the run's logged supervisor inputs (G2 answers, odom TF gap, bridged pose)
+reproduces the published reset to the centimetre on the old code and withholds it now
+(`test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide`). In the synthetic
+comparison ([experiments/odometry_dropout_confirmation](experiments/odometry_dropout_confirmation/README.md#a-reach-bound-on-the-waiver-2026-11-30))
+the bounded waiver passes every fixture the old one passed, with the same recovery
+times, and both 02b fixtures where the answer after a gap was wrong. Not measured on
+`outdoor_kidnap_b` (not on this machine)
+([measured](docs/benchmark.md#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)).
+
 **New: exclude detected objects from registration (`dynamic_objects_topic`, off by
 default).** Given a `vision_msgs/Detection3DArray` topic (stamped with the scan the
 detections came from; boxes in the map frame or any frame with TF), the node leaves

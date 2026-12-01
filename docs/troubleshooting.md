@@ -807,6 +807,31 @@ odometry bridge carries the pose instead.
 | `outdoor_kidnap_b`, whole run | 117 m median | 107 m (the odometry drifts 30 m while covered) |
 | `outdoor_hard_02b` | 0.254 m RMSE | 0.260 m (3 scans skipped) |
 
+### A recovery reset lands far away after the odometry stalled
+
+The reinitialization supervisor resets on one G2 answer, without waiting for a second
+that agrees after odometry, when the odom TF had a gap of more than 2 s in the last
+120 s: a sensor carried while covered must be able to recover. A LIO front end that is
+starved of CPU (for example while G2 searches) also stops for a few seconds, and then
+an aliased answer could reset a pose that the odometry held right. The supervisor now
+waives the second answer only for an answer the gaps can explain: within
+`odometry_dropout_max_speed_mps` (5 m/s) over the gaps, plus the bridged motion
+between and after them, plus 2 m, of the bridged pose before the first gap. A farther
+one logs
+
+```text
+odometry dropped out within 120 s, but the answer is 83 m from the bridged pose before
+the gap, beyond the 52 m the gaps (at 5.0 m/s) and the bridged motion since can explain;
+waiting for a second G2 answer
+```
+
+and waits for a second answer. On a platform faster than 5 m/s through long gaps
+(a vehicle), raise it on the supervisor node; 0 restores the unbounded waiver. When
+the localizer anchors a reset through the odom TF at the answer's scan stamp, the
+supervisor no longer also extrapolates it by its seed motion compensation, which
+counted that motion twice
+([benchmark](benchmark.md#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)).
+
 ## Symptom: Map Not Visible in RViz (#43, #48)
 
 Two different map paths exist:

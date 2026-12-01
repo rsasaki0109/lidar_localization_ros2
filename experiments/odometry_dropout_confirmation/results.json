@@ -11,6 +11,10 @@
       "description": "the wrong answer comes from a scan inside the odometry gap, so no bridged pose covers it; later answers are correct (the other reading)",
       "recovery_required": true
     },
+    "hard02b_crowd_wrong_answer_after_g2_stall": {
+      "description": "walking at 1.5 m/s, the bridged pose right; RKO stalls 3.7 s, and the first gated answer, 18 s later, is 63 m off; later answers are correct",
+      "recovery_required": true
+    },
     "kidnap_covered_carry": {
       "description": "sensor covered and carried 68 m for 30 s (odom stops, then restarts at identity); every answer after the cover is correct",
       "recovery_required": true
@@ -48,8 +52,8 @@
     "window_waiver": {
       "design": "runtime baseline",
       "passed": 6,
-      "benchmark_score": 60.0,
-      "wrong_resets": 4,
+      "benchmark_score": 54.5,
+      "wrong_resets": 5,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
           "pass": false,
@@ -67,6 +71,15 @@
           "attempts": 1,
           "trace": [
             "102:reset:no_bridged_pose"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": false,
+          "outcome": "wrong_reset",
+          "time_to_recover_sec": null,
+          "attempts": 1,
+          "trace": [
+            "131.7:reset:dropout_waiver"
           ]
         },
         "kidnap_covered_carry": {
@@ -149,10 +162,125 @@
         }
       }
     },
+    "window_waiver_reach_bound": {
+      "design": "waiver bounded by the motion the gaps can hide",
+      "passed": 8,
+      "benchmark_score": 72.7,
+      "wrong_resets": 3,
+      "fixtures": {
+        "hard02b_wrong_answer_after_short_dropout": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 12.0,
+          "attempts": 2,
+          "trace": [
+            "106:unconfirmed",
+            "112:reset:dropout_waiver"
+          ]
+        },
+        "hard02b_wrong_answer_inside_dropout": {
+          "pass": false,
+          "outcome": "wrong_reset",
+          "time_to_recover_sec": null,
+          "attempts": 1,
+          "trace": [
+            "102:reset:no_bridged_pose"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 15.0,
+          "attempts": 2,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:reset:dropout_waiver"
+          ]
+        },
+        "kidnap_covered_carry": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 5.0,
+          "attempts": 1,
+          "trace": [
+            "95:reset:dropout_waiver"
+          ]
+        },
+        "kidnap_stationary_alias_across_gap": {
+          "pass": false,
+          "outcome": "wrong_reset",
+          "time_to_recover_sec": null,
+          "attempts": 2,
+          "trace": [
+            "57:unconfirmed",
+            "95:reset:dropout_waiver"
+          ]
+        },
+        "kidnap_answers_during_cover": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 5.0,
+          "attempts": 3,
+          "trace": [
+            "70:weak",
+            "80:weak",
+            "95:reset:dropout_waiver"
+          ]
+        },
+        "kidnap_intermittent_odometry": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 6.0,
+          "attempts": 1,
+          "trace": [
+            "96:reset:dropout_waiver"
+          ]
+        },
+        "continuous_alias_then_correct": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 22.0,
+          "attempts": 3,
+          "trace": [
+            "50:unconfirmed",
+            "56:unconfirmed",
+            "62:reset:confirmed"
+          ]
+        },
+        "no_external_odometry": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 5.0,
+          "attempts": 1,
+          "trace": [
+            "30:reset:no_bridged_pose"
+          ]
+        },
+        "repeated_alias_across_short_dropout": {
+          "pass": false,
+          "outcome": "wrong_reset",
+          "time_to_recover_sec": null,
+          "attempts": 2,
+          "trace": [
+            "98:unconfirmed",
+            "104.5:reset:confirmed"
+          ]
+        },
+        "odometry_lost_permanently": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 6.0,
+          "attempts": 1,
+          "trace": [
+            "66:reset:no_bridged_pose"
+          ]
+        }
+      }
+    },
     "no_waiver": {
       "design": "waiver removed",
-      "passed": 5,
-      "benchmark_score": 50.0,
+      "passed": 6,
+      "benchmark_score": 54.5,
       "wrong_resets": 3,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
@@ -173,6 +301,17 @@
           "attempts": 1,
           "trace": [
             "102:reset:no_bridged_pose"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 21.0,
+          "attempts": 3,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:unconfirmed",
+            "146:reset:confirmed"
           ]
         },
         "kidnap_covered_carry": {
@@ -261,8 +400,8 @@
     },
     "segment": {
       "design": "gapless pair",
-      "passed": 7,
-      "benchmark_score": 70.0,
+      "passed": 8,
+      "benchmark_score": 72.7,
       "wrong_resets": 1,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
@@ -283,6 +422,17 @@
           "attempts": 1,
           "trace": [
             "102:reset:no_bridged_pose"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 21.0,
+          "attempts": 3,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:unconfirmed",
+            "146:reset:confirmed"
           ]
         },
         "kidnap_covered_carry": {
@@ -374,8 +524,8 @@
     },
     "segment_bridge_guard": {
       "design": "gapless pair + withhold inside dropout",
-      "passed": 7,
-      "benchmark_score": 70.0,
+      "passed": 8,
+      "benchmark_score": 72.7,
       "wrong_resets": 0,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
@@ -398,6 +548,17 @@
             "102:inside_dropout",
             "108:unconfirmed",
             "114:reset:confirmed"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 21.0,
+          "attempts": 3,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:unconfirmed",
+            "146:reset:confirmed"
           ]
         },
         "kidnap_covered_carry": {
@@ -492,8 +653,8 @@
     },
     "segment_defer": {
       "design": "gapless pair + defer query inside dropout",
-      "passed": 9,
-      "benchmark_score": 90.0,
+      "passed": 10,
+      "benchmark_score": 90.9,
       "wrong_resets": 0,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
@@ -516,6 +677,17 @@
             "102:deferred_inside_dropout",
             "108:unconfirmed",
             "114:reset:confirmed"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 21.0,
+          "attempts": 3,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:unconfirmed",
+            "146:reset:confirmed"
           ]
         },
         "kidnap_covered_carry": {
@@ -627,8 +799,8 @@
     },
     "segment_defer_speed_bound": {
       "design": "segment_defer + speed-bound pair across gaps",
-      "passed": 8,
-      "benchmark_score": 80.0,
+      "passed": 9,
+      "benchmark_score": 81.8,
       "wrong_resets": 2,
       "fixtures": {
         "hard02b_wrong_answer_after_short_dropout": {
@@ -651,6 +823,17 @@
             "102:deferred_inside_dropout",
             "108:unconfirmed",
             "114:reset:confirmed"
+          ]
+        },
+        "hard02b_crowd_wrong_answer_after_g2_stall": {
+          "pass": true,
+          "outcome": "correct_reset",
+          "time_to_recover_sec": 21.0,
+          "attempts": 3,
+          "trace": [
+            "131.7:unconfirmed",
+            "140:unconfirmed",
+            "146:reset:confirmed"
           ]
         },
         "kidnap_covered_carry": {

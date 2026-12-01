@@ -423,6 +423,210 @@ def test_odometry_dropout_waives_confirmation():
         rclpy.shutdown()
 
 
+# Koide outdoor_hard_02b with a pedestrian crowd (benchmark.md, 2026-11-30): the
+# supervisor's inputs from the run, in bag seconds since 1694534018.0. G2's answers
+# 3-6 (x, y, yaw_deg, score, registration_fitness); the localizer's published pose
+# as the bridged pose (it was 0.1 m from the ground truth at 254 s); RKO-LIO's odom
+# TF stopped from 232.6 to 236.3 s while G2 ran a query (from the localizer log).
+_C_S3_ANSWERS = (
+    (
+        220.200,
+        (
+            (-52.7, -69.558, -70, 0.337, 3.9779),
+            (-55.7, -71.758, -75, 0.2424, 4.5454),
+            (-55.3, -74.958, -75, 0.0896, 5.4626),
+            (-53.5, -75.158, -75, 0.0583, 5.6499),
+            (-58.3, -75.758, -80, 0.0415, 5.7509),
+            (-55.1, -76.958, -75, 0, 6.7762),
+            (-60.9, -76.158, -85, 0, 7.1251),
+            (-60.5, -78.958, -85, 0, 8.71),
+        ),
+    ),
+    (
+        231.801,
+        (
+            (-64.5, -73.758, -105, 0, 17.1116),
+            (-48.5, -68.358, -85, 0, 23.0476),
+            (-57.5, -73.358, -95, 0, 27.1912),
+            (-49.7, -80.358, 65, 0, 36.4589),
+            (-50.9, -83.358, 65, 0, 43.0814),
+            (-53.5, -87.758, 50, 0, 55.1248),
+            (-62.1, -88.558, 45, 0, 55.959),
+            (-59.3, -86.958, 45, 0, 56.7828),
+        ),
+    ),
+    (
+        242.701,
+        (
+            (54.9, -54.558, -180, 0, 11.843),
+            (-68.5, -72.358, -110, 0, 21.4479),
+            (-66.3, -73.358, -110, 0, 22.2838),
+            (-68.3, -74.158, -105, 0, 23.8527),
+            (-73.3, -72.558, -115, 0, 24.5414),
+            (-51.5, -88.958, 60, 0, 45.5525),
+            (-49.7, -88.358, 55, 0, 46.037),
+            (-53.3, -89.958, 60, 0, 51.1001),
+        ),
+    ),
+    (
+        254.300,
+        (
+            (-42.9, -74.358, 90, 0.3253, 4.0483),
+            (-45.3, -71.358, 110, 0.0444, 5.7334),
+            (-47.1, -72.158, 105, 0, 6.4072),
+            (86.3, -70.558, 40, 0, 11.2831),
+            (83.3, -70.358, 35, 0, 12.3269),
+            (71.1, -62.358, -120, 0, 14.3912),
+            (83.7, -72.158, 30, 0, 16.8654),
+            (-51.9, -85.758, 5, 0, 34.5612),
+        ),
+    ),
+)
+_C_S3_BRIDGE = (
+    (213.60, -94.03, -107.73, -1.369),
+    (215.10, -96.20, -107.95, -1.434),
+    (215.90, -97.54, -108.04, -1.523),
+    (216.70, -98.71, -107.95, -1.664),
+    (218.00, -99.80, -107.87, -1.657),
+    (219.00, -101.04, -107.49, -1.718),
+    (220.20, -103.03, -107.28, -1.494),
+    (221.00, -104.35, -107.26, -1.409),
+    (222.00, -106.03, -107.41, -1.384),
+    (222.90, -107.56, -107.56, -1.383),
+    (224.00, -109.39, -107.75, -1.395),
+    (225.00, -111.04, -107.87, -1.379),
+    (226.20, -113.07, -108.09, -1.451),
+    (227.10, -114.41, -108.19, -1.466),
+    (228.00, -115.18, -108.23, -1.495),
+    (229.30, -115.95, -108.24, -1.229),
+    (230.00, -116.18, -108.39, -1.766),
+    (231.00, -117.49, -107.92, -1.759),
+    (231.80, -118.59, -107.26, -2.212),
+    (232.00, -118.86, -107.08, -2.342),
+    (233.80, -119.81, -104.52, -2.865),
+    (235.70, -120.13, -100.46, 3.132),
+    (237.20, -119.89, -98.05, -3.095),
+    (237.30, -119.84, -97.75, -3.050),
+    (239.30, -120.06, -94.52, -3.014),
+    (239.90, -120.10, -93.53, -3.029),
+    (241.10, -120.19, -91.59, -3.074),
+    (242.00, -119.96, -90.14, -3.123),
+    (242.70, -119.93, -89.02, 3.081),
+    (242.90, -119.88, -88.74, 3.054),
+    (243.90, -119.48, -87.17, 2.813),
+    (245.00, -118.62, -85.60, 2.628),
+    (245.90, -117.68, -84.53, 2.506),
+    (247.00, -116.48, -83.18, 2.383),
+    (247.90, -115.39, -82.21, 2.304),
+    (248.70, -114.32, -81.45, 2.192),
+    (250.00, -112.44, -80.50, 2.063),
+    (251.00, -110.96, -79.90, 2.018),
+    (251.80, -109.77, -79.47, 1.991),
+    (253.20, -107.59, -78.83, 2.038),
+    (254.00, -106.45, -78.25, 2.359),
+    (254.30, -105.72, -79.08, 2.486),
+    (255.00, -104.95, -78.24, 2.709),
+    (256.10, -104.16, -76.62, 2.976),
+)
+
+
+def _replay_c_s3(sup):
+    """Feed the logged answers through the reply handler; return the last scores."""
+    sup.enable_seed_motion = True
+    sup.max_seed_speed = 30.0
+    sup.max_seed_latency = 30.0
+    sup._odom_bridge_history.extend(_C_S3_BRIDGE)
+    sup._odometry_stamps.extend(
+        stamp
+        for stamp in (round(110.0 + 0.1 * step, 1) for step in range(0, 1470))
+        if not 232.6 < stamp < 236.3
+    )
+    for scan_stamp, rows in _C_S3_ANSWERS:
+        candidates = [
+            {
+                "x": x,
+                "y": y,
+                "yaw_deg": yaw,
+                "score": score,
+                "registration_fitness": fit,
+            }
+            for x, y, yaw, score, fit in rows
+        ]
+        reply = {
+            "scan_stamp_sec": scan_stamp,
+            "candidate_age_sec": 5.0,
+            "candidates": candidates,
+        }
+
+        class _Future:
+            def result(self, reply=reply):
+                return Trigger.Response(success=True, message=json.dumps(reply))
+
+        sup._on_query_response(_Future())
+    # The reset went out 7.2 s after the last answer's scan.
+    sup._last_sim_stamp_sec = _C_S3_ANSWERS[-1][0] + 7.2
+    return sup._pending_reply
+
+
+def test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide():
+    # The waiver reset the pose onto the last answer, 63 m from the ground truth
+    # (fitness 4.05), 18 s after a 3.7 s odometry gap; motion compensation then
+    # moved it 61 m more. It can only stand for what the gap hid: 5 m/s over the
+    # gap plus the 23 m walked since is 52 m, and the answer is 83 m away.
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        assert sup.odometry_dropout_max_speed_mps == 5.0
+        scores = _replay_c_s3(sup)
+        assert max(scores) == 0.0, f"wrong answer released: {scores}"
+        # Had it gone out, the localizer moves it from its scan stamp by odometry.
+        assert sup._compensate_seed(-42.9, -74.358) == (-42.9, -74.358)
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+    # The same inputs without the bound reproduce the run: the answer is released
+    # and, without a bridged pose at its scan, compensated as logged ("sim
+    # fix-to-fix 8.60m/s, staleness 7.20s" to -103.61, -86.65).
+    rclpy.init(args=["--ros-args", "-p", "odometry_dropout_max_speed_mps:=0.0"])
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        scores = _replay_c_s3(sup)
+        assert scores[0] == pytest.approx(0.3253)
+        sup._odom_bridge_history.clear()
+        x, y = sup._compensate_seed(-42.9, -74.358)
+        assert (round(x, 2), round(y, 2)) == (-103.61, -86.65)
+        assert "8.60m/s, staleness 7.20s" in sup._last_seed_motion_status
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
+def test_dropout_waiver_keeps_answers_the_gap_can_explain():
+    # Koide outdoor_kidnap_b: carried 46 m while the LIO was out for 20 s. Within
+    # the bound, one answer still resets; several gaps add up their reach.
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        for step in range(0, 400):
+            stamp = round(0.1 * step, 1)
+            if 10.0 < stamp < 30.0:
+                continue
+            x = min(stamp, 10.0) + max(stamp - 30.0, 0.0)
+            sup._odom_bridge_history.append((stamp, x, 0.0, 0.0))
+            sup._odometry_stamps.append(stamp)
+        assert _answer(sup, 35, 45.0, 30.0) == (0.9,), "carried answer withheld"
+        bridged = sup._nearest_history_entry(sup._odom_bridge_history, 35.0, 0.5)
+        reach = sup._dropout_reach(35.0, bridged)
+        # 2 m + 5 m/s x 20 s + the 5 m walked after the gap.
+        assert reach[:2] == (10.0, 0.0) and reach[2] == pytest.approx(107.0, abs=0.2)
+        # 200 m away is beyond it: the answer waits for a second one.
+        assert _answer(sup, 36, 210.0, 0.0) == (0.0,)
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
 def _status(stamp_sec, ok):
     def kv(key, value):
         item = KeyValue()

@@ -205,6 +205,13 @@ fixtures, but it did not win the replay of 2026-10-11:
 A fix needs a confirmation that does not lean on intermittent odometry, and a replay
 that reproduces the reset.
 
+On 2026-11-30 a crowd run reproduced it (63 m off, 18 s after a 3.7 s RKO-LIO stall),
+and the waiver is now bounded by the motion the gaps can hide
+(`odometry_dropout_max_speed_mps`, 5 m/s), which needs no odometry continuity
+([benchmark](benchmark.md#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30)).
+Still open: an answer from a scan inside the gap, and aliases near enough to be
+reachable; and a replay of `outdoor_kidnap_b` with the bound.
+
 Open items after v1.13.0:
 
 - **Koide `outdoor_hard_01a` without odometry holds to 140-151 s, not to the end.**
