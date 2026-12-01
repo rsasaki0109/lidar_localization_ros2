@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """g2_starvation_report.py: G2 queries against the odom TF delay and the localizer."""
 
+from __future__ import annotations
+
 import json
 import sqlite3
 import sys
