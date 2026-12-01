@@ -42,20 +42,20 @@ for benchmark and regression commands.
 
 ## Current Public Snapshot
 
-Latest release verification (`2026-11-28`):
+Latest release verification (`2026-12-01`):
 
-- release: `v1.13.0`, verified on `release/v1.13.0` (`main` at `d771c6f` plus the
+- release: `v1.14.0`, verified on `release/v1.14.0` (`main` at `563ccff` plus the
   version bump), with `ndt_omp_ros2` at `17ce1e1` (the 0.2.0 release plus PCL 1.10
-  support), as for v1.12.0
+  support), as for v1.13.0
 - Koide `outdoor_hard_02b`, the release check: two full replays at 1x in ROS 2 Jazzy on
-  4 vCPUs, built without a build type as in `AGENTS.md`, with the v1.12.0 profile and a
-  new localizer executable (the registration and tracking now in
-  `lidar_localization_core`)
-- both passed: `0.242 m` map-frame RMSE in both (`0.170 m` on the map, as for v1.12.0),
-  `100.0%` diagnostic coverage; alignment `16-17 ms` at the median and `41 ms` at p95,
-  against `18 ms` and `44-46 ms` for v1.12.0 on the same CPU model (2.10 GHz); v1.12.0
-  rebuilt and replayed twice on this host measured `16 ms` and `40-42 ms`, so the
-  difference is the host
+  4 vCPUs, built without a build type as in `AGENTS.md`, with the v1.13.0 profile and a
+  new localizer executable
+- both passed: `0.242 m` map-frame RMSE in both (`0.170 m` on the map, as for v1.13.0),
+  `100.0%` diagnostic coverage; alignment `18 ms` at the median and `45-47 ms` at p95,
+  against `16-17 ms` and `41 ms` for v1.13.0 on the same CPU model (2.10 GHz); v1.13.0
+  built and replayed on the same hosts, interleaved with the release build, measured
+  `15-17 ms` and `38-42 ms` against `14-16 ms` and `35-42 ms`, so the difference is the
+  host
 - Boreas `boreas-2021-09-02-11-42`, `param/boreas_ndt_velodyne.yaml`: `0.132 m` RMSE over
   the first 120 s, `0.127 m` with `use_imu_preintegration`, every scan accepted, on the
   release build. Over the first 600 s (4.3 km), `0.105 m` and `0.098-0.099 m` with the
@@ -68,28 +68,28 @@ Latest release verification (`2026-11-28`):
   `0.74-0.77` and `0.45-0.47 m` horizontal RMSE at `8.9-10 Hz` (measured for v1.8.0,
   not re-run)
 
-See [the v1.13.0 verification](koide-online-replay.md#v1130-release-verification-2026-11-28),
+See [the v1.14.0 verification](koide-online-replay.md#v1140-release-verification-2026-12-01),
 [docs/benchmark.md](benchmark.md#boreas-vehicle-preset-replay) and
 [docs/benchmark.md](benchmark.md#under-a-memory-limit). This does not validate automatic
 initialization, recovery, physical hardware, or multi-hour operation, nor what the
-release check leaves off: quickstart's defaults with odometry prediction (the window
-guard, the 1.5 m candidate suppression, the near-alias rule and the agreement release;
-the check runs the localizer with the Koide profile, not quickstart), the opt-in
-map-distance prefilter, and the C API of `lidar_localization_core`, which its unit
-tests cover.
+release check leaves off: quickstart's defaults with odometry prediction (among them
+the tilt guard and the odometry jump release; the check runs the localizer with the
+Koide profile, not quickstart), the reinitialization supervisor, the opt-in degeneracy
+remapping, map-distance prefilter and detected-object exclusion, and the C API of
+`lidar_localization_core`, which its unit tests cover.
 
-Previous release verification (`2026-11-23`):
+Previous release verification (`2026-11-28`):
 
-- release: `v1.12.0`, verified on `release/v1.12.0` (`main` at `f500a59` plus the
+- release: `v1.13.0`, verified on `release/v1.13.0` (`main` at `d771c6f` plus the
   version bump), with `ndt_omp_ros2` at `17ce1e1`
 - Koide `outdoor_hard_02b`, the release check: two full replays at 1x in ROS 2 Jazzy on
-  4 vCPUs, built without a build type as in `AGENTS.md`, with the v1.11.0 profile and a
+  4 vCPUs, built without a build type as in `AGENTS.md`, with the v1.12.0 profile and a
   new localizer executable
 - both passed: `0.242 m` map-frame RMSE in both (`0.170 m` on the map), `100.0%`
-  diagnostic coverage; alignment `18 ms` at the median and `44-46 ms` at p95, on a
+  diagnostic coverage; alignment `16-17 ms` at the median and `41 ms` at p95, on a
   2.10 GHz host CPU
 
-See [the v1.12.0 verification](koide-online-replay.md#v1120-release-verification-2026-11-23).
+See [the v1.13.0 verification](koide-online-replay.md#v1130-release-verification-2026-11-28).
 It does not validate automatic initialization, recovery, physical hardware, or
 multi-hour operation.
 
@@ -212,7 +212,7 @@ and the waiver is now bounded by the motion the gaps can hide
 Still open: an answer from a scan inside the gap, and aliases near enough to be
 reachable; and a replay of `outdoor_kidnap_b` with the bound.
 
-Open items after v1.13.0:
+Open items after v1.14.0:
 
 - **Koide `outdoor_hard_01a` without odometry holds to 140-151 s, not to the end.**
   With the background map rebuild and `min_inlier_ratio` 0.8, the localizer alone stays

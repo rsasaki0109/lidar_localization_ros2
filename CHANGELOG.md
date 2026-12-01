@@ -2,6 +2,51 @@
 
 ## Unreleased
 
+## 1.14.0 - 2026-12-01
+
+**Upgrading:** two behaviours change by default, both only for `quickstart.py` with
+odometry prediction on (the odom TF discovered, or `--odom-tf-prediction`), under every
+profile, and both can be turned off; two fixes change behaviour for everyone.
+Without odometry prediction, and for the node, the config generator,
+`param/mid360_legged.yaml` and `quickstart.launch.py` called directly, every setting
+keeps its 1.13.0 default except those fixes, and every new setting defaults to off.
+
+- Quickstart sets `seed_correction_guard_tilt_deg: 5.0` (#373): a scan whose
+  registration would tilt `map -> odom` more than 5 degrees from where it was once the
+  guards warmed up is rejected. It assumes the odometry carries the vertical; with a
+  planar (wheel) odometry on ramps, restore with `--seed-correction-tilt-deg 0`.
+- Quickstart sets `seed_correction_guard_odometry_jump_release_m: 0.3` (#366), with the
+  agreement release on (its default of 4 with odometry prediction). To restore:
+  `--seed-correction-odometry-jump-release-m 0`.
+- The reinitialization supervisor's dropout waiver is bounded (#376): after an odom TF
+  gap it releases an answer only within `odometry_dropout_max_speed_mps` (new, 5 m/s;
+  0 = the unbounded waiver of 1.13.0) over the gap, plus the bridged motion, plus 2 m;
+  a farther answer waits for a second one that agrees. A sensor carried faster than
+  that through a gap needs a higher value.
+- A global fix published at startup now takes the roll and pitch of the odometry at
+  publication, not those of its scan (#368), and the seed guards' warmup no longer
+  restarts for a gap the node made itself while aligning a slow scan (#369).
+- The package depends on `vision_msgs` (#375, #374): `Detection3DArray` carries
+  `dynamic_objects_topic` and the new detector's output. The build still works without
+  it (the node then warns that the topic is ignored); install
+  `ros-$ROS_DISTRO-vision-msgs` (rosdep does) to use them. CI builds the node on Foxy,
+  Humble and Jazzy (Foxy's vision_msgs 2.x layout is handled at compile time); the
+  detector needs vision_msgs 4 (Humble, Jazzy).
+- **C API callers must rebuild:** `lidarloc_tracking` gained fields at its end (the
+  degeneracy remapping's three in #360, the odometry jump release's three in #363, and
+  `seed_correction_guard_tilt_deg` in #373) and `lidarloc_result` gained
+  `degeneracy_remapped`, `degeneracy_dropped_m` and `horizontal_constraint`. Take the new
+  fields from `lidarloc_default_tracking`, which leaves each off.
+
+The release adds the opt-in solution remapping of degenerate alignments (#360), the
+odometry jump release (#363, a quickstart default since #366), the tilt guard that
+fixes the Koide `outdoor_hard_02b` 115-160 s loss (#373), exclusion of detected objects
+from registration (#375) with a map-difference object detector (#374), dynamic
+obstacle tools for your own bags and a walking crowd (#370, #371), the negative result of
+tracking-based prefiltering (#372), and fixes to
+the startup roll and pitch (#368), the guards' warmup (#369) and the reinitialization
+dropout waiver (#376).
+
 **Fixed: a reinitialization reset onto a wrong G2 answer after a short odometry
 stall.** After an odom TF gap of more than 2 s in the last 120 s, the reinitialization
 supervisor reset on a single G2 answer without the second, agreeing one it otherwise
@@ -243,6 +288,15 @@ median), and 1 of 3 at 44%. Nothing changes without a gap over 1 s; no Go2 run o
 stress test had one
 ([docs/benchmark.md](docs/benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
 
+**Experiment (negative result): removing tracked moving objects before registration.**
+`tools/benchmark/dynamic_object_filter.py` (`run_benchmark.py --prefilter ARGS`) tracks
+what is off the map in each scan and removes the moving objects before the localizer
+sees the scan. It finds the people well while the pose is good and makes the alignments
+faster, but on Koide `outdoor_hard_02b` with 150 walking people (5 seeds) it tracked 1
+run where no filter tracked 4 and the map-distance prefilter 2, and lost a clean run once.
+Nothing in the node uses it
+([docs/benchmark.md](docs/benchmark.md#removing-tracked-moving-objects-before-registration-2026-11-30)).
+
 **New: dynamic obstacles on your own bag, without ground truth.** The obstacle
 injector is installed (`ros2 run lidar_localization_ros2 dynamic_obstacles.py`, and
 `launch/dynamic_obstacles.launch.py`) and has a user guide,
@@ -326,6 +380,33 @@ odometry seed, not a coarse guess.
 indoor depth camera (Koide `indoor_hard_01`, an Azure Kinect): clouds of what the map
 lacks converge under the score threshold, and only `min_inlier_ratio` (0.6 within
 `inlier_ratio_distance_m: 0.2` there) rejects them.
+
+### Validation
+
+- The release check: two full Koide `outdoor_hard_02b` replays at 1x passed on
+  `release/v1.14.0` (`main` at `563ccff` plus the version bump), built without a build
+  type, with ndt_omp_ros2 at `17ce1e1`, as for v1.13.0.
+  - **Accuracy:** 0.242 m RMSE in both (0.170 m on the map), as for v1.13.0.
+  - **Coverage:** 100.0% diagnostic coverage in both.
+  - **Alignment:** 18 ms at the median and 45-47 ms at p95, against 16-17 and 41 ms, on
+    the same CPU model (2.10 GHz). v1.13.0 built and replayed on the same hosts,
+    interleaved with two more release runs (two pairs, one per host, as the container
+    restarted between them), measured 17 / 42 and 15 / 38 ms against 16 / 42 and
+    14 / 35 ms for the release, with the same accuracy, so the difference is the host,
+    not the release
+    ([docs/koide-online-replay.md](docs/koide-online-replay.md#v1140-release-verification-2026-12-01),
+    `docs/validation/v1.14.0-koide-20261201`).
+  - **Resources:** the localizer used 0.54-0.56 cores on average (v1.13.0 on the same
+    hosts: 0.46-0.53, the release 0.44-0.51) and held 208 MB anonymous memory in steady
+    state.
+- Boreas, `param/boreas_ndt_velodyne.yaml` on the release build: 0.132 m RMSE over the
+  first 120 s, 0.127 m with `use_imu_preintegration: true`, every scan accepted, as on
+  1.13.0.
+- Both checks run the localizer without quickstart and without the reinitialization
+  supervisor, so the new quickstart defaults with odometry prediction (#366, #373), the
+  bounded dropout waiver (#376) and the opt-in features (#360, #375) are off in them;
+  their results are the Koide, Go2 and synthetic replays cited above, not re-run for
+  the release. The C API is covered by its unit tests.
 
 ## 1.13.0 - 2026-11-28
 

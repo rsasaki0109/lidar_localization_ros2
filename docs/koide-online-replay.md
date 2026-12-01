@@ -122,6 +122,61 @@ python3 tools/readme_media/initial_pose_from_tum.py \
 
 Ground truth supplies only that initial pose and evaluation; it is not an odometry input. Record `/pcl_pose` and `/alignment_status` before playing the bag. For the 150 m comparison, change only `local_map_radius` in the generated localizer YAML.
 
+## v1.14.0 release verification (2026-12-01)
+
+Two full `outdoor_hard_02b` replays at 1x passed on `release/v1.14.0`: `main` at
+`563ccff` plus the version bump, which is not compiled in. The release commit adds only
+docs to the tree that was built and replayed.
+
+- **Build:** both this package and `ndt_omp_ros2` were built as in `AGENTS.md`, without
+  a build type, in a release workspace built from scratch. `lidar_localization_node` is
+  a new executable, as the localizer changed since v1.13.0 (the opt-in degeneracy
+  remapping, the odometry jump release, the tilt guard and the opt-in detected-object
+  exclusion, all off here). `ndt_omp_ros2` was at `17ce1e1` on `humble`, as for v1.13.0.
+- **Setup:** ROS 2 Jazzy in one 4-vCPU cloud container on a 2.10 GHz Xeon, the CPU
+  model of v1.13.0's check, and the same RKO-LIO 0.3.2 binary (`7e91814`, Release) as
+  for v1.6.0 to v1.13.0.
+- **The profile and harness are unchanged.** `localizer.yaml`, RKO's and the QoS file's
+  hashes are identical to v1.13.0's, and the receipts differ only in the localizer hash.
+
+| Metric | Run 1 | Run 2 | Demo acceptance |
+| --- | --- | --- | --- |
+| Position RMSE | 0.242 m | 0.242 m | <= 0.35 m |
+| on / off the map (163.3-259.0 s) | 0.170 / 0.352 m | 0.170 / 0.353 m | — |
+| Diagnostic cloud stamps | 2,209 / 2,209 (100.0%) | 2,209 / 2,209 (100.0%) | >= 97% |
+| Distinct GT-matched pose stamps / expected clouds | 2,201 / 2,209 (99.6%) | 2,201 / 2,209 (99.6%) | >= 95% |
+| Position error p95 | 0.533 m | 0.533 m | — |
+| Maximum output timestamp gap | 0.90 s | 0.90 s | — |
+| Alignment median / p95 | 18 / 47 ms | 18 / 45 ms | — |
+| Localizer CPU, mean / p95 cores | 0.56 / 0.93 | 0.54 / 0.86 | — |
+| Localizer anonymous memory, steady / peak | 208 / 251 MB | 208 / 244 MB | — |
+| Command / RKO / localizer / player exit codes | all 0 | all 0 | successful exit |
+
+RKO dropped 20 frames per run for too few ICP keypoints, as before. Against the v1.13.0
+check:
+
+- **Accuracy:** 0.242 m overall and 0.170 m on the map in both, the same as v1.13.0.
+- **Alignment and CPU:** 18 ms at the median and 45-47 ms at p95 with 0.54-0.56 cores,
+  against 16-17 and 41 ms with 0.51-0.52 cores, on the same CPU model. To separate the
+  host from the code, v1.13.0 (`d626aa7`) was built on this host (same flags, on the
+  same `ndt_omp_ros2` source) and replayed twice, interleaved with two more replays of
+  the release build. The container restarted between the two pairs, so each pair ran on
+  its own host:
+
+  | Build, same host | RMSE (on the map) | Alignment median / p95 | CPU, mean cores |
+  | --- | --- | --- | --- |
+  | Pair 1: v1.13.0 / v1.14.0 | 0.242 / 0.242 m (0.170 / 0.171 m) | 17 / 42 vs 16 / 42 ms | 0.53 vs 0.51 |
+  | Pair 2: v1.13.0 / v1.14.0 | 0.242 / 0.242 m (0.170 / 0.170 m) | 15 / 38 vs 14 / 35 ms | 0.46 vs 0.44 |
+
+  So the slower times of the two release runs come from the host, not from the release.
+
+Machine-readable summaries and receipts of [run 1](validation/v1.14.0-koide-20261201/run1/summary.json)
+and [run 2](validation/v1.14.0-koide-20261201/run2/summary.json), and the
+[provenance](validation/v1.14.0-koide-20261201/provenance.json) record the result,
+configuration, executable hashes and the same-host comparison.
+[Download the logs, trajectories, resource samples and receipts of both runs](validation/v1.14.0-koide-20261201/evidence.tar.gz).
+Archive SHA-256: `5e1c0d5ba155c33c67f1faa7d43e05f8ddc74a5ecbb5cf7e6b075e0b20d19f33`. It contains no bag or map files.
+
 ## v1.13.0 release verification (2026-11-28)
 
 Two full `outdoor_hard_02b` replays at 1x passed on `release/v1.13.0`: `main` at
