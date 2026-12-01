@@ -658,6 +658,17 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         help=advanced("bbs3d: threads of the search (default: 4)"),
     )
     tuning.add_argument(
+        "--global-search-nice",
+        type=int,
+        default=0,
+        help=advanced(
+            "nice value (0-19) of the thread that runs a global search, so it "
+            "takes the cores the odometry and the localizer leave idle and "
+            "gives way when they ask (default: 0, the service thread at the "
+            "node priority; docs/global_localization.md)"
+        ),
+    )
+    tuning.add_argument(
         "--g3-recovery",
         action=BooleanOptionalAction,
         default=True,
@@ -996,6 +1007,9 @@ def launch_parts(args, config_args, config_path: Path, state_path: Path):
         values["g2_global_search_engine"] = args.global_search_engine
         values["g2_bbs3d_timeout_sec"] = args.bbs3d_timeout_sec
         values["g2_bbs3d_num_threads"] = args.bbs3d_threads
+    if args.global_search_nice != 0:
+        # Only off the default, so a command line reads as before.
+        values["g2_search_nice"] = args.global_search_nice
     parts = ["ros2", "launch", "lidar_localization_ros2", "quickstart.launch.py"]
     parts.extend(
         f"{key}:={value}"
@@ -1094,6 +1108,8 @@ def _validate(args) -> str | None:
         return "--bbs3d-timeout-sec must be a finite time above 0."
     if args.bbs3d_threads < 1:
         return "--bbs3d-threads must be 1 or more."
+    if not 0 <= args.global_search_nice <= 19:
+        return "--global-search-nice must be 0-19."
     if (
         not math.isfinite(args.occupancy_inflate_radius_m)
         or args.occupancy_inflate_radius_m < 0.0

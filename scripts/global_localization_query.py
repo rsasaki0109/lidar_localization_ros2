@@ -19,6 +19,7 @@ ranked like the 2D candidates. The default, bbs2d, is unchanged.
 
 from __future__ import annotations
 
+import concurrent.futures
 import math
 import os
 import sys
@@ -272,6 +273,61 @@ def validate_bbs3d_config(config) -> None:
         )
     if problems:
         raise ValueError("; ".join(problems))
+
+
+MAX_SEARCH_NICE = 19
+
+
+def lower_thread_priority(nice: int) -> str | None:
+    """Raise the nice value of the calling thread to NICE; None, or why it failed.
+
+    On Linux a nice value belongs to a thread, not a process, and a thread the
+    calling thread starts afterwards (the OpenMP team of a scoring alignment or of
+    the 3D search) inherits it. Raising it needs no privilege; undoing it does.
+    """
+    if nice <= 0:
+        return None
+    try:
+        os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), nice)
+    except (AttributeError, OSError) as exc:
+        return str(exc)
+    return None
+
+
+class SearchRunner:
+    """Runs the blocking G2 search on a thread of its own, below the other nodes.
+
+    A query is a few seconds of compute that the odometry and the localizer, on
+    the same few cores, would rather have: with ``nice`` > 0 it runs on one
+    dedicated thread at that nice value (the service callback waits for it),
+    so it takes the cores they leave idle and gives way when they ask. With 0 the
+    callable runs on the calling thread, as before.
+    """
+
+    def __init__(self, nice: int = 0) -> None:
+        if not 0 <= nice <= MAX_SEARCH_NICE:
+            raise ValueError(f"search_nice must be 0-{MAX_SEARCH_NICE}")
+        self.nice = int(nice)
+        self.error: str | None = None
+        self._executor = None
+        if self.nice > 0:
+            self._executor = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="g2_search",
+                initializer=self._lower_priority,
+            )
+
+    def _lower_priority(self) -> None:
+        self.error = lower_thread_priority(self.nice)
+
+    def run(self, function, *args, **kwargs):
+        if self._executor is None:
+            return function(*args, **kwargs)
+        return self._executor.submit(function, *args, **kwargs).result()
+
+    def shutdown(self) -> None:
+        if self._executor is not None:
+            self._executor.shutdown(wait=False)
 
 
 def resident_set_mb() -> float | None:

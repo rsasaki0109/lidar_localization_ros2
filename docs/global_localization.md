@@ -107,6 +107,19 @@ node parameters without the `g2_` prefix). Their defaults keep the behavior abov
 [On Boreas](#on-the-boreas-fixture-map-wide-queries) they bring a query from 19 s to
 2 s.
 
+**`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
+`--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
+0 the query runs on the node's service thread at its own priority, as before. Above 0
+it runs on a thread of its own (the service callback waits for it) at that nice value,
+and the OpenMP team of a search or of a multi-threaded scoring inherits it, so the search
+takes the cores the odometry and the localizer leave idle and gives way when they ask.
+On the 4-vCPU Koide crowd benchmark a query never held RKO-LIO's odom TF up by more than
+0.65 s, with or without it. Nice 19 made queries 8-19% slower and cut the localizer's
+slowdown during them from +22% to +5% on a clean run but from +29% to +25% with the
+crowd (one run per setting;
+[measurements](benchmark.md#does-a-g2-query-starve-the-odometry-2026-12-01)), so it is off. Try it on a small computer where the localizer is slower than its scans
+arrive. Raising a nice value needs no privilege; the node warns once if the call fails.
+
 While a query runs, the node publishes JSON progress on
 `/global_localization_node/status` (`std_msgs/String`: `query_id`, `phase`
 `started`/`search`/`scoring`/`done`, `done`/`total` counts (`total` is the

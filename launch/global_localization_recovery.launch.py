@@ -349,6 +349,11 @@ def generate_launch_description():
                         '0 keeps them all. Returns from beyond the mapped area '
                         'dominate the fitness score otherwise.'),
         DeclareLaunchArgument(
+            'g2_search_nice', default_value='0',
+            description='Nice value (0-19) of the thread that runs the G2 search, so '
+                        'it takes the cores the odometry and the localizer leave idle; '
+                        '0 runs it on the service thread at the node priority.'),
+        DeclareLaunchArgument(
             'g2_ndt_num_threads', default_value='1',
             description='Threads of each G2 NDT scoring alignment and fitness score '
                         '(the KDTREE neighbour search always uses one).'),
@@ -495,6 +500,8 @@ def generate_launch_description():
             # g2_ndt_num_threads says. The default search is DIRECT7.
             'ndt_num_threads': ParameterValue(
                 LaunchConfiguration('g2_ndt_num_threads'), value_type=int),
+            'search_nice': ParameterValue(
+                LaunchConfiguration('g2_search_nice'), value_type=int),
             'ndt_local_map_radius': ParameterValue(
                 LaunchConfiguration('g2_ndt_local_map_radius'), value_type=float),
             'ndt_scan_max_range': ParameterValue(

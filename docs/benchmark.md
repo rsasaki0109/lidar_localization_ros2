@@ -2392,6 +2392,104 @@ answers.
 - The speed is platform-specific: a vehicle above 5 m/s through a gap waits for a
   second answer.
 
+### Does a G2 query starve the odometry? (2026-12-01)
+
+[The reset above](#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30) came
+after RKO-LIO's odom TF stopped for 3.7 s inside a 5.1 s G2 query, and a no-op control run
+showed 2.3 s in 4.6 s. The question was whether the search takes the CPU the
+odometry needs on 4 vCPUs. On a fresh 4-vCPU machine (Koide `outdoor_hard_02b`,
+RKO-LIO, quickstart defaults, the crowd of [the injector](dynamic_obstacles.md)) **it
+does not, in a way these runs can see**. This section is what was measured, and the one
+change it leaves in the repository, which is opt-in.
+
+**What the search is.** `global_localization_node` answered queries of 3-8 s (mean 3.6 s;
+`g2_candidate_source:=bbs`, 8 candidates scored by `g2_ndt_score` on one thread:
+`ndt_num_threads` 1, and the 2D search has no OpenMP). Per-thread CPU of the node
+(`/proc/<pid>/task`, 1 s windows): one Python thread at 58-83% of a core, a second at up
+to 34% once, the other 14 idle; no TBB, no OpenMP team. In one run the rest of the
+pipeline took 70% of a core for the injector, 108% for the localizer (4 OpenMP threads at
+10-26% each) and 19% for RKO-LIO: about 2.3 of 4 cores busy without a query and 2.8
+with one. A search adds one runnable thread; it does not oversubscribe the machine.
+
+**The odom TF.** `record_pose.py` now logs the arrival time and stamp of every odom TF
+(`odom_tf.csv`), and `tools/benchmark/g2_starvation_report.py` splits them by the
+intervals of the queries in `quickstart.log`. A TF's delay is how much later than its
+stamp it arrived, less the run's own floor (the player publishes in real time).
+RKO-LIO alone (no localizer, no injector, no G2) has a delay of at most 41 ms; with the
+injector, 72 ms. Over 8 full runs (4 on `main`, 4 with a nice-19 search; 63 queries of
+3-8 s) the largest delay of a TF arriving during a query was **0.65 s** (one run, two
+TFs over 0.5 s), against 0.34 s outside queries (one TF over 0.5 s, 0.98 s, in another
+run):
+
+| | odom TF delay, max in / outside a query (s) | TFs over 0.5 s late, in / outside | max odom TF stamp gap, in / outside (s) |
+|---|---|---|---|
+| 4 runs, `main` (35 queries) | 0.65 / 0.34 | 2 / 0 | 1.9 / 1.8 |
+| 4 runs, search at nice 19 (28 queries) | 0.25 / 0.98 | 0 / 1 | 2.1 / 1.7 |
+| queries forced every ~4 s (half of the run), `main`, clean and seed 2 (76 queries) | 0.35 / 0.33 | 0 / 0 | 1.3 / 1.4 |
+| the same at nice 19 (66 queries) | 0.34 / 0.34 | 0 / 0 | 1.6 / 1.5 |
+
+**The gaps are in the data.** `outdoor_hard_02b`'s `/livox/points` has 163 gaps over
+0.25 s: 60 of the bag's 298 s have no scan (7.5 scans/s; the longest gap is 1.0 s).
+RKO-LIO drops the scan after a 1 s gap and re-anchors (`LiDAR scan gap of ... exceeds
+max_scan_delta_sec`), so its TF stops for 1.5-2 s there. The longest stamp gaps recur
+at the same bag seconds in every run, with a query or without (44.5, 78.5, 187.5 and
+233-239 s, 1.1-2.1 s; RKO-LIO alone: 1.2 s at 78.6 s). A query in the supervisor's
+window, 220-254 s, only has to coincide with them. The 3.7 s gap of the reset above was
+not reproduced (the longest here is 2.1 s); I could not tell whether it was starvation
+on that machine or the same patch of the bag.
+
+**What a query does cost: the localizer.** Its alignment time (`alignment_time_sec`) was
+higher while a query ran: 0.100 s against 0.081 s over the four `main` runs (+23%; per
+run +48-67% with the crowd, -7% clean). That comparison is partly confounded: the
+supervisor queries when scans are rejected, and those align slower anyway. With the
+queries forced every 4 s on a tracking localizer, where it is not, the localizer took
+0.072 s against 0.058 s (+24%; clean +22%, seed 2 +29%).
+
+**The change** (opt-in, default off): `search_nice` (launch `g2_search_nice`, quickstart
+`--global-search-nice`, 0-19) runs the search on a thread of its own at that nice value;
+the service callback waits for it. On Linux a nice value belongs to the thread, and the
+OpenMP team a search starts inherits it. The search then takes the idle cores and gives
+way when the odometry or the localizer ask. It cost query time and bought little here:
+
+| | queries | mean / max query (s) | localizer alignment, in / outside a query (s) |
+|---|---|---|---|
+| forced, `main` | 76 | 3.4 / 7.0 | 0.072 / 0.058 |
+| forced, nice 19 | 66 | 4.1 / 8.0 | 0.067 / 0.059 |
+| natural, `main` | 35 | 3.6 / 7.6 | 0.100 / 0.081 |
+| natural, nice 19 | 28 | 3.9 / 5.8 | 0.089 / 0.064 |
+
+In the forced runs the localizer's inflation went from +22% to +5% clean, and from
++29% to +25% with the crowd; in the natural runs (confounded) from +23% to +39%. One
+run per cell, so within the noise of this machine, and the queries take 8-19% longer. It
+is therefore not a default: the quickstart and the launch files keep the node's
+own priority, and nothing about the reinitialization changes. On a small computer where
+the localizer's time matters more than the search's (the Go2 class of
+[low-resource](#low-resource-budget-go2-mid-360) budgets) it is the first thing to try; it
+was not measured there.
+
+**Localizer accuracy** (median / p95 / max xy in m, one run per cell; `main`'s seed 1
+varied between runs: medians of 1.63, 0.18 and 2.81 m in three):
+
+| run | `main` | search at nice 19 |
+|---|---|---|
+| pedestrians seed 1 | 2.81 / 33.5 / 43.0 (lost); earlier runs 1.63 / 3.85 / 9.11 and 0.18 / 3.47 / 4.77 | 0.17 / 0.90 / 1.45 |
+| pedestrians seed 2 | 0.15 / 0.90 / 1.45 | 0.13 / 0.89 / 2.48 (pilot: 0.15 / 0.73 / 1.45) |
+| pedestrians seed 3 | 0.13 / 0.55 / 1.58 (earlier run 0.16 / 0.63 / 2.78) | 0.16 / 0.90 / 3.52 |
+| clean | 0.09 / 0.43 / 1.45 | 0.08 / 0.36 / 1.45 |
+
+**The first check run.** The seed 1 run that gave a median of 10.9 m and `Odometry
+stalled (registration loop over 10 s)` is not explained by G2 here. Of 14 later runs, 3
+(all with the crowd, `main` or nice 19) also ended with a worst RKO-LIO `ROS Registration
+Loop` of 14 s (the others 3.4-5.9 s), and the odom TF of those runs has no stamp gap
+over 2.1 s; the profile has no time for the loop, so it is not tied to a query. The
+stall warning (`benchmark_eval.ODOMETRY_STALL_SEC`) fired on those 3 runs too, which
+otherwise tracked at 0.13-0.15 m median.
+
+**Not shown:** that a search never delays RKO-LIO on another machine; the cause of the
+3.7 s gap; that nice 19 helps the localizer (one run per cell); the 3D engine
+(`--global-search-engine bbs3d`, 4 OpenMP threads by default, which would take cores; not
+run); live supervisor runs with `search_nice` set.
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`
