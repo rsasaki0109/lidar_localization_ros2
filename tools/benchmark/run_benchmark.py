@@ -43,6 +43,12 @@ republishes it as ``odom -> BASE`` (the case's ``odom_fault_base_frame``, defaul
 livox_frame) with a step or a drift (its ``--at`` counts from the bag's first stamp);
 the offset it applied is logged to odom_fault.csv in the run directory.
 
+Before anything starts, the IMU topics a case plays (its ``topics`` of type
+sensor_msgs/msg/Imu, or the odometry's ``imu_topic:=``/``imu:=`` argument) are
+checked for an acceleration in g (scripts/bag_imu_units.py: mean |a| of the first
+100 messages under 3): such a bag fails fast. A case with ``imu_units_check: false``
+(an odometry that reads g) or ``--skip-imu-units-check`` skips it.
+
 usage: run_benchmark.py SUITE.yaml --out DIR [--repeats N] [--case NAME ...]
                         [--inject ARGS [--prefilter ARGS | --detector ARGS]]
                         [--odom-fault ARGS]
@@ -65,7 +71,9 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
+import bag_imu_units
 import benchmark_eval
 import perception_eval
 
@@ -408,6 +416,42 @@ def odom_fault_command(
     ]
 
 
+def case_imu_topics(case: dict) -> list[str]:
+    """IMU topics a case plays to its odometry: its topics (all of the bag's, without
+    a list; the check keeps those of type sensor_msgs/msg/Imu) and the odometry's
+    imu_topic:= or imu:= argument. Empty when the case turns the check off."""
+    if not case.get("imu_units_check", True):
+        return []
+    topics = [str(topic) for topic in case.get("topics", [])]
+    if not topics:
+        topics = bag_imu_units.bag_imu_topics(Path(case["bag"]))
+    for argument in case.get("odometry_args", []):
+        name, sep, value = str(argument).partition(":=")
+        if sep and name in ("imu_topic", "imu") and value not in topics:
+            topics.append(value)
+    return topics
+
+
+def check_imu_units(cases: list[dict]) -> str | None:
+    """Why a case's bag cannot be played (its IMU looks like it is in g), or None."""
+    for case in cases:
+        # A missing bag fails in its run, as before.
+        if not Path(case["bag"]).exists():
+            continue
+        try:
+            topics = case_imu_topics(case)
+            if topics:
+                bag_imu_units.check_imu_units(Path(case["bag"]), topics)
+        except bag_imu_units.ImuUnitsError as exc:
+            return f"{case['name']}: {exc}"
+        except ImportError as exc:
+            print(
+                f"[benchmark] {case['name']}: IMU units not checked ({exc})",
+                flush=True,
+            )
+    return None
+
+
 def inject_topic(case: dict) -> str:
     return str(case.get("inject_topic", case["topics"][0]))
 
@@ -706,6 +750,12 @@ def main(argv=None) -> int:
         metavar="SEC",
         help="play only this many seconds of each bag (e.g. to score startups)",
     )
+    parser.add_argument(
+        "--skip-imu-units-check",
+        action="store_true",
+        help="play bags whose IMU acceleration looks like it is in g (mean |a| of "
+        "the first 100 messages under 3) instead of failing",
+    )
     args = parser.parse_args(argv)
 
     cases = [
@@ -713,6 +763,14 @@ def main(argv=None) -> int:
         for case in load_suite(args.suite)
         if not args.case or case["name"] in args.case
     ]
+    if not args.evaluate_only and not args.skip_imu_units_check:
+        problem = check_imu_units(cases)
+        if problem:
+            print(
+                f"[benchmark] {problem} (--skip-imu-units-check to play it anyway)",
+                file=sys.stderr,
+            )
+            return 2
     for case in cases:
         case["quickstart_args"] = list(case["quickstart_args"]) + shlex.split(
             args.quickstart_args

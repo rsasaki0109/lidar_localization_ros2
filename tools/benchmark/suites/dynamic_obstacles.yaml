@@ -26,6 +26,8 @@ cases:
       - imu_topic:=/livox/imu
       - rko_param_file:=${SUITE_DIR}/rko_lio_jeplo.yaml
     topics: [/livox/lidar, /livox/imu]
+    # IMU in g, as in go2_jeplo.yaml: the IMU-unit check is off.
+    imu_units_check: false
     inject:
       - --pattern=random:-7:52
       - --ground-z=0

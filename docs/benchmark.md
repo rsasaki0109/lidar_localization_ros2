@@ -2500,6 +2500,110 @@ otherwise tracked at 0.13-0.15 m median.
 (`--global-search-engine bbs3d`, 4 OpenMP threads by default, which would take cores; not
 run); live supervisor runs with `search_nice` set.
 
+### A robust release agreement (2026-12-10)
+
+An earlier look at the crowd losses on Koide `outdoor_hard_02b` (pedestrian injector,
+`--people 150 --person-shape human --active 40:`) found `map -> odom` turned by 4-8
+degrees during the 110-130 s swing, and then a hold that never ended: at the guards'
+release all of the last 10 rejected corrections must lie within 0.3 m and 5 degrees of
+the released one, and among people they scatter by tenths of a metre and a few degrees
+with the odd one 7-10 degrees off, so the release reported
+`seed_correction_guard_release_disagreed` scan after scan (387 times in the lost run).
+With a turned `map -> odom` the right corrections back also differ by the turn times the
+distance walked (0.1 m per metre at 6 degrees), even when every one is right.
+
+**Two opt-in changes** to the release agreement (both off by default, so nothing changes
+unless set):
+
+- `seed_correction_guard_release_agreement_min_scans` M (quickstart
+  `--seed-correction-release-agreement-min-scans`): the released answer needs to agree
+  with only M of the last N = `_scans` rejected ones (0, or M >= N: all N, as before).
+  With M > N / 2 it is the answer of a majority: two answers that each agree with a
+  majority share one, so they lie within twice the tolerance of each other; an alias
+  that flickers in every other scan agrees with only half and is still held.
+- `seed_correction_guard_release_agreement_rigid` (quickstart
+  `--seed-correction-release-agreement-rigid`): each held correction is compared as the
+  rigid correction it is (a turn by its yaw about its own seed plus its offset), moved
+  to the current seed: it then corrects the current seed by its offset plus the turn
+  of the seed's displacement. A turned `map -> odom` gives agreeing corrections while
+  the sensor walks.
+
+**Replay.** The deterministic replay of the earlier investigation (bag scans with the
+crowd rendered offline, the logged RKO-LIO odometry of each base run, the scans and
+odometry-gap restarts the live node processed, quickstart gate settings) on the core
+`lidarloc_localize`. With both off it reproduces the replay of `main` exactly. Median /
+p95 / max xy (m) and the number of `seed_correction_guard_release_disagreed`:
+
+| input | main (all 10) | 8 of 10 | rigid, all 10 | rigid, 8 of 10 |
+|---|---|---|---|---|
+| crowd seed 1 | 0.16 / 0.87 / 1.45 (26) | same (21) | same (26) | same (22) |
+| crowd seed 2 | 0.15 / 1.18 / 4.33 (83) | same (50) | same (80) | same (48) |
+| crowd seed 3 | 0.14 / 0.63 / 1.45 (25) | same (23) | same (25) | same (23) |
+| crowd seed 4 | 0.15 / 1.40 / 3.00 (42) | same (41) | same (42) | same (41) |
+| crowd seed 5 | 0.16 / 0.86 / 1.98 (88) | same (63) | same (83) | same (54) |
+| clean 1 | 0.08 / 0.57 / 1.45 (101) | 0.08 / 0.30 / 1.45 (43) | 0.08 / 0.57 / 1.45 (116) | 0.08 / 0.31 / 1.45 (48) |
+| clean 2 | 0.08 / 0.32 / 1.45 (10) | same (10) | same (10) | same (10) |
+
+None of these replays loses track with `main`, so they show only that nothing gets
+worse. To make the hold happen on demand, the odometry fed to the replay was turned
+about its position at a set time (a heading jump; the localizer must correct it) or
+shifted (an odometry jump):
+
+| input | main (all 10) | 8 of 10 | rigid, all 10 | rigid, 8 of 10 |
+|---|---|---|---|---|
+| seed 4, -7 deg at 150 s | 1.29 / 9.22 / 10.59 (239) | 0.15 / 1.40 / 3.00 (50) | 0.15 / 1.40 / 3.00 (46) | 0.15 / 1.40 / 3.00 (40) |
+| clean 1, -6 deg at 120 s | 0.08 / 2.55 / 4.25 (174) | 0.08 / 1.46 / 4.25 (120) | 0.08 / 0.70 / 1.45 (116) | 0.08 / 0.45 / 1.45 (46) |
+| seed 2, +7 deg at 60 s | 4.85 / 17.96 / 19.70 (372) | same (372) | same (372) | same (372) |
+| seed 2, 0.7 m at 108 s | 4.85 / 17.96 / 19.70 (382) | same (382) | same (382) | same (382) |
+| 8 other jump / input pairs | as `main` or better (p95) | | | |
+
+In the first two the hold of `main` lasted to the end or for 30 s; both changes ended
+it, and together they ended it soonest. The two seed 2 runs are the live loss of
+seed 2 replayed (the same 17.96 / 19.70 m): there the pose had already gone 4-6 m off
+at 130-150 s through accepted alignments that turned `map -> odom`, and the scans of the
+hold fit at 18-30 (threshold 6). No agreement rule helps then: an agreed answer is
+still rejected by the fitness gate, and the answers are local minima within a metre of
+the seed, not the 6 m back. `seed_correction_guard_release_disagreed` is reported
+before the fitness gate, so it hides that: in the lost live run of seed 2, from 170 s
+on, 0-14% of the disagreeing scans would have passed the fitness gate.
+
+**Safety: a wrong seed.** Releases (an accepted scan after at least 30 rejections) were
+counted as bad when they took the pose more than 0.1 m farther from the truth than the
+seed was, and over 0.5 m from it. Over 115 replays (the tables above, M = 6 and 7 as
+well, and 18 more with the odometry shifted by 2.5 m at 108 s, 3 m at 60 s and 2.5 m at
+200 s, off the map, on clean 1 and seeds 1 and 3, `main` against both changes): one bad
+release (0.83 m, seed 4 with the 0.7 m shift) in every configuration including `main`,
+and one of `main` alone while it was already 9 m off (seed 4, -7 degrees); none added
+by either change. The maxima of the
+shifted runs are the same in all (2.7-3.4 m: the shift itself, before the pose comes
+back). The unit tests hold an alias that answers every other scan at 6 of 10, and an
+outlier answer agrees with nobody but itself.
+
+**Live** (`run_benchmark.py tools/benchmark/suites/dynamic_obstacles.yaml --case
+outdoor_hard_02b --repeats 1`, crowd seeds as above, clean with `--scenario crowd
+--fraction 0`; `main` from the earlier investigation, plus the reruns marked *):
+
+| run | main | 8 of 10, rigid |
+|---|---|---|
+| clean 1 | 0.08 / 0.54 / 1.45; 0.09 / 0.38 / 1.45 * | 0.09 / 0.40 / 1.44 |
+| clean 2 | 0.08 / 0.32 / 1.45 | 0.09 / 0.39 / 1.45 |
+| seed 1 | 0.15 / 0.90 / 1.45; 0.16 / 0.52 / 1.45 * | 0.17 / 0.85 / 1.45 |
+| seed 2 | LOST 4.62 / 17.96 / 19.70; 0.17 / 0.93 / 1.45 *; 0.16 / 0.91 / 2.07 * | 0.14 / 0.76 / 1.44; 0.16 / 0.90 / 1.45 |
+| seed 3 | 0.14 / 0.63 / 1.46 | 0.16 / 0.78 / 1.46 |
+| seed 4 | 0.14 / 1.40 / 3.00 | 0.15 / 0.97 / 1.46 |
+| seed 5 | 0.16 / 0.87 / 2.12 | 0.16 / 0.69 / 1.45 |
+
+No run with the change was lost and clean did not get worse, but the one loss of `main`
+did not come back in two reruns either, so these runs cannot show that the change
+prevents it; the replay above says it would not have.
+
+**Not a default.** The change helps where the hold is the problem (a right answer that
+scatters, or a turned `map -> odom` while the scans still fit), and does no harm in any
+run here, but the crowd loss it was meant for starts earlier, in what the guards
+accept while tracking, and is not fixed by it. Not shown: the EIL_Box platform alias
+that motivated the agreement (no JEPLO data on this machine); more than one live run per
+cell.
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`

@@ -102,6 +102,22 @@ struct MeasurementGateParams
   int seed_correction_guard_release_agreement_scans{0};
   double seed_correction_guard_release_agreement_translation_m{0.3};
   double seed_correction_guard_release_agreement_yaw_deg{5.0};
+  // Robust release agreement.  Among people a correction that is right
+  // scatters by tenths of a metre and a few degrees from scan to scan, with
+  // the odd answer 7-10 degrees off, so all N rarely agree and the hold can
+  // last for minutes while the pose follows the odometry away.  With
+  // release_agreement_min_scans M (0 < M < N) a released answer needs to
+  // agree with only M of the last N rejected ones; M > N / 2 keeps it the
+  // answer of a majority (two answers each agreeing with a majority agree with
+  // a common one).  0 (or M >= N) needs all N, as before.
+  int seed_correction_guard_release_agreement_min_scans{0};
+  // With release_agreement_rigid each held correction is compared as the rigid
+  // map-frame correction it is (a turn about its seed plus a shift), moved to
+  // this scan's seed: when map -> odom is turned by an angle, the correction
+  // back grows by that angle times the distance walked, so the held ones
+  // differ by tenths of a metre per metre even when every answer is right.
+  // Off compares the horizontal offsets as they were, as before.
+  bool seed_correction_guard_release_agreement_rigid{false};
 
   // Agreement release.  The guards above let go of an offset only after
   // release_rejections scans in a row were rejected; an accepted scan near the
@@ -384,19 +400,24 @@ private:
   std::deque<Entry> entries_;
 };
 
-// Map-frame corrections (result minus seed: dx, dy, signed yaw) of the most
-// recent scans the seed correction guards rejected, for the release agreement.
+// Map-frame corrections (result minus seed: dx, dy, signed yaw, and the seed's
+// horizontal position) of the most recent scans the seed correction guards
+// rejected, for the release agreement.
 class SeedCorrectionReleaseHistory
 {
 public:
   void clear() {entries_.clear();}
 
-  void add(double dx, double dy, double dyaw_deg, std::size_t capacity)
+  void add(
+    double dx, double dy, double dyaw_deg, std::size_t capacity, double seed_x = 0.0,
+    double seed_y = 0.0)
   {
-    if (capacity == 0 || !std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dyaw_deg)) {
+    if (capacity == 0 || !std::isfinite(dx) || !std::isfinite(dy) || !std::isfinite(dyaw_deg) ||
+      !std::isfinite(seed_x) || !std::isfinite(seed_y))
+    {
       return;
     }
-    entries_.push_back({dx, dy, dyaw_deg});
+    entries_.push_back({dx, dy, dyaw_deg, seed_x, seed_y});
     while (entries_.size() > capacity) {
       entries_.pop_front();
     }
@@ -411,19 +432,59 @@ public:
     if (scans == 0) {
       return true;
     }
-    if (entries_.size() < scans || !std::isfinite(dx) || !std::isfinite(dy) ||
-      !std::isfinite(dyaw_deg))
+    return agreeingCount(dx, dy, dyaw_deg, scans, translation_m, yaw_deg) == scans;
+  }
+
+  // How many of the latest `scans` corrections lie within translation_m
+  // (horizontal) and yaw_deg of (dx, dy, dyaw_deg); 0 when fewer are held or
+  // the correction is not finite. With rigid, each held correction is first
+  // moved to the seed at (seed_x, seed_y): a turn by its yaw about its own seed
+  // plus its offset, it corrects that seed by its offset plus the turn of the
+  // seed's displacement, (R - I) (seed - its seed).
+  std::size_t agreeingCount(
+    double dx, double dy, double dyaw_deg, std::size_t scans, double translation_m,
+    double yaw_deg, bool rigid = false, double seed_x = 0.0, double seed_y = 0.0) const
+  {
+    if (scans == 0 || entries_.size() < scans || !std::isfinite(dx) || !std::isfinite(dy) ||
+      !std::isfinite(dyaw_deg) || !std::isfinite(seed_x) || !std::isfinite(seed_y))
     {
-      return false;
+      return 0;
     }
+    std::size_t count = 0;
     for (auto it = entries_.end() - static_cast<std::ptrdiff_t>(scans); it != entries_.end(); ++it) {
-      const double yaw_diff =
-        std::abs(std::remainder(it->dyaw_deg - dyaw_deg, 360.0));
-      if (std::hypot(it->dx - dx, it->dy - dy) > translation_m || yaw_diff > yaw_deg) {
-        return false;
+      double held_dx = it->dx;
+      double held_dy = it->dy;
+      if (rigid) {
+        const double yaw = it->dyaw_deg * 3.14159265358979323846 / 180.0;
+        const double cos_1 = std::cos(yaw) - 1.0;
+        const double sin_y = std::sin(yaw);
+        const double ex = seed_x - it->seed_x;
+        const double ey = seed_y - it->seed_y;
+        held_dx += cos_1 * ex - sin_y * ey;
+        held_dy += sin_y * ex + cos_1 * ey;
+      }
+      const double yaw_diff = std::abs(std::remainder(it->dyaw_deg - dyaw_deg, 360.0));
+      if (std::hypot(held_dx - dx, held_dy - dy) <= translation_m && yaw_diff <= yaw_deg) {
+        ++count;
       }
     }
-    return true;
+    return count;
+  }
+
+  // Whether (dx, dy, dyaw_deg) at the seed (seed_x, seed_y) agrees with the
+  // last `scans` held corrections as the release agreement parameters ask:
+  // with all of them, or with min_scans of them when 0 < min_scans < scans.
+  bool releaseAgrees(
+    double dx, double dy, double dyaw_deg, double seed_x, double seed_y, std::size_t scans,
+    std::size_t min_scans, double translation_m, double yaw_deg, bool rigid) const
+  {
+    if (scans == 0) {
+      return true;
+    }
+    const std::size_t needed = (min_scans > 0 && min_scans < scans) ? min_scans : scans;
+    return entries_.size() >= scans &&
+           agreeingCount(dx, dy, dyaw_deg, scans, translation_m, yaw_deg, rigid, seed_x, seed_y) >=
+           needed;
   }
 
   std::size_t size() const {return entries_.size();}
@@ -434,6 +495,8 @@ private:
     double dx;
     double dy;
     double dyaw_deg;
+    double seed_x;
+    double seed_y;
   };
   std::deque<Entry> entries_;
 };

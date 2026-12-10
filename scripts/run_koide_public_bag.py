@@ -15,6 +15,7 @@ import time
 import zipfile
 from pathlib import Path
 
+import bag_imu_units
 import koide_public_bag as data_tool
 
 
@@ -135,6 +136,12 @@ def parser():
         metavar="COMMAND",
         help="run the localizer under COMMAND, e.g. 'taskset -c 2,3'; its memory and "
         "CPU time are still sampled from the node itself",
+    )
+    result.add_argument(
+        "--skip-imu-units-check",
+        action="store_true",
+        help="replay the prepared bag even if its IMU acceleration looks like it is "
+        "in g (mean |a| of the first 100 messages under 3)",
     )
     result.add_argument(
         "--dry-run",
@@ -540,6 +547,8 @@ def main(argv=None):
         print("Verifying official assets and preparing the SI bag cache", flush=True)
         raw, map_path, reference = data_tool.prepare_assets(data, args.download)
         bag = data_tool.prepare_si_bag(raw, data / "outdoor_hard_02b_si")
+        if not args.skip_imu_units_check:
+            bag_imu_units.check_imu_units(bag, [data_tool.IMU])
         output.mkdir(parents=True, exist_ok=True)
         os.environ["ROS_DOMAIN_ID"] = str(args.ros_domain_id)
         return run_replay(args, output, bag, map_path, reference, paths)

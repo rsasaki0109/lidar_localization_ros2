@@ -137,6 +137,8 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("seed_correction_guard_release_agreement_scans", 0);
   declare_parameter("seed_correction_guard_release_agreement_translation_m", 0.3);
   declare_parameter("seed_correction_guard_release_agreement_yaw_deg", 5.0);
+  declare_parameter("seed_correction_guard_release_agreement_min_scans", 0);
+  declare_parameter("seed_correction_guard_release_agreement_rigid", false);
   declare_parameter("seed_correction_guard_agreement_release_scans", 0);
   declare_parameter("seed_correction_guard_agreement_release_translation_m", 0.15);
   declare_parameter("seed_correction_guard_agreement_release_yaw_deg", 2.0);

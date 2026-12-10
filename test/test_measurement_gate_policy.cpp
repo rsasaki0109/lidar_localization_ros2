@@ -207,6 +207,92 @@ void test_seed_correction_release_history_agreement()
   assert(!ll::isSeedCorrectionGuardRejection("fitness_score_over_threshold_rejected"));
 }
 
+// A majority release agreement: the released answer needs M of the last N.
+void test_seed_correction_release_history_majority()
+{
+  ll::SeedCorrectionReleaseHistory history;
+  // Ten answers near (0.6, 0) with two outliers among them, one 1.5 m off and
+  // one turned 9 degrees.
+  for (int k = 0; k < 10; ++k) {
+    const double dx = (k == 3) ? 2.1 : 0.6 + 0.02 * (k % 3);
+    const double dyaw = (k == 7) ? 9.0 : 1.0;
+    history.add(dx, 0.0, dyaw, 10);
+  }
+  assert(history.agreeingCount(0.6, 0.0, 1.0, 10, 0.3, 5.0) == 8);
+  // All ten: held, as before; min_scans 0 or >= N mean all.
+  assert(!history.agrees(0.6, 0.0, 1.0, 10, 0.3, 5.0));
+  assert(!history.releaseAgrees(0.6, 0.0, 1.0, 0.0, 0.0, 10, 0, 0.3, 5.0, false));
+  assert(!history.releaseAgrees(0.6, 0.0, 1.0, 0.0, 0.0, 10, 10, 0.3, 5.0, false));
+  assert(!history.releaseAgrees(0.6, 0.0, 1.0, 0.0, 0.0, 10, 12, 0.3, 5.0, false));
+  // Eight of ten: released.
+  assert(history.releaseAgrees(0.6, 0.0, 1.0, 0.0, 0.0, 10, 8, 0.3, 5.0, false));
+  assert(!history.releaseAgrees(0.6, 0.0, 1.0, 0.0, 0.0, 10, 9, 0.3, 5.0, false));
+  // The outlier itself agrees with nobody but itself and is held.
+  assert(history.agreeingCount(2.1, 0.0, 1.0, 10, 0.3, 5.0) == 1);
+  assert(!history.releaseAgrees(2.1, 0.0, 1.0, 0.0, 0.0, 10, 8, 0.3, 5.0, false));
+  // Two alternating answers (an alias flickering in half the time) are held
+  // at a majority of 6: each agrees with 5.
+  history.clear();
+  for (int k = 0; k < 10; ++k) {
+    history.add(k % 2 ? 0.6 : -1.8, 0.0, 0.0, 10);
+  }
+  assert(!history.releaseAgrees(0.6, 0.0, 0.0, 0.0, 0.0, 10, 6, 0.3, 5.0, false));
+  assert(!history.releaseAgrees(-1.8, 0.0, 0.0, 0.0, 0.0, 10, 6, 0.3, 5.0, false));
+  // Not before N answers are held.
+  history.clear();
+  for (int k = 0; k < 7; ++k) {
+    history.add(0.6, 0.0, 0.0, 10);
+  }
+  assert(!history.releaseAgrees(0.6, 0.0, 0.0, 0.0, 0.0, 10, 6, 0.3, 5.0, false));
+  // Non-finite answers or seeds never agree and are not kept.
+  history.add(0.6, 0.0, 0.0, 10, std::numeric_limits<double>::quiet_NaN(), 0.0);
+  assert(history.size() == 7);
+  assert(history.agreeingCount(0.6, 0.0, 0.0, 7, 0.3, 5.0, true,
+    std::numeric_limits<double>::infinity(), 0.0) == 0);
+}
+
+// A rigid release agreement: with map -> odom turned by 6 degrees about the
+// origin, the right correction of a seed at p is (R - I) p, which changes by
+// 0.1 m per metre walked; each held correction, moved to the current seed,
+// is the current one.
+void test_seed_correction_release_history_rigid()
+{
+  const double yaw_deg = 6.0;
+  const double yaw = yaw_deg * M_PI / 180.0;
+  const auto correction = [yaw](double x, double y, double & dx, double & dy) {
+      dx = (std::cos(yaw) - 1.0) * x - std::sin(yaw) * y;
+      dy = std::sin(yaw) * x + (std::cos(yaw) - 1.0) * y;
+    };
+  ll::SeedCorrectionReleaseHistory history;
+  // Ten seeds 0.5 m apart along x from (20, 5), walking 4.5 m.
+  for (int k = 0; k < 10; ++k) {
+    double dx = 0.0;
+    double dy = 0.0;
+    const double x = 20.0 + 0.5 * k;
+    correction(x, 5.0, dx, dy);
+    history.add(dx, dy, yaw_deg, 10, x, 5.0);
+  }
+  double dx = 0.0;
+  double dy = 0.0;
+  correction(25.0, 5.0, dx, dy);
+  // As offsets they spread by 0.47 m: not all ten agree.
+  assert(history.agreeingCount(dx, dy, yaw_deg, 10, 0.3, 5.0) < 10);
+  assert(!history.releaseAgrees(dx, dy, yaw_deg, 25.0, 5.0, 10, 0, 0.3, 5.0, false));
+  // Moved to the current seed, they all agree.
+  assert(history.agreeingCount(dx, dy, yaw_deg, 10, 0.3, 5.0, true, 25.0, 5.0) == 10);
+  assert(history.releaseAgrees(dx, dy, yaw_deg, 25.0, 5.0, 10, 0, 0.3, 5.0, true));
+  // A different correction still does not.
+  assert(!history.releaseAgrees(dx + 0.5, dy, yaw_deg, 25.0, 5.0, 10, 0, 0.3, 5.0, true));
+  assert(!history.releaseAgrees(dx, dy, 0.0, 25.0, 5.0, 10, 0, 0.3, 5.0, true));
+  // Without a turn rigid and plain agree on the same answers.
+  history.clear();
+  for (int k = 0; k < 10; ++k) {
+    history.add(0.6, -0.2, 0.0, 10, 20.0 + 0.5 * k, 5.0);
+  }
+  assert(history.agreeingCount(0.6, -0.2, 0.0, 10, 0.3, 5.0, true, 30.0, 5.0) == 10);
+  assert(history.agreeingCount(0.6, -0.2, 0.0, 10, 0.3, 5.0) == 10);
+}
+
 void test_seed_correction_release_agreement_holds_disagreeing_releases()
 {
   auto params = default_params();
@@ -728,6 +814,8 @@ int main()
   test_seed_correction_window_guard_bounds_summed_corrections();
   test_seed_correction_window_sums_within_window();
   test_seed_correction_release_history_agreement();
+  test_seed_correction_release_history_majority();
+  test_seed_correction_release_history_rigid();
   test_seed_correction_release_agreement_holds_disagreeing_releases();
   test_seed_correction_agreement_history();
   test_seed_correction_agreement_release();

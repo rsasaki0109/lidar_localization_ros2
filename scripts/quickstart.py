@@ -532,6 +532,25 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ),
     )
     tuning.add_argument(
+        "--seed-correction-release-agreement-min-scans",
+        type=int,
+        default=0,
+        help=advanced(
+            "with the seed correction window, release the seed guards toward an "
+            "answer that only this many of the last 10 rejected ones agree with "
+            "(0: all 10; docs/benchmark.md)"
+        ),
+    )
+    tuning.add_argument(
+        "--seed-correction-release-agreement-rigid",
+        action="store_true",
+        help=advanced(
+            "with the seed correction window, compare the rejected answers at the "
+            "release as rigid corrections moved to the current seed "
+            "(docs/benchmark.md)"
+        ),
+    )
+    tuning.add_argument(
         "--seed-correction-agreement-release-scans",
         type=int,
         default=None,
@@ -847,6 +866,15 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
         argv.extend(
             ["--seed-correction-window-sec", str(args.seed_correction_window_sec)]
         )
+    if args.seed_correction_release_agreement_min_scans > 0:
+        argv.extend(
+            [
+                "--seed-correction-release-agreement-min-scans",
+                str(args.seed_correction_release_agreement_min_scans),
+            ]
+        )
+    if args.seed_correction_release_agreement_rigid:
+        argv.append("--seed-correction-release-agreement-rigid")
     if args.trusted_global_start_std_m > 0.0:
         argv.extend(
             ["--trusted-global-start-std-m", str(args.trusted_global_start_std_m)]
