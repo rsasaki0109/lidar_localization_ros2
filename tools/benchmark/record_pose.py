@@ -6,8 +6,10 @@ Writes into <run_dir>:
   covariance.txt    stamp, xx, yy and yaw-yaw variance of each pose
   status.jsonl      the startup status stream
   alignment.jsonl   the localizer's per-scan /alignment_status level and values
+  odom_tf.csv       wall-clock arrival time and header stamp of every odom_frame TF
+                    (g2_starvation_report.py reads the delays and dropouts off it)
 
-usage: record_pose.py <run_dir> [pose_topic]
+usage: record_pose.py <run_dir> [pose_topic] [odom_frame]
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import sys
+import time
 from pathlib import Path
 
 import rclpy
@@ -23,6 +26,7 @@ from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from std_msgs.msg import String
+from tf2_msgs.msg import TFMessage
 
 # /alignment_status values kept per scan (the launch log keeps the rest).
 ALIGNMENT_KEYS = (
@@ -59,6 +63,7 @@ def _stamp(header) -> float:
 def main() -> int:
     run_dir = Path(sys.argv[1])
     pose_topic = sys.argv[2] if len(sys.argv) > 2 else "/pcl_pose"
+    odom_frame = sys.argv[3] if len(sys.argv) > 3 else "odom"
     rclpy.init(args=["--ros-args", "-p", "use_sim_time:=true"])
     node = rclpy.create_node("benchmark_pose_recorder")
     latched = QoSProfile(
@@ -71,7 +76,17 @@ def main() -> int:
         (run_dir / "covariance.txt").open("w", encoding="utf-8") as covariance,
         (run_dir / "status.jsonl").open("w", encoding="utf-8") as status,
         (run_dir / "alignment.jsonl").open("w", encoding="utf-8") as alignment,
+        (run_dir / "odom_tf.csv").open("w", encoding="utf-8") as odom_tf,
     ):
+        odom_tf.write("wall_sec,stamp_sec\n")
+
+        def on_tf(msg: TFMessage) -> None:
+            now = time.time()
+            for transform in msg.transforms:
+                if transform.header.frame_id == odom_frame:
+                    odom_tf.write(f"{now:.3f},{_stamp(transform.header):.3f}\n")
+                    odom_tf.flush()
+                    break
 
         def on_pose(msg: PoseWithCovarianceStamped) -> None:
             stamp = _stamp(msg.header)
@@ -112,6 +127,7 @@ def main() -> int:
             alignment.flush()
 
         node.create_subscription(PoseWithCovarianceStamped, pose_topic, on_pose, 100)
+        node.create_subscription(TFMessage, "/tf", on_tf, 100)
         node.create_subscription(
             String, "/startup_initialization/status", on_status, latched
         )

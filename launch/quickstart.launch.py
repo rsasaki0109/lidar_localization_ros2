@@ -212,6 +212,8 @@ def generate_launch_description():
         DeclareLaunchArgument("g2_bbs3d_timeout_sec", default_value="10.0"),
         DeclareLaunchArgument("g2_bbs3d_num_threads", default_value="4"),
         DeclareLaunchArgument("g2_bbs3d_min_level_res_m", default_value="0.5"),
+        # Nice value (0-19) of the thread that runs the G2 search; 0 = the service thread.
+        DeclareLaunchArgument("g2_search_nice", default_value="0"),
         DeclareLaunchArgument("supervisor_min_candidate_score", default_value="0.15"),
         DeclareLaunchArgument("supervisor_query_timeout_sec", default_value="45.0"),
         DeclareLaunchArgument("supervisor_max_walk_candidates", default_value="4"),
@@ -275,6 +277,8 @@ def generate_launch_description():
                 LaunchConfiguration("g2_bbs3d_num_threads"), value_type=int),
             "bbs3d_min_level_res_m": ParameterValue(
                 LaunchConfiguration("g2_bbs3d_min_level_res_m"), value_type=float),
+            "search_nice": ParameterValue(
+                LaunchConfiguration("g2_search_nice"), value_type=int),
             "candidate_source": LaunchConfiguration("g2_candidate_source"),
             "reference_csv": LaunchConfiguration("reference_csv"),
             "route_time_radius_sec": ParameterValue(

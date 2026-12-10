@@ -581,6 +581,30 @@ class TestQuickstartCli(unittest.TestCase):
                         2,
                     )
 
+    def test_global_search_nice_reaches_the_launch_only_off_its_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            _, text = self._dry_run(root, ["--no-auto-occupancy-map"])
+            self.assertNotIn("g2_search_nice", text)
+            _, text = self._dry_run(
+                root, ["--no-auto-occupancy-map", "--global-search-nice", "10"]
+            )
+            self.assertIn("g2_search_nice:=10", text)
+            for bad in ("-1", "20"):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(
+                        QUICKSTART.main(
+                            [
+                                "--map",
+                                str(root / "site.pcd"),
+                                "--dry-run",
+                                "--global-search-nice",
+                                bad,
+                            ]
+                        ),
+                        2,
+                    )
+
     def test_generate_occupancy_map_reports_failures(self):
         with tempfile.TemporaryDirectory() as directory:
             yaml_path = Path(directory) / "grids" / "abc.yaml"

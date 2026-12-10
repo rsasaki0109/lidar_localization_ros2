@@ -4,6 +4,7 @@ import math
 import os
 import sys
 import tempfile
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -827,6 +828,69 @@ def test_score_with_registration_scores_only_points_within_the_scan_max_range():
         assert ranked[0].registration_fitness == 0.5
 
 
+def test_search_runner_runs_on_the_calling_thread_without_a_nice_value():
+    runner = glq.SearchRunner(0)
+    assert runner.run(threading.get_ident) == threading.get_ident()
+    assert runner.run(lambda a, b=1: a + b, 2, b=3) == 5
+
+
+def test_search_runner_lowers_only_the_priority_of_its_own_thread():
+    if not hasattr(os, "setpriority"):
+        return
+    before = os.getpriority(os.PRIO_PROCESS, 0)
+    runner = glq.SearchRunner(7)
+    try:
+        thread_id, nice = runner.run(
+            lambda: (
+                threading.get_ident(),
+                os.getpriority(os.PRIO_PROCESS, threading.get_native_id()),
+            )
+        )
+        assert thread_id != threading.get_ident()
+        assert nice == max(before, 7)
+        assert runner.error is None
+        assert os.getpriority(os.PRIO_PROCESS, 0) == before
+    finally:
+        runner.shutdown()
+
+
+def test_search_runner_passes_an_error_on_and_stays_usable():
+    runner = glq.SearchRunner(3)
+    try:
+        try:
+            runner.run(lambda: 1 / 0)
+        except ZeroDivisionError:
+            pass
+        else:
+            raise AssertionError("the search error was swallowed")
+        assert runner.run(lambda: "next") == "next"
+    finally:
+        runner.shutdown()
+
+
+def test_search_runner_rejects_a_nice_value_out_of_range():
+    for nice in (-1, glq.MAX_SEARCH_NICE + 1):
+        try:
+            glq.SearchRunner(nice)
+        except ValueError:
+            continue
+        raise AssertionError(f"nice {nice} accepted")
+
+
+def test_lower_thread_priority_reports_why_it_failed():
+    assert glq.lower_thread_priority(0) is None
+    original = os.setpriority
+
+    def refuse(*args):
+        raise PermissionError("no")
+
+    os.setpriority = refuse
+    try:
+        assert glq.lower_thread_priority(5) == "no"
+    finally:
+        os.setpriority = original
+
+
 if __name__ == "__main__":
     test_query_recovers_known_pose()
     test_query_handles_empty_scan()
@@ -845,4 +909,9 @@ if __name__ == "__main__":
     test_registration_scorer_prepares_the_whole_map_once()
     test_registration_scan_points_drop_returns_beyond_the_range()
     test_score_with_registration_scores_only_points_within_the_scan_max_range()
+    test_search_runner_runs_on_the_calling_thread_without_a_nice_value()
+    test_search_runner_lowers_only_the_priority_of_its_own_thread()
+    test_search_runner_passes_an_error_on_and_stays_usable()
+    test_search_runner_rejects_a_nice_value_out_of_range()
+    test_lower_thread_priority_reports_why_it_failed()
     print("test_global_localization_query: all tests passed")
