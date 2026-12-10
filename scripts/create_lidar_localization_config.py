@@ -303,6 +303,14 @@ def make_params(args: argparse.Namespace) -> dict[str, object]:
         else 0,
         "seed_correction_guard_release_agreement_translation_m": 0.3,
         "seed_correction_guard_release_agreement_yaw_deg": 5.0,
+        # Opt-in: release toward an answer a majority of the last 10 agree with,
+        # each compared as the rigid correction it is (docs/benchmark.md).
+        "seed_correction_guard_release_agreement_min_scans": max(
+            int(getattr(args, "seed_correction_release_agreement_min_scans", 0)), 0
+        ),
+        "seed_correction_guard_release_agreement_rigid": bool(
+            getattr(args, "seed_correction_release_agreement_rigid", False)
+        ),
         # Opt-in: let the guards accept a correction that this many rejected ones
         # in a row agreed with, when it takes the pose back to the odometry
         # (docs/benchmark.md).
@@ -555,6 +563,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "0.3 m away from the odometry, and release the guards after 30 "
         "rejections only toward an answer the last 10 rejected ones agree with "
         "(0: off).",
+    )
+    parser.add_argument(
+        "--seed-correction-release-agreement-min-scans",
+        type=int,
+        default=0,
+        help="With --seed-correction-window-sec: release the guards toward an "
+        "answer that only this many of the last 10 rejected ones agree with (0: "
+        "all 10).",
+    )
+    parser.add_argument(
+        "--seed-correction-release-agreement-rigid",
+        action="store_true",
+        help="With --seed-correction-window-sec: compare the rejected answers at the "
+        "release as rigid corrections moved to the current seed, so a turned "
+        "map -> odom gives agreeing answers while the sensor walks.",
     )
     parser.add_argument(
         "--seed-correction-agreement-release-scans",

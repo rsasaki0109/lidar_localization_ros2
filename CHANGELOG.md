@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+- New opt-in robust release agreement for the seed correction guards:
+  `seed_correction_guard_release_agreement_min_scans` (quickstart
+  `--seed-correction-release-agreement-min-scans`, default 0 = all of the last
+  `_scans` must agree, as before) releases toward an answer that only that many of
+  them agree with, and `seed_correction_guard_release_agreement_rigid` (quickstart
+  `--seed-correction-release-agreement-rigid`, default off) compares them as rigid
+  corrections moved to the current seed, so a turned `map -> odom` gives agreeing
+  answers while the sensor walks. In replay on Koide `outdoor_hard_02b`, 8 of 10 and
+  rigid ended holds that `main` kept for 30 s or to the end (max 10.6 -> 3.0 m and
+  4.3 -> 1.5 m with a synthetic heading jump) and added no wrong release with shifted
+  odometry; live, no crowd seed or clean run got worse, but the one live crowd loss
+  of `main` (seed 2) is not caused by the hold (its scans no longer fit) and did not
+  recur in two `main` reruns, so it stays off. See docs/benchmark.md, "A robust
+  release agreement".
+- `tools/benchmark/run_benchmark.py` and `run_koide_public_bag.py` fail fast when the
+  bag's IMU looks like it is in g (mean |a| of the first 100 messages under 3), with a
+  pointer to the scaled bag (`--skip-imu-units-check` to play it anyway; suite cases
+  can set `imu_units_check: false`, as the JEPLO suites, whose bags keep the driver's
+  g, now do). New helper `scripts/bag_imu_units.py` reads sqlite3 bags directly and
+  mcap bags through rosbag2_py.
 - New opt-in `search_nice` (launch `g2_search_nice`, quickstart `--global-search-nice`,
   0-19, default 0 = unchanged): the G2 search runs on a thread of its own at that nice
   value. A search of 3-8 s on the 4-vCPU Koide crowd benchmark did not hold RKO-LIO's odom

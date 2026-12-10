@@ -345,6 +345,7 @@ install(PROGRAMS
 # runtime global-localization nodes from the same directory.
 install(FILES
   scripts/argparse_compat.py
+  scripts/bag_imu_units.py
   scripts/relocalization_attempt_common.py
   scripts/koide_public_bag.py
   scripts/replay_session.py
@@ -1086,6 +1087,10 @@ if(BUILD_TESTING)
   add_test(
     NAME run_benchmark
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_run_benchmark.py
+  )
+  add_test(
+    NAME bag_imu_units
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_bag_imu_units.py
   )
   add_test(
     NAME odom_fault

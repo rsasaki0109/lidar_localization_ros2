@@ -178,7 +178,8 @@ void ScanTracker::recordReleaseHistory(
       attempt.final_transformation(0, 3) - attempt.init_guess(0, 3),
       attempt.final_transformation(1, 3) - attempt.init_guess(1, 3),
       signedCorrectionYawDeg(attempt),
-      static_cast<std::size_t>(agreement_scans));
+      static_cast<std::size_t>(agreement_scans),
+      attempt.init_guess(0, 3), attempt.init_guess(1, 3));
   }
 }
 
@@ -207,13 +208,17 @@ MeasurementGateDecision ScanTracker::gateDecision(
     gate_config.seed_correction_guard_release_rejections)
   {
     input.release_agreed = attempt.has_converged &&
-      seed_correction_release_history.agrees(
+      seed_correction_release_history.releaseAgrees(
       attempt.final_transformation(0, 3) - attempt.init_guess(0, 3),
       attempt.final_transformation(1, 3) - attempt.init_guess(1, 3),
       signedCorrectionYawDeg(attempt),
+      attempt.init_guess(0, 3), attempt.init_guess(1, 3),
       static_cast<std::size_t>(agreement_scans),
+      static_cast<std::size_t>(
+        std::max(0, gate_config.seed_correction_guard_release_agreement_min_scans)),
       gate_config.seed_correction_guard_release_agreement_translation_m,
-      gate_config.seed_correction_guard_release_agreement_yaw_deg);
+      gate_config.seed_correction_guard_release_agreement_yaw_deg,
+      gate_config.seed_correction_guard_release_agreement_rigid);
   }
   const int release_scans = gate_config.seed_correction_guard_agreement_release_scans;
   if (release_scans > 0 && attempt.has_converged) {

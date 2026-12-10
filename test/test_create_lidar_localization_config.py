@@ -129,6 +129,19 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
             params["seed_correction_guard_release_agreement_translation_m"], 0.3
         )
         self.assertEqual(params["seed_correction_guard_release_agreement_yaw_deg"], 5.0)
+        # The robust agreement is opt-in.
+        self.assertEqual(params["seed_correction_guard_release_agreement_min_scans"], 0)
+        self.assertFalse(params["seed_correction_guard_release_agreement_rigid"])
+        params = config_tool.make_params(
+            args(
+                odom_tf_prediction=True,
+                seed_correction_window_sec=2.0,
+                seed_correction_release_agreement_min_scans=8,
+                seed_correction_release_agreement_rigid=True,
+            )
+        )
+        self.assertEqual(params["seed_correction_guard_release_agreement_min_scans"], 8)
+        self.assertTrue(params["seed_correction_guard_release_agreement_rigid"])
         # The release stays as before unless the window guard is on.
         self.assertEqual(
             config_tool.make_params(args(odom_tf_prediction=True))[

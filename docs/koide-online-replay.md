@@ -90,6 +90,12 @@ from this command describe the machine and binaries on which it is run.
 
 Build and source both this workspace and [lidar_slam_ros2](https://github.com/rsasaki0109/lidar_slam_ros2), including the `rko_lio` online executable. Download the sequence, map, and `gt.zip` from the dataset record. Convert its IMU acceleration from g to SI using `lidar_slam_ros2/tools/readme_media/scale_imu_bag.py`, as described in [README media](readme-media.md). Use the scaled standard PointCloud2/IMU bag without adding an odometry TF trajectory.
 
+`run_koide_public_bag.py` and `tools/benchmark/run_benchmark.py` check the IMU topic of
+the bag they play: if the mean |linear_acceleration| of its first 100 messages is under 3
+(the raw Koide bag reads about 0.99, the scaled one 9.7), they stop with a message that
+the IMU looks like it is in g (`--skip-imu-units-check` plays it anyway; a benchmark
+case whose odometry reads g sets `imu_units_check: false`, as the JEPLO suites do).
+
 From the localizer checkout, replace the map placeholder:
 
 ```bash

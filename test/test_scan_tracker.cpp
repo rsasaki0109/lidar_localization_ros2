@@ -602,6 +602,94 @@ void test_reset_clears_the_jumps()
   assert(tracker.odometry_jump_history.size() == 0);
 }
 
+ll::MeasurementGateParamConfig releaseAgreementConfig(int min_scans, bool rigid)
+{
+  auto config = gateConfig(0);
+  config.seed_correction_guard_release_agreement_scans = 10;
+  config.seed_correction_guard_release_agreement_translation_m = 0.3;
+  config.seed_correction_guard_release_agreement_yaw_deg = 5.0;
+  config.seed_correction_guard_release_agreement_min_scans = min_scans;
+  config.seed_correction_guard_release_agreement_rigid = rigid;
+  return config;
+}
+
+// The odometry carries the pose 0.8 m off; the registration points back to the
+// truth, but every fourth answer is 1.5 m elsewhere (people in the scan). All
+// ten never agree and the guards hold the odometry; with 7 of 10 the first
+// right answer after the 30th rejection is released.
+// Returns the scan index of the release, or -1.
+int releaseAmongOutliers(int min_scans)
+{
+  const auto config = releaseAgreementConfig(min_scans, false);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.offset = 0.8;
+  for (int k = 0; k < 80; ++k) {
+    t.advance();
+    const auto answer = (k % 4 == 3) ? pose(t.x, 1.5) : t.truth();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), answer);
+    if (step.accepted) {
+      assert(k >= 30 && k % 4 != 3);
+      return k;
+    }
+    assert(
+      step.status == (k < 30 ? "seed_correction_guard_rejected" :
+      "seed_correction_guard_release_disagreed"));
+  }
+  return -1;
+}
+
+void test_release_agreement_majority_releases_among_outliers()
+{
+  assert(releaseAmongOutliers(0) == -1);
+  assert(releaseAmongOutliers(10) == -1);
+  const int released = releaseAmongOutliers(7);
+  assert(released >= 30 && released <= 32);
+}
+
+// An alias that answers every other scan is no majority: held at 6 of 10.
+void test_release_agreement_majority_holds_a_flickering_alias()
+{
+  const auto config = releaseAgreementConfig(6, true);
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.offset = 0.8;
+  for (int k = 0; k < 80; ++k) {
+    t.advance();
+    const auto answer = (k % 2) ? pose(t.x, 2.6) : t.truth();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), answer);
+    assert(!step.accepted);
+  }
+}
+
+// map -> odom turned by 6 degrees about the origin while the sensor walks 0.5 m
+// per scan from x = 20: the right corrections back grow by 0.05 m per scan.
+// All ten agree only when compared as rigid corrections.
+int releaseOfATurn(bool rigid)
+{
+  const auto config = releaseAgreementConfig(0, rigid);
+  const double turn = 6.0 * M_PI / 180.0;
+  ll::ScanTracker tracker;
+  Track t = track(tracker, config);
+  t.x = 20.0;
+  for (int k = 0; k < 60; ++k) {
+    t.advance(0.1, 0.5);
+    const auto seed =
+      pose(std::cos(turn) * t.x, std::sin(turn) * t.x, turn);
+    const auto step = scan(tracker, config, t.stamp, seed, t.truth());
+    if (step.accepted) {
+      return k;
+    }
+  }
+  return -1;
+}
+
+void test_release_agreement_rigid_releases_a_turn()
+{
+  assert(releaseOfATurn(false) == -1);
+  assert(releaseOfATurn(true) == 30);
+}
+
 }  // namespace
 
 ll::MeasurementGateParamConfig tiltConfig(double tilt_deg)
@@ -763,6 +851,9 @@ int main()
   test_a_jump_over_two_scans_counts_once();
   test_jumps_in_steps_add_up();
   test_reset_clears_the_jumps();
+  test_release_agreement_majority_releases_among_outliers();
+  test_release_agreement_majority_holds_a_flickering_alias();
+  test_release_agreement_rigid_releases_a_turn();
   std::printf("scan tracker tests passed\n");
   return 0;
 }

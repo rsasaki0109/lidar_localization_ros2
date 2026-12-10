@@ -429,6 +429,12 @@ void PCLLocalization::initializeParameters()
     "seed_correction_guard_release_agreement_yaw_deg",
     measurement_gate_config_.seed_correction_guard_release_agreement_yaw_deg);
   get_parameter(
+    "seed_correction_guard_release_agreement_min_scans",
+    measurement_gate_config_.seed_correction_guard_release_agreement_min_scans);
+  get_parameter(
+    "seed_correction_guard_release_agreement_rigid",
+    measurement_gate_config_.seed_correction_guard_release_agreement_rigid);
+  get_parameter(
     "seed_correction_guard_agreement_release_scans",
     measurement_gate_config_.seed_correction_guard_agreement_release_scans);
   get_parameter(
@@ -745,10 +751,12 @@ void PCLLocalization::initializeParameters()
     measurement_gate_config_.seed_correction_window_guard_translation_m);
   RCLCPP_INFO(
     get_logger(), "seed_correction_guard_release_agreement: scans=%d translation_m=%lf "
-    "yaw_deg=%lf",
+    "yaw_deg=%lf min_scans=%d rigid=%d",
     measurement_gate_config_.seed_correction_guard_release_agreement_scans,
     measurement_gate_config_.seed_correction_guard_release_agreement_translation_m,
-    measurement_gate_config_.seed_correction_guard_release_agreement_yaw_deg);
+    measurement_gate_config_.seed_correction_guard_release_agreement_yaw_deg,
+    measurement_gate_config_.seed_correction_guard_release_agreement_min_scans,
+    measurement_gate_config_.seed_correction_guard_release_agreement_rigid ? 1 : 0);
   RCLCPP_INFO(
     get_logger(), "seed_correction_guard_agreement_release: scans=%d translation_m=%lf "
     "yaw_deg=%lf window_sec=%lf drift_sec=%lf drift_tolerance_m=%lf",

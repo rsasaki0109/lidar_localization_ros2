@@ -210,7 +210,7 @@ These keys are diagnostics only — they never change acceptance behavior.
 | `registration_not_converged` | NDT/GICP did not converge | initial pose too far from truth; try closer seed |
 | `fitness_score_over_threshold_rejected` | match quality too poor | fix initial pose, map alignment, or sensor frame |
 | `seed_correction_window_guard_rejected` | the corrections accepted within `seed_correction_window_guard_sec`, plus this scan's, would move the pose more than `seed_correction_window_guard_translation_m` from the odometry (opt-in) | expected while degraded scans pull the track along a weak axis; persistent streaks mean the odometry itself drifted |
-| `seed_correction_guard_release_disagreed` | the guards' rejection streak reached `seed_correction_guard_release_rejections`, but this scan's correction disagrees with the last `seed_correction_guard_release_agreement_scans` rejected ones (opt-in) | expected while NDT flickers onto an alias during a long streak; persistent streaks mean the odometry itself drifted or the answers never settle |
+| `seed_correction_guard_release_disagreed` | the guards' rejection streak reached `seed_correction_guard_release_rejections`, but this scan's correction disagrees with the last `seed_correction_guard_release_agreement_scans` rejected ones (all of them, or `_min_scans` of them; opt-in). It is reported before the fitness gate, so it can hide a fitness over the threshold | expected while NDT flickers onto an alias during a long streak; persistent streaks mean the odometry itself drifted or the answers never settle |
 | `seed_correction_guard_rejected` | result jumped more than `seed_correction_guard_translation_m` / `_yaw_deg` from the seed (opt-in guard) | expected while an aliased match is suppressed; persistent streaks mean the seed itself drifted |
 | `seed_correction_tilt_guard_rejected` | with an odometry seed, the result would tilt `map -> odom` more than `seed_correction_guard_tilt_deg` from where it was once the guards first warmed up (0 = off; quickstart sets 5 with odometry prediction) | expected now and then while the sensor turns fast (smeared scans); a long streak means the odometry's own vertical changed (it gives way at the guards' release), or the odometry has no real roll and pitch (a planar wheel odometry: set it to 0) |
 | `seed_correction_guard_agreement_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it takes the pose back to the odometry (quickstart: 4 with odometry prediction) | expected now and then after accepted scans slid the pose; frequent releases on a static robot mean the odometry and the map disagree |
@@ -675,6 +675,16 @@ looks good; previous-delta prediction then extrapolates the jump.
   (`seed_correction_guard_release_agreement_translation_m`, `_yaw_deg`) and otherwise
   keeps holding the odometry, reporting `seed_correction_guard_release_disagreed`
   ([benchmark.md](benchmark.md#why-a-release-locked-onto-an-aliased-answer-and-the-fix)).
+  If that hold lasts while the answers are right but scatter (among people: tenths of a
+  metre, a few degrees, the odd one 7-10 degrees off), or while `map -> odom` is turned
+  so the right corrections grow with the distance walked, the opt-in
+  `seed_correction_guard_release_agreement_min_scans` (e.g. 8: a majority of the 10) and
+  `seed_correction_guard_release_agreement_rigid` (compare them as rigid corrections
+  moved to the current seed) let it go (quickstart:
+  `--seed-correction-release-agreement-min-scans 8 --seed-correction-release-agreement-rigid`;
+  [benchmark.md](benchmark.md#a-robust-release-agreement-2026-12-10)). A hold whose
+  scans also fit badly (fitness over the threshold) is a lost track, not a
+  disagreement: no agreement rule releases it.
 - in a long corridor or a tunnel, where the walls pin nothing along it and the pose
   slides along it in small steps every guard lets through, set
   `enable_degeneracy_remapping` (NDT_OMP only, default off): when the Hessian is weakest
