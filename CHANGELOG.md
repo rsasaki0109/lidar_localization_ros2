@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- The online Koide RKO-LIO profile
+  (`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, used by
+  `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and
+  `max_tilt_correction_deg: 1.0`, as lidar_slam's MID-360 profiles do since its #733:
+  when a live run drops a scan or two during the fast swing of `outdoor_hard_02b`, RKO-LIO
+  no longer keeps a tilt or heading step from its mean-rate attitude guess (rko_lio#48).
+  **Needs the maintained RKO-LIO fork at `05af44d` or later**; an older fork build (such
+  as the `7e91814` of the release checks up to v1.14.0) honours only the tilt limit, which
+  is worse than neither. The `dynamic_obstacles.yaml` and `koide_outdoor.yaml` Koide cases
+  take lidarslam's `rko_lio_mid360.yaml` and get the same keys with lidar_slam #733 or
+  later. Live on the `dynamic_obstacles.yaml` Koide case (same RKO-LIO build, keys off /
+  on): one of 5 crowd runs broke without the keys (13 degrees of tilt kept from 127 s,
+  11.8 m max error) and none with them; clean runs and two `run_koide_public_bag.py`
+  replays each (RMSE 0.237-0.240 / 0.239-0.247 m, all passed) are unchanged. See
+  docs/benchmark.md, "RKO-LIO attitude from the gyro samples".
 - New opt-in robust release agreement for the seed correction guards:
   `seed_correction_guard_release_agreement_min_scans` (quickstart
   `--seed-correction-release-agreement-min-scans`, default 0 = all of the last

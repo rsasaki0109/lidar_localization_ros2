@@ -45,3 +45,15 @@
     publish_deskewed_scan: false
     publish_local_map: false
     voxel_size: 0.5
+    # Predict each scan's attitude for the registration from the integrated gyro
+    # samples (as the deskew does) instead of the interval's mean angular velocity,
+    # and let one registration change roll and pitch by at most 1 deg from that
+    # prediction (yaw stays free). When a live run drops a scan or two during the
+    # fast swing near 110-130 s, the mean-rate guess over the 0.6-0.8 s interval is
+    # about 20 deg off and the odometry keeps a tilt of up to 16 deg or a heading
+    # step (rko_lio#48; lidar_slam's rko_lio_mid360_handheld_outdoor.yaml sets the
+    # same). Both keys need the maintained RKO-LIO fork at 05af44d or later: older
+    # forks honour only the tilt limit, which then pins the mean-rate guess and is
+    # worse than neither; the official rko_lio ignores both.
+    samplewise_gyro_prediction: true
+    max_tilt_correction_deg: 1.0
