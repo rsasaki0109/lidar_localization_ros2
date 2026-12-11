@@ -2604,6 +2604,72 @@ accept while tracking, and is not fixed by it. Not shown: the EIL_Box platform a
 that motivated the agreement (no JEPLO data on this machine); more than one live run per
 cell.
 
+### RKO-LIO attitude from the gyro samples (2026-12-11)
+
+The heading turn of 4-8 degrees in [the section above](#a-robust-release-agreement-2026-12-10)
+and the 10-15 degree attitude break of [the rejection streak](#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)
+come from RKO-LIO, not the localizer. The handheld MID-360 swings at up to 330 deg/s
+around 110-130 s; when the live odometry misses a scan or two there, it registers a
+0.4-0.8 s interval from an attitude guess that rotates the last pose by the interval's
+mean angular velocity, which is about 20 degrees off, and ICP settles near it. RKO-LIO
+fork #48 adds `samplewise_gyro_prediction` (the guess takes its attitude from the
+integrated gyro samples, as the deskew does); with `max_tilt_correction_deg: 1.0` it
+removed every break in offline replays of 26 recorded live runs (lidar_slam #733,
+which sets both in `rko_lio_mid360.yaml` and `rko_lio_mid360_handheld_outdoor.yaml`).
+
+**This repository:** the online Koide RKO profile
+(`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, `run_koide_public_bag.py`)
+sets both keys. The `outdoor_hard_02b` case of `dynamic_obstacles.yaml` (and
+`koide_outdoor.yaml`) passes no `rko_param_file`, so `rko_lio_odometry.launch.py` loads
+the installed lidarslam's `param/rko_lio_mid360.yaml`: these cases get the keys from
+lidar_slam #733 or later, and not from this repository. Both keys need the RKO-LIO fork
+at `05af44d` or later; a fork build before it honours only the tilt limit, which then
+holds the mean-rate guess (worse than neither, in the replays of #48).
+
+**Live check.** RKO-LIO fork `c92e6f5` (Release) for every run, so before and after differ
+only in the two keys; `ros2 param get` on the running node read `true` / `1.0` after and
+`false` / `0.0` before. Jazzy, 4 vCPUs, one run at a time, quickstart and localizer as in
+v1.14.0 (`main`'s later localizer changes are opt-in and off). Benchmark: `run_benchmark.py
+tools/benchmark/suites/dynamic_obstacles.yaml --case outdoor_hard_02b --repeats 1`, clean
+`--scenario crowd --fraction 0`, crowd `--scenario pedestrians --people 150 --person-shape
+human --active 40: --seed N`; before with lidarslam `33e7cad`'s `rko_lio_mid360.yaml`
+(neither key), after with #733's (both). A break is a change of `map -> odom` (from the
+odometry's TF and the ground truth) of over 3 degrees in tilt or 2 in heading between 100
+and 140 s. Median / p95 / max horizontal error (m), share over 1 m:
+
+| run | before | after |
+|---|---|---|
+| clean 1 | 0.09 / 0.38 / 1.45, 0.006 | 0.09 / 0.41 / 1.45, 0.005 |
+| clean 2 | 0.09 / 0.38 / 1.45, 0.006 | 0.09 / 0.35 / 1.45, 0.007 |
+| clean 3 | 0.09 / 0.38 / 1.45, 0.005 | 0.09 / 0.39 / 1.45, 0.008 |
+| crowd seed 1 | 0.15 / 1.03 / 1.45, 0.068 | 0.16 / 0.86 / 1.45, 0.008 |
+| crowd seed 2 | **RKO break at 127 s (tilt +11.5, heading +6.0 deg): 2.12 / 10.92 / 11.82, 0.574** | 0.15 / 0.85 / 1.45, 0.008 |
+| crowd seed 3 | 0.18 / 5.35 / 5.53, 0.400 (off from 87 s, before the swing; RKO intact) | 0.15 / 0.78 / 1.46, 0.008 |
+| crowd seed 4 | 0.15 / 1.32 / 1.79, 0.094 | 0.15 / 0.92 / 1.45, 0.023 |
+| crowd seed 5 | 0.15 / 0.90 / 1.45, 0.013 | 0.17 / 0.65 / 1.45, 0.008 (RKO tilt +1.8 deg, below a break) |
+
+The break of seed 2 is the one #48 describes: RKO-LIO's odometry TF went from 126.7
+to 127.1 s, and from there `map -> odom` kept 13 degrees of tilt to the end. Every run,
+clean or not, before or after, has gaps of 0.3-0.5 s in its odometry at 105-135 s (the
+odometry skips scans during the swing); which scans it misses decides how far the
+mean-rate guess is off, so a break is rare and does not repeat. With the keys no run
+broke; without them, one of 5 crowd runs (none of 3 clean). One after run (seed 5) kept
+about 1.5 degrees more tilt than the others from the swing on (3.4 against 2.0-2.2 at
+140 s), below a break and without effect on its error. The clean runs are the same
+before and after, and the after runs registered as many scans (2184-2208 against 2175-2210).
+
+`run_koide_public_bag.py` (1x, the online profile before and after this change), RMSE /
+on / off the map / p95 (m), all passed, no break:
+
+| run | before | after |
+|---|---|---|
+| 1 | 0.237 / 0.170 / 0.341 / 0.525 | 0.247 / 0.170 / 0.363 / 0.555 |
+| 2 | 0.240 / 0.170 / 0.347 / 0.538 | 0.239 / 0.171 / 0.345 / 0.538 |
+
+The same as the v1.14.0 check (0.242 / 0.170 m) within the run-to-run spread. These
+runs, too, have odometry gaps of up to 0.5 s in the swing, and none broke before or
+after: four runs cannot show the fix here, only that it costs nothing.
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`

@@ -6,6 +6,22 @@ The localizer uses a 75 m local-map radius, ignores points beyond 60 m, builds t
 
 The radius is a dataset-specific choice: it changes which map points are available for registration. The conservative Nav2 preset and the offline GIF profile keep their existing radii. With its IMU preintegration disabled, the localizer deskews with the gyro alone (`imu_pose_history`); RKO deskews separately for its odometry.
 
+RKO's profile (`koide_outdoor_hard_02b_online_rko.yaml`, the same registration settings as
+lidar_slam's `rko_lio_mid360_handheld_outdoor.yaml`) predicts each scan's attitude from
+the integrated gyro samples (`samplewise_gyro_prediction: true`) and lets one
+registration change roll and pitch by at most 1 degree (`max_tilt_correction_deg: 1.0`).
+The sensor swings at up to 330 deg/s around 110-130 s; when a live run drops a scan or
+two there, the mean-rate guess over the 0.6-0.8 s interval is about 20 degrees off, and
+without these keys the odometry can keep a tilt of up to 16 degrees or a heading step
+of 4-8 degrees for the rest of the run (rko_lio#48). They need the maintained RKO-LIO
+fork at `05af44d` or later, as built by lidar_slam (#733 or later): an older fork build,
+such as the `7e91814` of the release checks below (v1.14.0 and earlier, whose profile
+had neither key), honours only the tilt limit, which then holds the mean-rate guess and
+is worse than neither; the upstream rko_lio ignores both. Check with
+`ros2 param get /rko_lio_online_node samplewise_gyro_prediction` while it runs
+(`/rko_lio` under lidarslam's `rko_lio_odometry.launch.py`): a build without the key
+does not declare it. Measurements: [benchmark.md](benchmark.md#rko-lio-attitude-from-the-gyro-samples-2026-12-11).
+
 ## One-command check
 
 No robot or RViz is needed. Build and source this package and the `rko_lio` online

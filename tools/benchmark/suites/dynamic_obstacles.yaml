@@ -41,6 +41,10 @@ cases:
       - --global-max-candidates=16
       - --refine-global-candidates
   # Handheld MID-360 outdoors (Koide): G2 start and tracking on a campus.
+  # RKO-LIO takes lidarslam's default param/rko_lio_mid360.yaml, so the attitude
+  # prediction from the gyro samples (samplewise_gyro_prediction, max_tilt_correction_deg)
+  # comes with lidar_slam #733 or later and its RKO-LIO fork (docs/benchmark.md,
+  # "RKO-LIO attitude from the gyro samples").
   - name: outdoor_hard_02b
     bag: ${KOIDE_ROOT}/sequences/outdoor_hard_02b
     map: ${KOIDE_ROOT}/map_outdoor_hard.ply
