@@ -27,6 +27,12 @@
   launch's `name=` no longer gives it the localizer's name. New test
   `transform_listener_teardown`.
 
+- Fixed: a deactivated node kept registering scans, accepting `/initialpose` and
+  broadcasting `map -> odom`. The scan and `/initialpose` subscriptions and the pose
+  timer are created in `on_configure`, and their callbacks checked only
+  `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
+  They now also check the lifecycle state. New test `deactivated_node_quiet`.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config

@@ -802,6 +802,12 @@ if(BUILD_TESTING)
   add_test(NAME initial_pose_bridge_reset COMMAND test_initial_pose_bridge_reset)
   set_tests_properties(initial_pose_bridge_reset PROPERTIES TIMEOUT 30)
 
+  add_executable(test_deactivated_node_quiet test/test_deactivated_node_quiet.cpp)
+  target_link_libraries(test_deactivated_node_quiet
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME deactivated_node_quiet COMMAND test_deactivated_node_quiet)
+  set_tests_properties(deactivated_node_quiet PROPERTIES TIMEOUT 30)
+
   add_executable(test_localization_followup_integration test/test_localization_followup_integration.cpp)
   target_link_libraries(test_localization_followup_integration
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
