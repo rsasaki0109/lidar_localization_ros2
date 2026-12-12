@@ -809,6 +809,42 @@ Leave it off when the odometry's own roll/pitch drifts. With the older outdoor R
 settings, which have no gravity alignment, it raised `outdoor_hard_02b` from 0.37 m to
 1.46 m.
 
+With a planar odometry (a 2D EKF on wheels and IMU yaw, roll = pitch = 0 in
+`odom -> base_link`), the levelled `map -> odom` seeds every scan level, even on a ramp.
+A user reported seed pitch errors of 6-11 deg on ramps and twice the alignment time
+there (#385). Set `level_map_to_odom_tf_only: true` together with `level_map_to_odom:
+true`: only the `map -> odom` sent to `/tf` is levelled; the anchor used for the odometry
+seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
+registered roll/pitch. Without `level_map_to_odom` it has no effect. For such an odometry
+also leave `seed_correction_guard_tilt_deg` at 0 (see `seed_correction_tilt_guard_rejected`).
+
+### The pose stays wrong after the odometry front end restarted
+
+With `enable_map_odom_tf` and odometry seeding, `map -> base_link` is the frozen
+accepted `map -> odom` times the live `odom -> base_link`. When the front end restarts
+(a LIO node crash and respawn), `odom -> base_link` starts again near identity at a new
+origin, so the bridged pose is where the robot was when the front end last started. NDT
+cannot converge from a seed metres away, the anchor is never replaced, and the wrong
+pose persists with fresh stamps (#384).
+`seed_correction_guard_odometry_jump_release_m` does not cover this: it releases a
+correction once a registration finds it.
+
+Set `odom_discontinuity_min_jump_m` (default 0, off; 0.5 is a reasonable value). When
+`odom -> base_link` moves by more than that between two samples, faster than
+`odom_discontinuity_max_speed_mps` (default 3.0) can explain, the node logs
+
+```text
+odom -> base_link jumped by 41.98 m in 2.00 s (...): the odometry restarted? Dropping the
+frozen map -> odom anchor; the next registration re-anchors
+```
+
+and drops the frozen anchor: `odom_bridge_pose` and the bridged `/pcl_pose` stop instead
+of reporting a confident wrong pose, and the next scan is seeded from the previous
+accepted pose (plus the previous delta or twist, as configured) instead of the odometry.
+The next accepted registration re-anchors, and the seed correction guards warm up again.
+A restart that leaves the robot within `max_speed_mps` x the restart time of the old
+origin is not detected; raise `max_speed_mps` only as far as the platform cannot move.
+
 ### Pose jumps while the sensor is covered
 
 A handheld sensor covered by a hand or the body still delivers a few dozen points. NDT can

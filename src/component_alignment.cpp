@@ -157,17 +157,24 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
   const bool odom_tf_bridge_available =
     use_odom_tf_prediction_ && lookupOdomBridgePoseMatrix(stamp, odom_tf_prediction);
   if (odom_tf_bridge_available) {
-    if (
+    const bool odom_seed_gap =
       lidar_localization::isOdomSeedGap(
-        last_odom_seed_stamp_sec_, scan_stamp_sec, scan_idle_sec_,
-        unseeded_scan_since_odom_seed_,
-        measurement_gate_config_.seed_correction_guard_odometry_gap_sec))
-    {
-      RCLCPP_WARN(
-        get_logger(),
-        "odometry seed gap of %.2f s (the localizer waited %.2f s for this scan): "
-        "the seed correction guards warm up again",
-        scan_stamp_sec - last_odom_seed_stamp_sec_, scan_idle_sec_);
+      last_odom_seed_stamp_sec_, scan_stamp_sec, scan_idle_sec_,
+      unseeded_scan_since_odom_seed_,
+      measurement_gate_config_.seed_correction_guard_odometry_gap_sec);
+    if (odom_seed_gap || odom_discontinuity_warmup_pending_) {
+      if (odom_seed_gap) {
+        RCLCPP_WARN(
+          get_logger(),
+          "odometry seed gap of %.2f s (the localizer waited %.2f s for this scan): "
+          "the seed correction guards warm up again",
+          scan_stamp_sec - last_odom_seed_stamp_sec_, scan_idle_sec_);
+      } else {
+        RCLCPP_WARN(
+          get_logger(),
+          "re-anchored after an odometry restart: the seed correction guards warm up again");
+      }
+      odom_discontinuity_warmup_pending_ = false;
       settled_accepts_since_reset_ = 0;
       seed_correction_window_.clear();
       seed_correction_release_history_.clear();
@@ -185,7 +192,7 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
     // The proposal is used once; the normal gate on this scan decides whether
     // it becomes the accepted anchor.
     const Eigen::Matrix4f frozen_map_to_odom =
-      tf2::transformToEigen(last_good_map_to_odom_.transform).matrix().cast<float>();
+      tf2::transformToEigen(last_good_map_to_odom_anchor_.transform).matrix().cast<float>();
     odom_tf_prediction =
       *pending_reacquisition_map_to_odom_ * frozen_map_to_odom.inverse() * odom_tf_prediction;
     pending_reacquisition_map_to_odom_.reset();
