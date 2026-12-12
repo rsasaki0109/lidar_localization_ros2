@@ -135,6 +135,14 @@ RegistrationEngine::RegistrationObjects RegistrationEngine::makeRegistrationObje
     ndt_omp->setResolution(config_.ndt_resolution);
     ndt_omp->setTransformationEpsilon(config_.transform_epsilon);
     ndt_omp->setNumThreads(threads());
+    // Here rather than in configure(), so the local_map_async_rebuild spare
+    // object searches the same way.
+    // configure() refuses an unknown name; keep NDT_OMP's default if one gets here.
+    const int search_method = parseNdtNeighborSearchMethod(config_.ndt_neighbor_search_method);
+    if (search_method >= 0) {
+      ndt_omp->setNeighborhoodSearchMethod(
+        static_cast<pclomp::NeighborSearchMethod>(search_method));
+    }
     objects.ndt_omp = ndt_omp;
   } else if (backend == RegistrationBackend::kGicpOmp) {
     pclomp::GeneralizedIterativeClosestPoint<PointT, PointT>::Ptr gicp_omp(
@@ -178,6 +186,14 @@ bool RegistrationEngine::configure(const RegistrationEngineConfig & config)
   const auto registration_backend = parseRegistrationBackend(config_.registration_method);
   if (!isValidRegistrationBackend(registration_backend)) {
     log(LogLevel::kError, "Invalid registration method.");
+    return false;
+  }
+  if (parseNdtNeighborSearchMethod(config_.ndt_neighbor_search_method) < 0) {
+    log(
+      LogLevel::kError,
+      formatLog(
+        "Invalid ndt_neighbor_search_method '%s' (KDTREE, DIRECT26, DIRECT7, DIRECT1).",
+        config_.ndt_neighbor_search_method.c_str()));
     return false;
   }
 #ifndef LIDAR_LOCALIZATION_HAVE_SMALL_GICP

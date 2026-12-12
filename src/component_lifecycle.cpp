@@ -27,6 +27,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("level_map_to_odom_tf_only", false);
   declare_parameter("odom_discontinuity_min_jump_m", 0.0);
   declare_parameter("odom_discontinuity_max_speed_mps", 3.0);
+  declare_parameter("map_odom_tf_timer_only", false);
   declare_parameter("publish_bridge_pose_when_lost", false);
   // Switches of removed features, declared so that on_configure() can refuse them.
   for (const auto & removed : lidar_localization::kRemovedSwitches) {
@@ -38,6 +39,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("ndt_step_size", 0.1);
   declare_parameter("ndt_max_iterations", 35);
   declare_parameter("ndt_num_threads", 4);
+  declare_parameter("ndt_neighbor_search_method", "DIRECT7");
   declare_parameter("min_inlier_ratio", 0.0);
   declare_parameter("inlier_ratio_distance_m", 0.5);
   declare_parameter("map_distance_filter_m", 0.0);
@@ -304,6 +306,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Activating");
   auto state_lock = callback_state_coordinator_.lockState();
+  // Before the initialPoseReceived() call below, which is gated on it.
+  is_active_.store(true, std::memory_order_release);
 
   pose_pub_->on_activate();
   odom_bridge_pose_pub_->on_activate();
@@ -338,6 +342,7 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 
   if (use_pcd_map_) {
     if (!loadMapFromPath(map_path_)) {
+      is_active_.store(false, std::memory_order_release);
       return CallbackReturn::FAILURE;
     }
   }
@@ -363,6 +368,7 @@ CallbackReturn PCLLocalization::on_deactivate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Deactivating");
   auto state_lock = callback_state_coordinator_.lockState();
+  is_active_.store(false, std::memory_order_release);
 
 #ifdef LIDAR_LOCALIZATION_HAVE_NAV2_BOND
   if (bond_) {

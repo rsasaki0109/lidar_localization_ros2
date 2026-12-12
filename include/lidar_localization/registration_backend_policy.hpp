@@ -40,6 +40,26 @@ inline RegistrationBackend parseRegistrationBackend(const std::string & registra
   return RegistrationBackend::kInvalid;
 }
 
+// NDT_OMP's neighbour search, by name. Returns the pclomp::NeighborSearchMethod
+// value (KDTREE = 0, DIRECT26 = 1, DIRECT7 = 2, DIRECT1 = 3), or -1 for an
+// unknown name.
+inline int parseNdtNeighborSearchMethod(const std::string & name)
+{
+  if (name == "KDTREE") {
+    return 0;
+  }
+  if (name == "DIRECT26") {
+    return 1;
+  }
+  if (name == "DIRECT7") {
+    return 2;
+  }
+  if (name == "DIRECT1") {
+    return 3;
+  }
+  return -1;
+}
+
 inline bool isValidRegistrationBackend(RegistrationBackend backend)
 {
   return backend != RegistrationBackend::kInvalid;
