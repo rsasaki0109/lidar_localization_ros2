@@ -73,7 +73,7 @@ void PCLLocalization::maybeRunLocalReacquisition(
     return;
   }
   const Eigen::Matrix4f frozen_map_to_odom =
-    tf2::transformToEigen(last_good_map_to_odom_.transform).matrix().cast<float>();
+    tf2::transformToEigen(last_good_map_to_odom_anchor_.transform).matrix().cast<float>();
   // New map -> odom such that (map -> odom) x (odom -> base at this scan) equals
   // the refined pose; odom -> base = frozen^-1 x bridged.
   pending_reacquisition_map_to_odom_ =
