@@ -586,6 +586,9 @@ What to take from it:
   scans at `pose_publish_frequency`. It costs little (0.6 ms/scan), but without
   odometry it extrapolates the pose, and a fast vehicle's error rises with it. Leave it
   off when odometry carries the pose between scans, as in the preset.
+  If you keep it on with `enable_map_odom_tf` (Nav2 wants `map -> odom` at a steady
+  rate), set `map_odom_tf_timer_only: true` so the timer is the edge's only writer
+  ([frame_contract.md](frame_contract.md#mode-b-map---odom-with-external-odom---base_link)).
 - **Check the IMU unit** (`imu_accel_scale`) before judging any of this:
   `livox_ros_driver2` publishes the acceleration in g (`9.80665`), most other drivers
   in m/s^2 (`1.0`). A wrong value costs more than any knob saves

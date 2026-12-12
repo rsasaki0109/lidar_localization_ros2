@@ -24,6 +24,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("publish_tf", true);
   declare_parameter("use_odom_tf_prediction", false);
   declare_parameter("level_map_to_odom", false);
+  declare_parameter("map_odom_tf_timer_only", false);
   declare_parameter("publish_bridge_pose_when_lost", false);
   // Switches of removed features, declared so that on_configure() can refuse them.
   for (const auto & removed : lidar_localization::kRemovedSwitches) {
