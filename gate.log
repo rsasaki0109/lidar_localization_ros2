@@ -1,7 +1,0 @@
-Traceback (most recent call last):
-  File "/home/user/lidar_localization_ros2/scripts/localization_safety_gate.py", line 199, in <module>
-    sys.exit(main())
-             ^^^^^^
-  File "/home/user/lidar_localization_ros2/scripts/localization_safety_gate.py", line 55, in main
-    import rclpy
-ModuleNotFoundError: No module named 'rclpy'
