@@ -18,9 +18,11 @@ from tf2_ros import Buffer, TransformListener
 from lidar_localization_mid360.bringup_model import (
     BringupCheckConfig,
     BringupSnapshot,
+    HealthTaskState,
     TopicStats,
     build_tf_checks,
     diagnostic_level,
+    update_health,
 )
 
 
@@ -40,6 +42,7 @@ class Mid360BringupDoctor(Node):
         self.imu = TopicStats()
         self.pose = TopicStats()
         self.status = TopicStats()
+        self.health: dict[str, HealthTaskState] = {}
         self.tf_buffer = Buffer()
         self.tf_listener = TransformListener(self.tf_buffer, self, spin_thread=False)
         latched_qos = QoSProfile(
@@ -72,6 +75,10 @@ class Mid360BringupDoctor(Node):
             self.on_status,
             latched_qos,
         )
+        if config.health_topic:
+            self.create_subscription(
+                DiagnosticArray, config.health_topic, self.on_health, 50
+            )
 
     def on_cloud(self, msg: PointCloud2) -> None:
         self.cloud.mark(
@@ -103,6 +110,12 @@ class Mid360BringupDoctor(Node):
             self.status.status_values = {
                 key_value.key: key_value.value for key_value in latest.values
             }
+
+    def on_health(self, msg: DiagnosticArray) -> None:
+        for status in msg.status:
+            update_health(
+                self.health, status.name, diagnostic_level(status.level), status.message
+            )
 
     def have_tf(self, target: str, source: str) -> bool:
         try:
@@ -143,4 +156,5 @@ class Mid360BringupDoctor(Node):
             status=self.status,
             tf_checks=build_tf_checks(self.config, availability),
             topic_types=self.published_topic_types(),
+            health=dict(self.health),
         )

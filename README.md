@@ -280,6 +280,7 @@ Using it:
 - [Map alignment](docs/map_alignment.md): map frame and pose offsets
 - [Dynamic obstacles](docs/dynamic_obstacles.md): stress-test your localization with synthetic people and vehicles in your own bag
 - [Moving-object detection](docs/perception.md): detect moving objects by comparing scans with the map at the localizer's pose, and score it against the simulator's people
+- [Map change detection](docs/perception.md#where-the-map-no-longer-matches-map_change_detectorpy): find where structure was added to or removed from the place since the map was built, as regions, markers and a JSON report
 
 How it works:
 

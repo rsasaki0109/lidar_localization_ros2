@@ -157,3 +157,94 @@ exits there. In short:
   not.
 - **Python, numpy only**: it keeps up with a 10 Hz sensor on one core, not with a
   much denser one.
+
+## Where the map no longer matches: `map_change_detector.py`
+
+The moving-object detector above leaves out what is off the map but does not move.
+`map_change_detector.py` keeps exactly that, and the opposite: map structure that is no
+longer there. It is a monitoring node next to the localizer, for deciding which part of
+the map to rebuild; it never changes what the localizer does.
+
+```bash
+ros2 launch lidar_localization_ros2 map_change_detector.launch.py \
+  input_topic:=/livox/points map:=/path/to/map.ply report:=/tmp/map_changes.json
+```
+
+It uses a scan only when the localizer accepted it as healthy: `/alignment_status`
+for that scan's stamp has level OK and an accepted `failure_category` (as the status
+line counts it). A scan the localizer rejected, or one without a verdict within
+`tf_timeout` (0.5 s), is not used, so a lost localizer does not paint changes. The
+pose is `map -> sensor` from TF at the scan's stamp.
+
+Per trusted scan, in voxels of `voxel_m` (0.5 m) in the map frame:
+
+| kind | evidence | reported once |
+|---|---|---|
+| added | the voxel's points lie at least `off_map_m` (0.2 m) from every map point, between `ground_clearance_m` (0.3 m) and `max_height_m` (4 m) above the map's ground, inside the mapped area | off the map in `min_scans` (10) scans spanning `min_persist_sec` (5 s), and in at least `min_ratio` (0.7) of the scans that saw it |
+| removed | a map voxel above the ground that the scan's rays pass through, sampled every `ray_step_m` (0.05 m) from the sensor to `ray_margin_m` (1 m) before each end point (at most `max_rays`, 2000, per scan), counted only where a sample falls in a `ray_cell_m` (0.1 m) cell that holds map points. The ground here is the lowest within `removed_ground_radius_cells` (2) columns of `ground_cell_m` | passed through in `min_scans` scans spanning `min_persist_sec`, and passed through (not hit) in at least `removed_min_ratio` (0.98) of the scans that looked at it |
+
+A person walking by stays in a voxel for a fraction of a second and is not reported; a
+parked car is, while it stays: the report keeps the first and last time each region
+was seen, to tell a parked car from a new wall. A thin pole that rays pass beside is
+also hit by them and is not reported as removed, and so is furniture with gaps (chairs,
+shelves): it is hit now and then, and a removed voxel may be hit in at most 2% of the
+scans. A ray that crosses the empty part of a voxel that a wall only touches is no
+evidence, as it crosses none of the map's 0.1 m cells there. The ground is excluded
+both ways (rays graze it, and grass and curbs change). A platform whose floor the map
+never saw (its top is the lowest map point in its own columns) is measured from the
+floor around it, so it can still be found removed. Changed voxels are grouped into regions
+(connected in 26 directions) of at least `min_region_voxels` (4).
+
+Outputs:
+
+| | |
+|---|---|
+| `~/regions` | `visualization_msgs/MarkerArray`: a box per region (red added, blue removed) with its volume |
+| `~/added`, `~/removed` | `PointCloud2` in the map frame: the changed voxels' centres, with the scans as intensity |
+| `/diagnostics` | `map_change_detector: map consistency`: OK without a region, WARN naming the number of regions and the largest (`2 changed regions (added, removed); largest 4.0 m3 added at (-3.0, -6.0, 1.0)`); trusted, rejected and pose-less scan counts, changed voxels and the last scan's off-map ratio and time as key/values |
+| `report` (JSON) | rewritten every `publish_period_sec` (2 s) and at exit: every region with `kind`, `centre`, `min`, `max`, `volume_m3`, `voxels`, `scans`, `first_seen`, `last_seen` (scan stamps) |
+
+Every option is also a ROS parameter (`--min-persist-sec 30` or
+`-p min_persist_sec:=30`); `map_change_detector.py --help` lists them. For a site where
+cars park, raise `min_persist_sec` above a typical stop, or compare the reports of two
+runs on different days.
+
+Checked on a synthetic room (a box added, a box removed, the localizer running on
+the scans): both were found where they were put after 5 s, and nothing else; a person
+walking through the room in the unit tests is not reported.
+
+**JEPLO (Unitree Go2, upside-down MID-360, capture room), offline.** Two recordings
+of the same room on different days with the props moved: in EIL_Mix the robot climbs a
+platform about 3 m x 2 m and 0.75 m high (x -4..-1) and passes a low one; in EIL_Box
+those are gone and a box platform about 4 m x 2 m (x -1.5..2.5) stands in the middle.
+Each map is accumulated from its run's own scans at the motion-capture poses; the
+scans of each run are then fed at their motion-capture poses (the localizer's place,
+so this checks the detector, not the localizer), with `max_range_m` 15:
+
+| scans → map | reported | |
+|---|---|---|
+| EIL_Mix → EIL_Mix (control) | 1 removed region, 1.0 m3 | |
+| EIL_Box → EIL_Box (control) | 2 removed regions, 0.9 and 0.6 m3, at the floor | |
+| EIL_Box → EIL_Mix | the climbed platform **removed** (2.5 x 2.0 m, top at 0.75 m), the box platform **added** (3.5 x 2.5 m) | a 10 m strip along a wall removed; 11 m3 under the ceiling added |
+| EIL_Mix → EIL_Box | the box platform **removed** (4.0 x 2.5 m), the climbed platform **added** (2.5 x 2.0 m) | the same wall strip added; 66 m3 under the ceiling added |
+
+The wall strip shows up as removed one way and added the other, but not in the
+controls, so it most likely also changed between the days (not confirmed). The
+ceiling regions are coverage, not changes: the upside-down sensor saw that part of the
+room in one run only (from on top of the platform), and a map holds no record of the
+space it saw empty, so what it never saw looks added. The low platform (0.25-0.5 m) is
+below `ground_clearance_m` plus a voxel and is not looked at. Before the `ray_cell_m`
+test and the 0.98 ratio the controls reported 17-30 m3 removed along furniture and the
+walls; before the wider ground the climbed platform was not found removed (4 voxels of
+it). It costs about 24 ms per scan for about 12,000 points. Notes for repeating it: the EIL_Mix motion capture flips by 178 degrees for
+single samples five times and has gaps of up to 4.7 s, so interpolating it blindly
+smears the map into arcs; drop those samples and the clouds over a gap (> 0.05 s).
+
+Limits: it only sees what the sensor sees from where the robot drives, so a removed
+wall is found only if something behind it is in range; the map must cover what the
+sensor sees from where the robot drives, or the parts the mapping run never saw are
+reported as added (map from a run at the same sensor height, or ignore regions where
+the map is thin); a change below
+`ground_clearance_m` (a curb, a step) or above `max_height_m` is not looked at; and
+like the localizer it trusts the map frame, so a map that is off as a whole shows up as
+changes everywhere (the localizer would reject those scans first).

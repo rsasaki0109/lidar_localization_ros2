@@ -384,3 +384,70 @@ def _same(a: Status, b: Status) -> bool:
     if a.phase != b.phase:
         return False
     return a.phase in (PHASE_LOST, PHASE_ODOMETRY_ONLY) or a.cause == b.cause
+
+
+# Tasks of the localizer's runtime health watchdog (/diagnostics, see
+# docs/runtime.md, Runtime health watchdog) that the alignment status above does
+# not already cover, with the advice printed when one turns bad.
+HEALTH_ADVICE = {
+    "imu input": "Check the IMU driver and the imu topic remap.",
+    "odom input": "Check the odometry publisher and the odom topic remap.",
+    "twist input": "Check the twist publisher and the twist topic remap.",
+    "odom tf": "Check that the odometry publishes odom -> base on /tf.",
+    "processing": "Check CPU load; a stuck callback needs a restart of the localizer.",
+    "time": "If the pose looks wrong in RViz, set it again.",
+}
+_HEALTH_LEVEL_SEVERITY = {1: SEVERITY_WARNING, 2: SEVERITY_ERROR, 3: SEVERITY_ERROR}
+
+
+def diagnostic_level(value) -> int:
+    """DiagnosticStatus.level as an int: rclpy gives the byte field as bytes."""
+    if isinstance(value, (bytes, bytearray)):
+        return value[0] if value else 0
+    return int(value)
+
+
+def health_task(status_name: str) -> str:
+    """The task part of '<node>: <task>', or '' for another publisher's status."""
+    node, sep, task = str(status_name).rpartition(": ")
+    if not sep or not node:
+        return ""
+    return task if task in HEALTH_ADVICE else ""
+
+
+class HealthAdvisor:
+    """One line when a watchdog task turns bad or recovers, per task.
+
+    The watchdog evaluates every second and already holds short events (a clock
+    rewind) for several seconds, so no debounce is applied here.
+    """
+
+    def __init__(self) -> None:
+        self.levels: dict[str, int] = {}
+
+    def update(self, status_name: str, level: int, message: str) -> list[Status]:
+        task = health_task(status_name)
+        if not task:
+            return []
+        previous = self.levels.get(task, 0)
+        self.levels[task] = level
+        if level == previous:
+            return []
+        if level == 0:
+            return [
+                Status(
+                    PHASE_TRACKING,
+                    f"health:{task}",
+                    f"{task}: back to normal ({message}).",
+                    severity=SEVERITY_INFO,
+                )
+            ]
+        severity = _HEALTH_LEVEL_SEVERITY.get(level, SEVERITY_ERROR)
+        return [
+            Status(
+                PHASE_DEGRADED,
+                f"health:{task}",
+                f"{task}: {message}. {HEALTH_ADVICE[task]}",
+                severity=severity,
+            )
+        ]

@@ -2,6 +2,53 @@
 
 ## Unreleased
 
+- `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read the
+  runtime watchdog on `/diagnostics` (`--health-topic`, `--require-health`): an
+  ERROR or STALE task fails the check, a WARN task or one that went bad during the
+  check warns, each with a hint per task; the OK tasks make one line. A stopped LiDAR
+  now fails the check even though `/alignment_status` still holds its last `ok`.
+- New `map_change_detector.py` (`launch/map_change_detector.launch.py`): a monitoring
+  node that finds where the place no longer matches the map, using only the scans the
+  localizer accepted (`/alignment_status` by stamp) at their `map -> sensor` pose.
+  Structure added (off-map voxels that persist across scans and seconds) and removed
+  (map voxels the rays pass through and no longer hit) is grouped into regions and
+  published as markers, voxel clouds, a `map consistency` task on `/diagnostics` and a
+  JSON report, for deciding which part of the map to rebuild. A passer-by is not
+  reported. It never changes the localizer. A ray counts as passing through the map
+  only where it crosses a 0.1 m cell holding map points (`ray_cell_m`), a removed
+  voxel may be hit in at most 2% of the scans (`removed_min_ratio`), and the ground
+  for it is the lowest within 2 columns, so a platform that hid its floor is found.
+  Checked offline on JEPLO (Go2, two days of one room with props moved): the moved
+  platforms are found removed and added in both directions; the own-map controls
+  report at most 1 m3. See docs/perception.md, "Where the map no longer matches".
+- New runtime health watchdog: the localizer publishes standard
+  `diagnostic_msgs/DiagnosticArray` on `/diagnostics` every
+  `health_diagnostics_period_sec` (1 s; 0 = off) from a wall timer in its own callback
+  group, so it still reports when no scan arrives or a scan callback hangs. Tasks:
+  `cloud input`, `imu input`, `odom input`, `twist input` (rate, age; a stream that
+  stopped is an ERROR; odom or twist turned on but never received is a WARN, an IMU
+  never received is OK as preintegration runs without one), `odom tf`
+  (scans without an `odom -> base` transform), `processing` (mean/max time, overload,
+  a callback stuck for `health_processing_stuck_sec`), `time` (ROS clock or scan stamps
+  jumping back, out-of-order scans) and `localization` (map, initial pose, time since
+  the last accepted scan, latest alignment level). Scan stamp latency above
+  `health_max_scan_latency_sec` (1 s) warns of `use_sim_time` off with a bag or an
+  unsynchronized sensor clock. Each level change is logged once, and the quickstart
+  status line prints the input, odometry TF, processing and time changes. Reporting
+  only; nothing it reports changes acceptance. See docs/runtime.md, "Runtime health
+  watchdog".
+- **Behaviour change:** a scan stamped at or before the last processed scan, by less
+  than `scan_stamp_rewind_reset_sec` (new, 1.0 s; 0 = off), is dropped as a duplicate
+  or reordered message instead of moving the estimate back in time. A larger step back
+  (a looped bag, a rebooted sensor) is processed but logged as an error and reported on
+  `/diagnostics`. Fix: after such a restart every scan used to be dropped as older than
+  the last initial pose until the new clock caught up with it, and tracking silently
+  stopped; the old clock's initial-pose stamp is now dropped instead.
+  On the Istanbul preset replay (`istanbul_compare.py`, windows A/B/C, 3 runs each)
+  the watchdog and the ordering check changed nothing measurable: horizontal RMSE
+  0.225 / 0.747 / 0.460 m against 0.225 / 0.750 / 0.456 m, the same pose rate and
+  alignment times, and no health warning or dropped scan while tracking (only before
+  the bag started and after it ended).
 - New opt-in `level_map_to_odom_tf_only` (default false; #385): with `level_map_to_odom`,
   only the `map -> odom` sent to `/tf` is levelled, while the anchor used for the odometry
   seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the

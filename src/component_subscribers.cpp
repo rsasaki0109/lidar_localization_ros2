@@ -233,6 +233,10 @@ void PCLLocalization::applyInitialPose(
   has_last_odom_bridge_source_advance_node_stamp_ = false;
   initialpose_received_ = true;
   last_initial_pose_stamp_sec_ = stamp_to_sec(msg->header.stamp);
+  // The reset is authoritative: scan ordering restarts from it (scans before it are
+  // dropped by kPredatesInitialPose).
+  last_admitted_scan_stamp_sec_ = std::numeric_limits<double>::quiet_NaN();
+  health_monitor_.noteInitialPose(steadyNowSec());
   callback_state_coordinator_.advanceInitialPoseGeneration();
   current_pose_with_cov_stamped_ptr_ = msg;
   {
@@ -370,11 +374,13 @@ void PCLLocalization::mapReceived(const sensor_msgs::msg::PointCloud2::SharedPtr
   // The map topic replaces the whole registration target.
   registration_engine_.setMapFromTopic(map_cloud_ptr);
   map_received_ = true;
+  health_monitor_.setMapLoaded(true);
   RCLCPP_INFO(get_logger(), "mapReceived end");
 }
 
 void PCLLocalization::odomReceived(const nav_msgs::msg::Odometry::ConstSharedPtr msg)
 {
+  health_monitor_.noteOdomReceived(steadyNowSec());
   auto state_lock = callback_state_coordinator_.lockState();
   if (shutting_down_.load(std::memory_order_acquire)) {return;}
 
@@ -450,6 +456,7 @@ void PCLLocalization::twistReceived(
   const geometry_msgs::msg::TwistWithCovarianceStamped::ConstSharedPtr msg,
   bool update_pose_backends, std::uint64_t subscription_generation)
 {
+  health_monitor_.noteTwistReceived(steadyNowSec());
   lidar_localization::CallbackStateCoordinator::StateLock state_lock;
   if (update_pose_backends) {
     state_lock = callback_state_coordinator_.lockState();
@@ -488,6 +495,7 @@ void PCLLocalization::twistReceived(
 
 void PCLLocalization::imuReceived(const sensor_msgs::msg::Imu::ConstSharedPtr msg)
 {
+  health_monitor_.noteImuReceived(steadyNowSec());
   if (shutting_down_.load(std::memory_order_acquire)) {return;}
   // IMU preintegration buffering (always runs if enabled)
   Eigen::Vector3d preintegration_gyro(
@@ -647,6 +655,15 @@ void PCLLocalization::imuReceived(const sensor_msgs::msg::Imu::ConstSharedPtr ms
 
 void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSharedPtr msg)
 {
+  // Before the state lock: the watchdog sees the input even while a scan is aligned.
+  if (msg) {
+    // Before /clock has started (use_sim_time) the node time is 0: no latency then.
+    const double node_now_sec = now().seconds();
+    health_monitor_.noteCloudReceived(
+      steadyNowSec(), node_now_sec > 0.0 ?
+      node_now_sec - stamp_to_sec(msg->header.stamp) :
+      std::numeric_limits<double>::quiet_NaN());
+  }
   // Return the pages a target change freed once this scan is done and the state lock is
   // released, outside any alignment: a trim takes 1-3 ms (15 ms at most) and holds the
   // allocator's locks.
@@ -666,6 +683,15 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   if (!admitScanMessage(msg, &scan_stamp_sec)) {
     return;
   }
+  health_monitor_.noteScanProcessingStarted(steadyNowSec());
+  struct NoteScanProcessingFinishedAtExit
+  {
+    PCLLocalization * self;
+    ~NoteScanProcessingFinishedAtExit()
+    {
+      self->health_monitor_.noteScanProcessingFinished(PCLLocalization::steadyNowSec());
+    }
+  } note_scan_processing_finished_at_exit{this};
   // For isOdomSeedGap: how long the localizer waited for this scan, and, when this
   // callback ends (before state_lock is released), whether it went without an
   // odometry seed.
@@ -789,6 +815,7 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
     return;
   }
   finishLocalReacquisitionConfirmation(true);
+  health_monitor_.noteScanAccepted(steadyNowSec());
 
   printAlignmentDebugInfo(init_guess, pipeline_result.selected_attempt, filtered_point_count);
 }

@@ -94,6 +94,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("gtsam_fitness_reject", 50.0);
   declare_parameter("gtsam_huber_k", 1.345);
   declareImuPreintegrationParameters();
+  declareHealthParameters();
   declare_parameter("enable_debug", false);
   declare_parameter("predict_pose_from_previous_delta", true);
   declare_parameter("previous_delta_max_extrapolation_sec", 1.0);
@@ -295,6 +296,7 @@ bool PCLLocalization::loadMapFromPath(const std::string & path, bool reject_empt
   registration_engine_.setMap(map_cloud_ptr, map_bounds);
 
   map_received_ = true;
+  health_monitor_.setMapLoaded(true);
   return true;
 }
 
@@ -351,6 +353,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
   }
 #endif
 
+  startRuntimeHealthMonitor();
+
   RCLCPP_INFO(get_logger(), "Activating end");
   return CallbackReturn::SUCCESS;
 }
@@ -367,6 +371,7 @@ CallbackReturn PCLLocalization::on_deactivate(const rclcpp_lifecycle::State &)
   }
 #endif
 
+  stopRuntimeHealthMonitor();
   pose_pub_->on_deactivate();
   odom_bridge_pose_pub_->on_deactivate();
   path_pub_->on_deactivate();
@@ -412,6 +417,10 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
 #endif
 
   pose_publish_timer_.reset();
+  stopRuntimeHealthMonitor();
+  health_pub_.reset();
+  health_callback_group_.reset();
+  last_admitted_scan_stamp_sec_ = std::numeric_limits<double>::quiet_NaN();
 
   initial_pose_sub_.reset();
   map_sub_.reset();
@@ -495,4 +504,6 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   recovery_supervisor_ = {RecoverySupervisorState::kTracking, "idle", 0.0, 0};
   map_received_ = false;
   initialpose_received_ = false;
+  health_monitor_.setMapLoaded(false);
+  health_monitor_.clearInitialPose();
 }

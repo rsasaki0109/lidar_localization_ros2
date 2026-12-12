@@ -244,5 +244,42 @@ class TestStatusTracker(unittest.TestCase):
         self.assertEqual([c.phase for c in changes], [status.PHASE_TRACKING])
 
 
+class TestHealthAdvisor(unittest.TestCase):
+    def test_only_watchdog_tasks_of_a_node_are_reported(self):
+        self.assertEqual(
+            status.health_task("lidar_localization: imu input"), "imu input"
+        )
+        self.assertEqual(status.health_task("/ns/lidar_localization: time"), "time")
+        # Covered by the alignment status, or another publisher's status.
+        self.assertEqual(status.health_task("lidar_localization: cloud input"), "")
+        self.assertEqual(status.health_task("imu input"), "")
+        self.assertEqual(status.health_task("camera: processing"), "processing")
+
+    def test_turning_bad_and_recovering_print_one_line_each(self):
+        advisor = status.HealthAdvisor()
+        name = "lidar_localization: imu input"
+        self.assertEqual(advisor.update(name, 0, "ok"), [])
+        bad = advisor.update(name, 2, "IMU message stopped: none for 1.2 s")
+        self.assertEqual(len(bad), 1)
+        self.assertEqual(bad[0].severity, status.SEVERITY_ERROR)
+        self.assertIn("IMU driver", bad[0].line)
+        self.assertEqual(
+            advisor.update(name, 2, "IMU message stopped: none for 2.2 s"), []
+        )
+        back = advisor.update(name, 0, "ok")
+        self.assertEqual(back[0].severity, status.SEVERITY_INFO)
+        self.assertIn("back to normal", back[0].line)
+
+    def test_warning_level(self):
+        advisor = status.HealthAdvisor()
+        out = advisor.update("loc: odom tf", 1, "2 of 10 scans had no odom -> base")
+        self.assertEqual(out[0].severity, status.SEVERITY_WARNING)
+
+    def test_diagnostic_level_accepts_bytes(self):
+        self.assertEqual(status.diagnostic_level(b"\x02"), 2)
+        self.assertEqual(status.diagnostic_level(1), 1)
+        self.assertEqual(status.diagnostic_level(b""), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
