@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New `ndt_neighbor_search_method` (`KDTREE`, `DIRECT26`, `DIRECT7`, `DIRECT1`;
+  default `DIRECT7`, what NDT_OMP used before, so behaviour is unchanged) for the
+  `NDT_OMP` backend, set on the spare object of `local_map_async_rebuild` too. An
+  unknown name fails `configure()` like an unknown `registration_method`. New test
+  `ndt_neighbor_search`.
+
 - New opt-in `seed_correction_guard_odometry_gap_sec` (quickstart and config generator
   `--seed-correction-odometry-gap-sec`; default 1.0 s, as before): how long two
   odometry seeds (and the localizer's wait for the scan) must be apart before the seed
