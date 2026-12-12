@@ -299,6 +299,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Activating");
   auto state_lock = callback_state_coordinator_.lockState();
+  // Before the initialPoseReceived() call below, which is gated on it.
+  is_active_.store(true, std::memory_order_release);
 
   pose_pub_->on_activate();
   odom_bridge_pose_pub_->on_activate();
@@ -333,6 +335,7 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 
   if (use_pcd_map_) {
     if (!loadMapFromPath(map_path_)) {
+      is_active_.store(false, std::memory_order_release);
       return CallbackReturn::FAILURE;
     }
   }
@@ -356,6 +359,7 @@ CallbackReturn PCLLocalization::on_deactivate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Deactivating");
   auto state_lock = callback_state_coordinator_.lockState();
+  is_active_.store(false, std::memory_order_release);
 
 #ifdef LIDAR_LOCALIZATION_HAVE_NAV2_BOND
   if (bond_) {

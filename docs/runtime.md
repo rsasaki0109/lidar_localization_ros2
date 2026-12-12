@@ -56,3 +56,8 @@ ros2 run lidar_localization_ros2 start_lifecycle_node.py <node_name> --timeout <
 ```
 
 `<node_name>` may be relative to the helper's ROS namespace.
+
+While the node is inactive (configured, or deactivated by a lifecycle manager such as
+Nav2's `PAUSE`), it ignores scans and `/initialpose` and broadcasts no TF: the pose
+timer and the subscriptions keep running but return at once. Activating it again picks
+up where it left off with the last accepted pose.

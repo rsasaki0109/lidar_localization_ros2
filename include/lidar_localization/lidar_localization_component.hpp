@@ -580,6 +580,11 @@ public:
   std::optional<lidar_localization::TimestampedTwist> scan_twist_;
   // Read by the dedicated IMU callback without taking the callback-state lock.
   std::atomic<bool> shutting_down_{false};
+  // True between a successful on_activate and on_deactivate. The scan and
+  // /initialpose subscriptions and the pose timer are created in on_configure,
+  // so they keep firing while the node is inactive; they check this flag so an
+  // inactive node no longer registers scans or broadcasts map -> odom.
+  std::atomic<bool> is_active_{false};
   // The last /reinitialization_requested output.
   lidar_localization::ReinitializationRequestOutputState reinitialization_request_;
   bool enable_reinitialization_request_latch_{true};
