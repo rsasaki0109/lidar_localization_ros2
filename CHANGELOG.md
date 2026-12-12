@@ -9,8 +9,13 @@
   (map voxels the rays pass through and no longer hit) is grouped into regions and
   published as markers, voxel clouds, a `map consistency` task on `/diagnostics` and a
   JSON report, for deciding which part of the map to rebuild. A passer-by is not
-  reported. It never changes the localizer. See docs/perception.md, "Where the map no
-  longer matches".
+  reported. It never changes the localizer. A ray counts as passing through the map
+  only where it crosses a 0.1 m cell holding map points (`ray_cell_m`), a removed
+  voxel may be hit in at most 2% of the scans (`removed_min_ratio`), and the ground
+  for it is the lowest within 2 columns, so a platform that hid its floor is found.
+  Checked offline on JEPLO (Go2, two days of one room with props moved): the moved
+  platforms are found removed and added in both directions; the own-map controls
+  report at most 1 m3. See docs/perception.md, "Where the map no longer matches".
 - New runtime health watchdog: the localizer publishes standard
   `diagnostic_msgs/DiagnosticArray` on `/diagnostics` every
   `health_diagnostics_period_sec` (1 s; 0 = off) from a wall timer in its own callback

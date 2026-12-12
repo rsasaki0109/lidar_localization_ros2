@@ -147,6 +147,73 @@ class TestMapChangeAccumulator(unittest.TestCase):
             self.assertIn(key, first)
         self.assertLessEqual(first["first_seen"], first["last_seen"])
 
+    def test_rays_over_a_wall_top_are_no_evidence(self):
+        # The map's low wall reaches z 1.05, into the 1.0-1.5 voxel. The scans hit it
+        # only below 1.0 and look over it at the outer wall: their rays cross the
+        # empty part of that voxel, not the map's cells.
+        floor = plane((-2, 12), (-8, 8), (0.0, 0.0), 40000)
+        low = plane((4.95, 5.05), (-3, 3), (0, 1.05), 8000)
+        outer = plane((9.95, 10.05), (-8, 8), (0, 2.5), 12000)
+        world = np.vstack([floor, low, outer])
+        sensor = np.array([0.0, 0.0, 1.2])
+
+        def run(core):
+            for i in range(30):
+                scan = np.vstack(
+                    [
+                        plane((1.5, 4.5), (-3, 3), (0.0, 0.0), 1500),
+                        plane((4.95, 5.05), (-3, 3), (0, 0.98), 1500),
+                        plane((9.95, 10.05), (-5, 5), (1.2, 2.5), 2000),
+                    ]
+                )
+                core.process(i * 0.2, scan - sensor, np.eye(3), sensor)
+            return [r for r in core.regions() if r.kind == mcd.KIND_REMOVED]
+
+        self.assertEqual(run(mcd.MapChangeAccumulator(world, params())), [])
+        # Counting every voxel a ray crosses (cells as large as the voxels) reports
+        # the wall's top as removed.
+        coarse = mcd.MapChangeAccumulator(world, params(ray_cell_m=0.5, ray_step_m=0.1))
+        self.assertTrue(run(coarse))
+
+    def test_removed_platform_that_hid_its_floor(self):
+        # The map never saw the floor under a 4 m x 4 m platform 0.75 m high, so in
+        # the columns of its middle the platform's top is the lowest map point.
+        floor = plane((-2, 12), (-8, 8), (0.0, 0.0), 40000)
+        floor = floor[
+            ~((floor[:, 0] > 3) & (floor[:, 0] < 7) & (np.abs(floor[:, 1]) < 2))
+        ]
+        top = plane((3, 7), (-2, 2), (0.7, 0.75), 10000)
+        sides = np.vstack(
+            [
+                plane((2.98, 3.02), (-2, 2), (0, 0.75), 1500),
+                plane((6.98, 7.02), (-2, 2), (0, 0.75), 1500),
+                plane((3, 7), (-2.02, -1.98), (0, 0.75), 1500),
+                plane((3, 7), (1.98, 2.02), (0, 0.75), 1500),
+            ]
+        )
+        outer = plane((9.95, 10.05), (-8, 8), (0, 2.5), 12000)
+        world = np.vstack([floor, top, sides, outer])
+        sensor = np.array([0.0, 0.0, 1.0])
+
+        def middle_removed(core):
+            for i in range(30):
+                # The platform is gone: the rays reach the floor and the outer wall.
+                scan = np.vstack(
+                    [
+                        plane((1.5, 9.5), (-3, 3), (0.0, 0.0), 3000),
+                        plane((9.95, 10.05), (-4, 4), (0, 2.5), 2000),
+                    ]
+                )
+                core.process(i * 0.2, scan - sensor, np.eye(3), sensor)
+            centres, _ = core.changed_voxels(mcd.KIND_REMOVED)
+            middle = (np.abs(centres[:, 0] - 5) < 1) & (np.abs(centres[:, 1]) < 1)
+            return int(middle.sum())
+
+        self.assertGreater(middle_removed(mcd.MapChangeAccumulator(world, params())), 4)
+        # With the ground of its own column only, the middle is the ground.
+        core = mcd.MapChangeAccumulator(world, params(removed_ground_radius_cells=0))
+        self.assertEqual(middle_removed(core), 0)
+
     def test_keys_round_trip_and_grouping(self):
         cells = np.array([[0, 0, 0], [1, 1, 1], [5, 5, 5], [-3, 2, -1]])
         keys = mcd.pack_keys(cells)

@@ -18,12 +18,17 @@ added
     a fraction of a second and is not reported; a parked car is, as long as it stays
     (the report keeps first and last seen, to tell the two apart).
 removed
-    map voxels (above the ground) that the scan's rays pass through: sampled from the
-    sensor to ``--ray-margin-m`` before each end point. A map voxel becomes a removed
-    change once rays passed through it in ``--min-scans`` scans spanning
-    ``--min-persist-sec`` while the scans hit it in at most ``1 - --min-ratio`` of the
-    scans that looked at it. A thin pole that rays pass beside is hit as well and is
-    not reported.
+    map voxels (above the ground) that the scan's rays pass through: sampled every
+    ``--ray-step-m`` from the sensor to ``--ray-margin-m`` before each end point, and
+    counted only where a sample falls in a map cell of ``--ray-cell-m`` that holds map
+    points (a ray crossing the empty part of a voxel that a wall only touches is no
+    evidence). The ground under a map voxel is the lowest within
+    ``--removed-ground-radius-cells`` columns, so a platform whose floor the map never
+    saw is still a candidate. A map voxel becomes a removed change once rays passed
+    through it in ``--min-scans`` scans spanning ``--min-persist-sec`` while the scans
+    hit it in at most ``1 - --removed-min-ratio`` of the scans that looked at it.
+    Furniture with gaps (chairs, shelves, railings) is hit now and then and is not
+    reported.
 
 Changed voxels are grouped into regions (connected voxels, 26-neighbourhood), and a
 region of at least ``--min-region-voxels`` is reported:
@@ -58,7 +63,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from map_diff_object_detector import FilterParams, MapIndex, pack_keys
+from map_diff_object_detector import FilterParams, MapIndex, _in_sorted, pack_keys
 
 KIND_ADDED = "added"
 KIND_REMOVED = "removed"
@@ -87,11 +92,14 @@ class ChangeParams:
     min_range_m: float = 1.0
     max_range_m: float = 30.0
     ray_margin_m: float = 1.0
-    ray_step_m: float = 0.25
+    ray_step_m: float = 0.05
+    ray_cell_m: float = 0.1
     max_rays: int = 2000
     min_scans: int = 10
     min_persist_sec: float = 5.0
     min_ratio: float = 0.7
+    removed_min_ratio: float = 0.98
+    removed_ground_radius_cells: int = 2
     min_region_voxels: int = 4
 
 
@@ -163,11 +171,22 @@ class MapChangeAccumulator:
         cells = np.unique(np.floor(points / p.voxel_m).astype(np.int64), axis=0)
         centres = (cells + 0.5) * p.voxel_m
         ground = self.index.ground(centres[:, :2])
+        radius = max(0, int(p.removed_ground_radius_cells))
+        for i in range(-radius, radius + 1):
+            for j in range(-radius, radius + 1):
+                if i or j:
+                    offset = np.array([i, j]) * p.ground_cell_m
+                    ground = np.fmin(ground, self.index.ground(centres[:, :2] + offset))
         # Map voxels that can be "removed": above the ground (the ground itself is
-        # grazed by rays) and below the height limit.
+        # grazed by rays) and below the height limit. The lowest ground around, so a
+        # platform that hid its own floor from the map is above it.
         above = np.isfinite(ground) & (centres[:, 2] > ground + p.ground_clearance_m)
         above &= centres[:, 2] < ground + p.max_height_m
         self.map_keys = np.unique(pack_keys(cells[above]))
+        # The map's occupied fine cells: a ray only crosses the map where it crosses one.
+        self.ray_cells = np.unique(
+            pack_keys(np.floor(points / p.ray_cell_m).astype(np.int64))
+        )
         self.added: dict[int, _Evidence] = {}
         # Removed: per map voxel (index into map_keys), from the first scan on.
         n = len(self.map_keys)
@@ -273,6 +292,8 @@ class MapChangeAccumulator:
         samples = origin + directions[:, None, :] * distances[None, :, None]
         valid = distances[None, :] <= usable[:, None]
         samples = samples[valid]
+        fine = pack_keys(np.floor(samples / p.ray_cell_m).astype(np.int64))
+        samples = samples[_in_sorted(self.ray_cells, fine)]
         return np.unique(pack_keys(np.floor(samples / p.voxel_m).astype(np.int64)))
 
     # ------------------------------------------------------------------ results
@@ -291,7 +312,7 @@ class MapChangeAccumulator:
         changed = self.removed_changed
         mask = changed >= p.min_scans
         mask &= self.removed_last - self.removed_first >= p.min_persist_sec
-        mask &= changed >= p.min_ratio * self.removed_seen
+        mask &= changed >= p.removed_min_ratio * self.removed_seen
         for i in np.flatnonzero(mask).tolist():
             e = _Evidence()
             e.seen = int(self.removed_seen[i])
