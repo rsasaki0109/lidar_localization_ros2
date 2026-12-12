@@ -428,6 +428,10 @@ public:
   // available via TF composition with the (external, e.g. GLIM) live
   // odom -> base_link the whole time -- never updated from a rejected match.
   geometry_msgs::msg::TransformStamped last_good_map_to_odom_;
+  // The same accepted map -> odom as used for the odometry seed, the odom bridge
+  // pose and local re-acquisition. Equal to last_good_map_to_odom_ unless
+  // level_map_to_odom_tf_only_ keeps its roll/pitch (see composeMapToOdomEdges).
+  geometry_msgs::msg::TransformStamped last_good_map_to_odom_anchor_;
   // Local re-acquisition after an odometry-bridged outage (opt-in).
   lidar_localization::LocalReacquisitionParams local_reacquisition_params_;
   std::optional<lidar_localization::OccupancyGridMap> local_reacquisition_map_;
@@ -464,6 +468,16 @@ public:
   // registration_seed_policy.hpp's kOdomTfPrediction. Off by default.
   bool use_odom_tf_prediction_{false};
   bool level_map_to_odom_{false};
+  // With level_map_to_odom_: level only the map -> odom sent to /tf and keep the
+  // registered roll/pitch in the anchor (for a planar odometry). Off by default.
+  bool level_map_to_odom_tf_only_{false};
+  // Opt-in: drop the frozen map -> odom anchor when odom -> base_link jumps (an
+  // external odometry restart), see checkOdomContinuity. Off by default.
+  lidar_localization::OdomDiscontinuityParams odom_discontinuity_params_;
+  std::optional<lidar_localization::OdomContinuitySample> odom_continuity_reference_;
+  // Set when the anchor was dropped: the seed correction guards warm up again at
+  // the next odometry-seeded scan, as after an odometry seed gap.
+  bool odom_discontinuity_warmup_pending_{false};
   // Opt-in output continuity: while a scan is rejected/lost, /pcl_pose (the
   // benchmark's coverage/RMSE source) otherwise goes silent (only accepted
   // matches call publishCurrentPose). When set, publish the odom bridge pose
@@ -827,6 +841,11 @@ public:
     Eigen::Matrix4f & out_pose_matrix,
     bool use_latest_odom_transform = false,
     builtin_interfaces::msg::Time * resolved_stamp = nullptr);
+  // Feeds one odom -> base_link sample to the odometry restart check; returns
+  // false when it dropped the frozen anchor (drop_anchor false only updates the
+  // reference, for a sample about to become the new anchor).
+  bool observeOdomContinuity(
+    const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor = true);
   void publishBridgePoseAsRejectedOutput(const builtin_interfaces::msg::Time & stamp);
   void fillPoseCovariance(double fitness_score);
 

@@ -49,6 +49,21 @@
   0.225 / 0.747 / 0.460 m against 0.225 / 0.750 / 0.456 m, the same pose rate and
   alignment times, and no health warning or dropped scan while tracking (only before
   the bag started and after it ended).
+- New opt-in `level_map_to_odom_tf_only` (default false; #385): with `level_map_to_odom`,
+  only the `map -> odom` sent to `/tf` is levelled, while the anchor used for the odometry
+  seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
+  registered roll/pitch. For a planar odometry (roll = pitch = 0 in `odom -> base_link`),
+  whose levelled anchor seeded every scan level on ramps. Unit-tested
+  (`composeMapToOdomEdges`); not replayed here. See docs/troubleshooting.md, "Height
+  drifts while bridging on odometry".
+- New opt-in `odom_discontinuity_min_jump_m` (default 0, off) and
+  `odom_discontinuity_max_speed_mps` (default 3.0; #384): when `odom -> base_link` jumps
+  by more than the first, faster than the second can explain (an odometry front end
+  restart), the frozen `map -> odom` anchor is dropped, so the node stops bridging a
+  wrong pose and seeds the next scan from the previous accepted pose; the next accepted
+  registration re-anchors and the seed correction guards warm up again. Unit-tested
+  (`checkOdomContinuity`); not replayed here. See docs/troubleshooting.md, "The pose
+  stays wrong after the odometry front end restarted".
 
 ## 1.15.0 - 2026-12-12
 

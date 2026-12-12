@@ -24,6 +24,9 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("publish_tf", true);
   declare_parameter("use_odom_tf_prediction", false);
   declare_parameter("level_map_to_odom", false);
+  declare_parameter("level_map_to_odom_tf_only", false);
+  declare_parameter("odom_discontinuity_min_jump_m", 0.0);
+  declare_parameter("odom_discontinuity_max_speed_mps", 3.0);
   declare_parameter("publish_bridge_pose_when_lost", false);
   // Switches of removed features, declared so that on_configure() can refuse them.
   for (const auto & removed : lidar_localization::kRemovedSwitches) {
@@ -453,7 +456,10 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   pose_pub_.reset();
   odom_bridge_pose_pub_.reset();
   last_good_map_to_odom_ = geometry_msgs::msg::TransformStamped{};
+  last_good_map_to_odom_anchor_ = geometry_msgs::msg::TransformStamped{};
   has_last_good_map_to_odom_ = false;
+  odom_continuity_reference_.reset();
+  odom_discontinuity_warmup_pending_ = false;
   pending_reacquisition_map_to_odom_.reset();
   local_reacquisition_confirmation_scan_ = false;
   scans_since_local_reacquisition_attempt_ = 0;
