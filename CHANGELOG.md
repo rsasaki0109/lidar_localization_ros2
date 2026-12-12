@@ -8,7 +8,8 @@
   with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
   does). A session off the map before it at half the places where that map holds its
   scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
-  that `store assess` had passed, and flagged the one 1.1 m off for review.
+  that `store assess` then passed, and flagged the one 1.1 m off for review (lidar_slam's
+  `store assess` now calls both `inspect`).
 - `check_map_for_localization.py`: the guesses off the pose come back to the alignment
   with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
   from the pose stopped short of it, instead of failing them all.

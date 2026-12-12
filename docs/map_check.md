@@ -157,8 +157,10 @@ not deskewed):
 
 The same six sessions moved by 1 m and 3 deg after they were committed are all `inspect`
 for `store assess`, and off the map before them at 97-100% of the places. The two
-sessions with a horizontal error over a metre were `update` for `store assess`; on the
-map with them every place but two or three passes or warns. The ground truth error
+sessions with a horizontal error over a metre were `update` for `store assess` when these
+were run; on the map with them every place but two or three passes or warns. `store assess`
+has since checked where a session's structure settles on the map's across, and calls them
+`inspect`: the update check then rejects them without running. The ground truth error
 includes that of the stored session (0.3-0.5 m). The thresholds (a fifth, a half) are
 set on these six pairs.
 
