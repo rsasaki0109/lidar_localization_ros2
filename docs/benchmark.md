@@ -2652,11 +2652,51 @@ The break of seed 2 is the one #48 describes: RKO-LIO's odometry TF went from 12
 to 127.1 s, and from there `map -> odom` kept 13 degrees of tilt to the end. Every run,
 clean or not, before or after, has gaps of 0.3-0.5 s in its odometry at 105-135 s (the
 odometry skips scans during the swing); which scans it misses decides how far the
-mean-rate guess is off, so a break is rare and does not repeat. With the keys no run
-broke; without them, one of 5 crowd runs (none of 3 clean). One after run (seed 5) kept
+mean-rate guess is off, so a break is rare and does not repeat. Of these first 5 crowd
+seeds (one run each) one broke without the keys and none with them (none of 3 clean); seeds
+6-15 below extend this to 15. One after run (seed 5) kept
 about 1.5 degrees more tilt than the others from the swing on (3.4 against 2.0-2.2 at
 140 s), below a break and without effect on its error. The clean runs are the same
 before and after, and the after runs registered as many scans (2184-2208 against 2175-2210).
+
+**Seeds 6-15 (2026-12-12).** The same benchmark and break test, with lidarslam `739882e`
+(#733) installed: after is the unmodified suite (the default `rko_lio_mid360.yaml`, keys
+on), before passes that file with the two keys removed as `rko_param_file`. Before and
+after alternate per seed, one run each; `ros2 param get` read `false` / `0.0` and `true` /
+`1.0` (seed 6's first pair missed the node and was repeated with the check: both ran clean,
+0.15 / 0.64 / 1.47 before and 0.17 / 1.31 / 1.67 after). A clean run of the unmodified
+suite gave 0.09 / 0.37 / 1.44 m, no break. This session ran slower than the first
+(2085-2153 RKO registrations against 2175-2208), on both sides alike.
+
+| run | before | after |
+|---|---|---|
+| crowd seed 6 | 0.17 / 0.70 / 3.16, 0.046 | 2.10 / 14.08 / 14.69, 0.532 (localizer lost, RKO intact) |
+| crowd seed 7 | 5.36 / 22.33 / 24.25, 0.616 (localizer lost, RKO intact) | 0.15 / 0.72 / 1.45, 0.028 |
+| crowd seed 8 | 0.15 / 1.15 / 2.49, 0.067 | 0.14 / 0.81 / 1.77, 0.018 |
+| crowd seed 9 | 0.16 / 0.94 / 1.84, 0.036 | 0.16 / 0.70 / 1.45, 0.010 |
+| crowd seed 10 | 0.16 / 0.89 / 1.47, 0.016 | 3.95 / 13.66 / 14.88, 0.610 (localizer lost, RKO intact) |
+| crowd seed 11 | **RKO break at 118 s (tilt +2.4, heading -3.3 deg): 8.20 / 29.82 / 30.74, 0.603** | 2.01 / 6.59 / 7.23, 0.604 (localizer lost, RKO intact) |
+| crowd seed 12 | 0.17 / 0.65 / 2.14, 0.009 | 0.18 / 0.77 / 1.88, 0.022 |
+| crowd seed 13 | 0.46 / 4.62 / 5.72, 0.485 (localizer lost, RKO intact) | 0.19 / 1.50 / 1.73, 0.077 |
+| crowd seed 14 | **RKO break at 127 s (tilt +9.9, heading +7.0 deg): 1.76 / 21.90 / 23.46, 0.563** | 0.17 / 0.78 / 3.99, 0.014 |
+| crowd seed 15 | 0.17 / 0.71 / 1.67, 0.016 | 0.16 / 0.69 / 1.45, 0.009 |
+
+Over the 15 seeds:
+
+| | breaks | median of p95 (m) | worst max (m) | localizer lost without a break |
+|---|---|---|---|---|
+| before | 3 of 15 (seeds 2, 11, 14) | 1.15 | 30.74 | 3 (seeds 3, 7, 13) |
+| after | **0 of 15** | 0.81 | 14.88 | 3 (seeds 6, 10, 11) |
+
+With the keys RKO-LIO did not break in any of 15 crowd runs; without them it broke in 3
+(20 %), each keeping a tilt or heading step to the end. The localizer's own losses are
+another failure and the keys do not change them: in those six runs (seed 3 before and the
+five marked "localizer lost") the true `map -> odom` (ground truth against RKO-LIO's TF)
+stays within 1 degree of its value at 100 s through the swing, while the localizer's
+`map -> odom` leaves it, at 87 s in seed 3 and at 120-175 s in the others, in the crowd
+during the swing (the [rejection streak](#the-115-130-s-rejection-streak-on-outdoor_hard_02b-2026-11-30)).
+They happen as often before as after (3 of 15 each) and do not repeat by seed (seed 6
+after ran clean the second time).
 
 `run_koide_public_bag.py` (1x, the online profile before and after this change), RMSE /
 on / off the map / p95 (m), all passed, no break:
