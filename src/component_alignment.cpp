@@ -156,6 +156,9 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
   Eigen::Matrix4f odom_tf_prediction = Eigen::Matrix4f::Identity();
   const bool odom_tf_bridge_available =
     use_odom_tf_prediction_ && lookupOdomBridgePoseMatrix(stamp, odom_tf_prediction);
+  if (use_odom_tf_prediction_) {
+    health_monitor_.noteOdomTfSeedAttempt(odom_tf_bridge_available);
+  }
   if (odom_tf_bridge_available) {
     if (
       lidar_localization::isOdomSeedGap(

@@ -306,6 +306,7 @@ void PCLLocalization::initializeParameters()
     gtsam_smoother_.reset();
   }
   loadImuPreintegrationParameters();
+  loadHealthParameters();
   get_parameter("enable_debug", enable_debug_);
   get_parameter("viz_downsample", viz_downsample_);
   get_parameter("viz_voxel_leaf_size", viz_voxel_leaf_size_);

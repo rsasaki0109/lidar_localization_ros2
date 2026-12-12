@@ -1,6 +1,9 @@
 #ifndef LIDAR_LOCALIZATION_SCAN_ADMISSION_POLICY_HPP_
 #define LIDAR_LOCALIZATION_SCAN_ADMISSION_POLICY_HPP_
 
+#include <cmath>
+#include <limits>
+
 namespace lidar_localization
 {
 
@@ -13,6 +16,9 @@ enum class ScanAdmissionStatus
   kPredatesInitialPose,
   kThrottledByMinScanInterval,
   kCropFailureGuard,
+  // Stamped at or before the last admitted scan, by less than
+  // scan_stamp_rewind_reset_sec: a duplicate or reordered message.
+  kOutOfOrderStamp,
 };
 
 struct ScanAdmissionInput
@@ -30,6 +36,13 @@ struct ScanAdmissionInput
   bool crop_failure_guard_active{false};
   bool have_last_accepted_pose{false};
   int crop_failure_threshold{100};
+  // The stamp of the last admitted scan; NaN (or no value) when none.
+  double last_admitted_scan_stamp_sec{std::numeric_limits<double>::quiet_NaN()};
+  // A scan stamped this far or more before the last admitted one is a restarted
+  // clock (a looped bag, a rebooted sensor): it is admitted and reported instead of
+  // dropping every scan until the new clock catches up. 0 or less admits every scan
+  // (no ordering check).
+  double scan_stamp_rewind_reset_sec{1.0};
 };
 
 struct ScanAdmissionDecision
@@ -41,6 +54,13 @@ struct ScanAdmissionDecision
   bool should_activate_crop_failure_guard{false};
   bool should_reset_prediction_to_last_accepted_pose{false};
   bool should_log_crop_failure_guard_activation{false};
+  // The scan was admitted although it is stamped scan_stamp_rewind_sec before the
+  // last admitted scan (a restarted clock); the caller drops the old clock's
+  // initial-pose stamp so the scans after it are admitted too.
+  bool scan_stamp_rewound{false};
+  double scan_stamp_rewind_sec{0.0};
+  // kOutOfOrderStamp: how far before the last admitted scan it is stamped.
+  double out_of_order_behind_sec{0.0};
 };
 
 inline ScanAdmissionDecision rejectScanAdmission(
@@ -67,9 +87,31 @@ inline ScanAdmissionDecision decideScanAdmission(const ScanAdmissionInput & inpu
   if (!input.map_received || !input.initial_pose_received) {
     return rejectScanAdmission(ScanAdmissionStatus::kWaitingForMapOrInitialPose);
   }
+  // A scan that is not newer than the last admitted one would move the estimate back
+  // in time: prediction, velocity and the IMU window all assume increasing stamps.
+  // A step back of scan_stamp_rewind_reset_sec or more is a restarted clock instead.
+  double rewind_sec = 0.0;
+  if (
+    input.scan_stamp_rewind_reset_sec > 0.0 &&
+    std::isfinite(input.last_admitted_scan_stamp_sec) &&
+    std::isfinite(input.scan_stamp_sec) &&
+    input.scan_stamp_sec <= input.last_admitted_scan_stamp_sec)
+  {
+    const double behind_sec = input.last_admitted_scan_stamp_sec - input.scan_stamp_sec;
+    if (behind_sec < input.scan_stamp_rewind_reset_sec) {
+      ScanAdmissionDecision decision = rejectScanAdmission(ScanAdmissionStatus::kOutOfOrderStamp);
+      decision.out_of_order_behind_sec = behind_sec;
+      return decision;
+    }
+    rewind_sec = behind_sec;
+  }
   // An accepted /initialpose is authoritative; a scan stamped before it would re-anchor the
   // estimate to the pre-reset pose via the accepted-measurement path and undo the reset.
+  // After a restarted clock (above; a scan was admitted since the reset), the reset's
+  // stamp belongs to the old clock: honouring it would drop every scan until the new
+  // clock caught up with it.
   if (
+    rewind_sec <= 0.0 &&
     input.last_initial_pose_stamp_sec >= 0.0 &&
     input.scan_stamp_sec < input.last_initial_pose_stamp_sec)
   {
@@ -91,7 +133,10 @@ inline ScanAdmissionDecision decideScanAdmission(const ScanAdmissionInput & inpu
       decision.should_activate_crop_failure_guard && input.have_last_accepted_pose;
     return decision;
   }
-  return {};
+  ScanAdmissionDecision accepted;
+  accepted.scan_stamp_rewound = rewind_sec > 0.0;
+  accepted.scan_stamp_rewind_sec = rewind_sec;
+  return accepted;
 }
 
 inline bool isScanAdmissionAccepted(ScanAdmissionStatus status)

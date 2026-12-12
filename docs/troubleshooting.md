@@ -27,6 +27,9 @@ table adds where to look next.
 | `No scan has matched the map ...; the pose follows odometry only` | Odometry only: check pose (orange) | as below, while an external `odom ->` TF still arrives (gap <= 2 s) | the pose may still be right; compare the scan with the map in RViz and set the pose only if it is off |
 | `Tracking lost` | Lost: set 2D Pose Estimate (red) | `stale_prediction`, `reinitialization_requested`, or no accepted scan for 5 s (also while the scans are empty), without live odometry | wait for automatic recovery when global search is on, else set the pose |
 | `No scan processed for N s` | No scans arriving (red) | no `/alignment_status` | `ros2 topic hz <cloud_topic>`; with `use_sim_time`, check that `/clock` runs (`ros2 bag play --clock`) |
+| `imu input: ...` / `odom input: ...` / `twist input: ...` / `odom tf: ...` | unchanged | the watchdog on `/diagnostics` | the input stopped or never arrived: driver, topic remap, `odom -> base` TF; [runtime health watchdog](runtime.md#runtime-health-watchdog-diagnostics) |
+| `processing: a scan callback has been running for N s` | unchanged | the watchdog on `/diagnostics` | a stuck or extremely slow callback: CPU load, map size; restart the localizer if it does not end |
+| `time: the ROS clock jumped back` / `scan stamps jumped back` | unchanged | the watchdog on `/diagnostics` | a restarted or looped bag or a rebooted sensor: check the pose and set it again if wrong |
 
 While the startup search runs, its own lines (`Searching the map for the robot ...`)
 are printed by `startup_initialization` instead; see
@@ -85,6 +88,13 @@ ros2 run tf2_ros tf2_echo map base_link
 ```
 
 If `/pcl_pose` never updates, inspect `/alignment_status` next.
+
+`/alignment_status` stays silent while no scan is processed; the runtime health
+watchdog says which input is missing or whether a callback is stuck:
+
+```bash
+ros2 topic echo /diagnostics --once   # or: ros2 run rqt_robot_monitor rqt_robot_monitor
+```
 
 For a combined input, TF and output check:
 

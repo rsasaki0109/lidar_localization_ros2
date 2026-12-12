@@ -99,6 +99,7 @@
 #include "lidar_localization/registration_seed_policy.hpp"
 #include "lidar_localization/recovery_supervisor.hpp"
 #include "lidar_localization/recovery_supervisor_state_policy.hpp"
+#include "lidar_localization/runtime_health_monitor.hpp"
 #include "lidar_localization/reinitialization_latch_policy.hpp"
 #include "lidar_localization/reinitialization_request_output_policy.hpp"
 #include "lidar_localization/scan_preprocessing_policy.hpp"
@@ -593,6 +594,30 @@ public:
     RecoverySupervisorState::kTracking, "idle", 0.0, 0};
 
   rclcpp::TimerBase::SharedPtr pose_publish_timer_;
+
+  // --- Runtime health watchdog (runtime_health_monitor.hpp) ---
+  // Fed by the callbacks without the state lock; evaluated by health_timer_ in its own
+  // callback group and published on health_diagnostics_topic (default /diagnostics).
+  lidar_localization::RuntimeHealthMonitor health_monitor_;
+  rclcpp::TimerBase::SharedPtr health_timer_;
+  rclcpp::CallbackGroup::SharedPtr health_callback_group_;
+  rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr
+    health_pub_;
+  double health_diagnostics_period_sec_{1.0};
+  std::string health_diagnostics_topic_{"/diagnostics"};
+  lidar_localization::RuntimeHealthParams health_params_;
+  // The level each task last reported, to log its transitions once (timer only).
+  std::vector<lidar_localization::HealthLevel> health_logged_levels_;
+  // Scan stamp ordering (scan_admission_policy.hpp): NaN until a scan is admitted.
+  double last_admitted_scan_stamp_sec_{std::numeric_limits<double>::quiet_NaN()};
+  double scan_stamp_rewind_reset_sec_{1.0};
+
+  void declareHealthParameters();
+  void loadHealthParameters();
+  void startRuntimeHealthMonitor();
+  void stopRuntimeHealthMonitor();
+  void publishRuntimeHealth();
+  static double steadyNowSec();
 
   // --- Per-scan admission and alignment pipeline ---
 

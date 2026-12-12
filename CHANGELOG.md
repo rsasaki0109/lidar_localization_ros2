@@ -2,6 +2,29 @@
 
 ## Unreleased
 
+- New runtime health watchdog: the localizer publishes standard
+  `diagnostic_msgs/DiagnosticArray` on `/diagnostics` every
+  `health_diagnostics_period_sec` (1 s; 0 = off) from a wall timer in its own callback
+  group, so it still reports when no scan arrives or a scan callback hangs. Tasks:
+  `cloud input`, `imu input`, `odom input`, `twist input` (rate, age; a stream that
+  stopped is an ERROR; odom or twist turned on but never received is a WARN, an IMU
+  never received is OK as preintegration runs without one), `odom tf`
+  (scans without an `odom -> base` transform), `processing` (mean/max time, overload,
+  a callback stuck for `health_processing_stuck_sec`), `time` (ROS clock or scan stamps
+  jumping back, out-of-order scans) and `localization` (map, initial pose, time since
+  the last accepted scan, latest alignment level). Scan stamp latency above
+  `health_max_scan_latency_sec` (1 s) warns of `use_sim_time` off with a bag or an
+  unsynchronized sensor clock. Each level change is logged once, and the quickstart
+  status line prints the input, odometry TF, processing and time changes. Reporting
+  only; nothing it reports changes acceptance. See docs/runtime.md, "Runtime health
+  watchdog".
+- **Behaviour change:** a scan stamped at or before the last processed scan, by less
+  than `scan_stamp_rewind_reset_sec` (new, 1.0 s; 0 = off), is dropped as a duplicate
+  or reordered message instead of moving the estimate back in time. A larger step back
+  (a looped bag, a rebooted sensor) is processed but logged as an error and reported on
+  `/diagnostics`. Fix: after such a restart every scan used to be dropped as older than
+  the last initial pose until the new clock caught up with it, and tracking silently
+  stopped; the old clock's initial-pose stamp is now dropped instead.
 - The online Koide RKO-LIO profile
   (`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, used by
   `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and

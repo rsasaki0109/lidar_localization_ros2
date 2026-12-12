@@ -180,6 +180,7 @@ add_library(lidar_localization_component SHARED
   src/component_pose_publisher.cpp
   src/component_reinit_recovery.cpp
   src/component_diagnostics.cpp
+  src/component_health.cpp
   src/component_dynamic_objects.cpp
 )
 # The core first: its NDT_OMP and GICP_OMP instantiations (ndt_omp_instantiation.cpp)
@@ -507,6 +508,15 @@ if(BUILD_TESTING)
   add_test(
     NAME registration_cloud_keep_alive_policy
     COMMAND test_registration_cloud_keep_alive_policy
+  )
+
+  add_executable(test_runtime_health_monitor
+    test/test_runtime_health_monitor.cpp)
+  target_include_directories(test_runtime_health_monitor PRIVATE
+    include)
+  add_test(
+    NAME runtime_health_monitor
+    COMMAND test_runtime_health_monitor
   )
 
   add_executable(test_scan_admission_policy

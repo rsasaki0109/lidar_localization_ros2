@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One plain line per change of tracking health, plus a status label in RViz.
 
-Diagnostics only: listens to /startup_initialization/status and /alignment_status,
+Diagnostics only: listens to /startup_initialization/status, /alignment_status and
+the localizer's runtime health watchdog on /diagnostics,
 prints when tracking starts, weakens, is lost, or comes back, and publishes the
 current status as a text marker above the robot and as JSON on
 ~/status. Never changes acceptance, startup or recovery behavior.
@@ -34,6 +35,8 @@ class LocalizationStatusNode(Node):
         super().__init__("localization_status")
         self.declare_parameter("alignment_status_topic", "/alignment_status")
         self.declare_parameter("startup_status_topic", "/startup_initialization/status")
+        # The localizer's runtime health watchdog (health_diagnostics_topic); "" = off.
+        self.declare_parameter("health_diagnostics_topic", "/diagnostics")
         self.declare_parameter("pose_topic", "/pcl_pose")
         self.declare_parameter("marker_topic", "~/marker")
         self.declare_parameter("status_topic", "~/status")
@@ -93,6 +96,10 @@ class LocalizationStatusNode(Node):
             self._on_pose,
             10,
         )
+        self.health = model.HealthAdvisor()
+        health_topic = str(self.get_parameter("health_diagnostics_topic").value)
+        if health_topic:
+            self.create_subscription(DiagnosticArray, health_topic, self._on_health, 10)
         self.create_subscription(TFMessage, "/tf", self._on_tf, 100)
         self.create_timer(0.5, self._on_timer)
 
@@ -120,6 +127,23 @@ class LocalizationStatusNode(Node):
             )
             self._report(self.tracker.update_alignment(values, now, odometry_live))
             return
+
+    def _on_health(self, msg: DiagnosticArray) -> None:
+        changes = []
+        for status in msg.status:
+            changes.extend(
+                self.health.update(
+                    status.name, model.diagnostic_level(status.level), status.message
+                )
+            )
+        # Printed only: the RViz label stays the tracking phase.
+        for status in changes:
+            if status.severity == model.SEVERITY_ERROR:
+                self.get_logger().error(status.line)
+            elif status.severity == model.SEVERITY_WARNING:
+                self.get_logger().warning(status.line)
+            else:
+                self.get_logger().info(status.line)
 
     def _on_tf(self, msg: TFMessage) -> None:
         for transform in msg.transforms:
