@@ -77,6 +77,17 @@ struct MeasurementGateParams
   // the guards' release becomes the new reference. Neither early release
   // lets a tilt beyond it through. 0 disables this.
   double seed_correction_guard_tilt_deg{0.0};
+  // Odometry seed gap.  The guards (all but the tilt guard) warm up again when
+  // two odometry seeds are more than this many seconds apart and the localizer
+  // waited about as long for the scan (see isOdomSeedGap): the odometry may
+  // have stalled or jumped. A stall of the scan pipeline (a sensor swung fast
+  // among people, an overloaded machine) while a lidar-inertial odometry
+  // carries on unbroken looks the same, and the warmup then lets the
+  // corrections of smeared scans through, each one beyond the guard keeping
+  // the warmup going. A longer gap keeps the guards through such stalls; an
+  // odometry that jumps within it is corrected at the guards' release.
+  // Values that are not positive mean the default 1 s.
+  double seed_correction_guard_odometry_gap_sec{1.0};
 
   // Windowed seed correction guard.  The guard above bounds one correction;
   // a run of degraded scans (occluded, or seeing things the map lacks) can
@@ -775,18 +786,24 @@ constexpr double kOdomSeedGapSec = 1.0;
 // used). Without such a scan, a gap counts only when the localizer also waited
 // more than kOdomSeedGapSec. A negative or unknown idle_sec counts as a gap, and so
 // do the defaults.
+// gap_sec replaces kOdomSeedGapSec in both (seed_correction_guard_odometry_gap_sec;
+// a value that is not positive and finite means kOdomSeedGapSec).
 inline bool isOdomSeedGap(
   double previous_seed_stamp_sec, double seed_stamp_sec,
   double idle_sec = std::numeric_limits<double>::infinity(),
-  bool unseeded_scan_between = true)
+  bool unseeded_scan_between = true,
+  double gap_sec = kOdomSeedGapSec)
 {
+  if (!(gap_sec > 0.0) || !std::isfinite(gap_sec)) {
+    gap_sec = kOdomSeedGapSec;
+  }
   if (
     !std::isfinite(previous_seed_stamp_sec) ||
-    !(seed_stamp_sec - previous_seed_stamp_sec > kOdomSeedGapSec))
+    !(seed_stamp_sec - previous_seed_stamp_sec > gap_sec))
   {
     return false;
   }
-  return unseeded_scan_between || !(idle_sec >= 0.0 && idle_sec <= kOdomSeedGapSec);
+  return unseeded_scan_between || !(idle_sec >= 0.0 && idle_sec <= gap_sec);
 }
 
 inline MeasurementGateDecision evaluateMeasurementGate(

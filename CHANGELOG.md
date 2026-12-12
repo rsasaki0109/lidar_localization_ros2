@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- New opt-in `seed_correction_guard_odometry_gap_sec` (quickstart and config generator
+  `--seed-correction-odometry-gap-sec`; default 1.0 s, as before): how long two
+  odometry seeds (and the localizer's wait for the scan) must be apart before the seed
+  correction guards warm up again. On Koide `outdoor_hard_02b` among people the scans
+  stall for 1.0-2.0 s during the fast swing while RKO-LIO carries on; the warmup restart
+  then left the per-scan and window guards off for 6-26 s and let alignments turn
+  `map -> odom` by several degrees, which is how 4 of the 6 crowd losses of 2026-12-11/12
+  with an intact odometry began. Live, 15 crowd seeds each: off lost 4 (each after such a
+  restart), 2.5 s lost 1 (seed 12, by an accepted turn with the guards armed) and had no
+  warmup restart in the swing; clean runs unchanged. One run per seed, so not a default:
+  an odometry that jumps within such a gap is now held until the guards' release. See
+  docs/benchmark.md, "Crowd losses in the swing: the guards' warmup after a stall".
+
 - The online Koide RKO-LIO profile
   (`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, used by
   `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and
