@@ -129,8 +129,8 @@ or given with `--map-before` and `--map-after`. The verdict:
 | Verdict | When | Exit |
 | --- | --- | --- |
 | `keep` | The assessment says the session changes nothing the map needs; nothing is checked | 0 |
-| `reject` | The assessment says `inspect`; or, on the map before it, the session is off (by more than 0.5 m or 3 deg) at half the places where that map holds its scans; or a place that did not fail before fails with the session | 1 (`--rollback-on-reject` takes the session off the store) |
-| `review` | Places got worse, none to FAIL; or the session is off the map before it at a fifth of those places | 0 (1 with `--strict`) |
+| `reject` | The assessment says `inspect`; or, on the map before it, the session is off (by more than 0.5 m or 3 deg) at half the places where that map holds its scans; or a place that passed before fails with the session; or more places come to fail than stop failing | 1 (`--rollback-on-reject` takes the session off the store) |
+| `review` | Places got worse: none to FAIL, or only places that warned before, fewer than those the session fixes; or the session is off the map before it at a fifth of those places | 0 (1 with `--strict`) |
 | `adopt` | Otherwise | 0 |
 
 Places are compared on how the map holds the scan: a place that only gains
@@ -163,6 +163,29 @@ has since checked where a session's structure settles on the map's across, and c
 `inspect`: the update check then rejects them without running. The ground truth error
 includes that of the stored session (0.3-0.5 m). The thresholds (a fifth, a half) are
 set on these six pairs.
+
+On lidar_slam's 20-session NCLT lifelong store (sessions from 2012-01-22 to 2013-02-23
+added in turn to the store built from 2012-01-15, with ground; `--check-anyway` for the
+sessions `store assess` keeps), against the ground truth offset of each session from
+the sessions before it (share of its path over 0.5 m off):
+
+| Session | `store assess` | Off the map before it | FAIL before → with the session | Verdict | Ground truth: share over 0.5 m |
+| --- | --- | --- | --- | --- | --- |
+| 2012-01-22 | `update` | 36% | 77 → 2 | `review` | 37% |
+| 2012-02-02 | `update` | 16% | 43 → 5 | `review` (one place that warned now fails; 38 that failed do not) | 15% |
+| 2012-02-18 | `update` | 26% | 36 → 2 | `review` | 45% |
+| 2012-03-31 | `inspect` (height) | 69% | 69 → 30 | `reject` | 51%, and 0.51 m in height (p90) |
+| 2012-05-11 | `update` | 11% | 19 → 3 | `review` (one place now WARN) | 30% |
+| 2013-02-23 | `update` | 34% | 35 → 1 | `review` | 69% |
+| 13 others | `keep` | 0-48% (median 20%) | | `keep` | 17-67% |
+
+No session is rejected but 2012-03-31, which went into the store 6 m off before
+lidar_slam compared ground with stored ground only, and is still the worst in height;
+it is off the map before it at the most places, above the reject share on its own.
+None is adopted either: the sessions of a lifelong store disagree among themselves
+by 0.3-0.5 m (ground truth), about the check's 0.5 m offset, so a fifth of the places
+off is common and `review` asks for a look rather than a verdict. Before the rule for
+places that warned, 2012-02-02 was rejected for the one place that came to fail.
 
 ## Limits
 

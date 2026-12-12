@@ -63,8 +63,11 @@ class OffOldMapTest(unittest.TestCase):
 
 
 class DecideTest(unittest.TestCase):
-    def comparison(self, **counts):
-        places = {k: [{}] * counts.get(k, 0) for k in
+    def comparison(self, before=None, **counts):
+        """Counts of places by bucket; `before` gives the status the worse_to_fail and
+        better places had on the map before (default: WARN)."""
+        before = before or {}
+        places = {k: [{"before": before.get(k, "WARN")}] * counts.get(k, 0) for k in
                   ("worse_to_fail", "worse", "better", "still_fail", "same", "less_pinned")}
         return {"places": places, "unmatched": 0}
 
@@ -81,7 +84,19 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(update.decide("update", c(better=40), self.off(0.0))[0], "adopt")
         self.assertEqual(update.decide("update", c(better=40, worse=2), self.off(0.0))[0],
                          "review")
-        self.assertEqual(update.decide("update", c(better=40, worse_to_fail=1),
+        # A place that passed and now fails: rejected whatever got better.
+        self.assertEqual(update.decide("update", c(before={"worse_to_fail": "PASS",
+                                                           "better": "FAIL"},
+                                                   better=40, worse_to_fail=1),
+                                       self.off(0.0))[0], "reject")
+        # A place that warned and now fails, while the update fixes many that failed.
+        verdict, reasons = update.decide(
+            "update", c(before={"better": "FAIL"}, better=38, worse_to_fail=1),
+            self.off(0.0))
+        self.assertEqual(verdict, "review")
+        self.assertIn("only warned", reasons[0])
+        # ... but failures that rise on balance still reject.
+        self.assertEqual(update.decide("update", c(better=3, worse_to_fail=2),
                                        self.off(0.0))[0], "reject")
         # Off the map before it: drifted or misplaced, whatever the map with it says.
         self.assertEqual(update.decide("update", c(better=40), self.off(0.3))[0], "review")

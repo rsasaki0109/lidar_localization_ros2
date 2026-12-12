@@ -170,13 +170,25 @@ def decide(recommendation: str, comparison: dict | None,
             )
         if off_share >= REJECT_OFF_SHARE:
             return "reject", reasons
-    if counts["worse_to_fail"]:
+    # A place that passed and now fails is a break the update brings. One that only
+    # warned and now fails was in trouble before: it outweighs the update only when
+    # failures rise on balance, not when the same update fixes more places that failed.
+    from_pass = sum(1 for p in places["worse_to_fail"] if p.get("before") == "PASS")
+    fixed = sum(1 for p in places["better"] if p.get("before") == "FAIL")
+    if from_pass or counts["worse_to_fail"] > fixed:
         reasons.append(
             f"{counts['worse_to_fail']} places that did not fail on the map before fail "
-            "on the map with the session"
+            f"on the map with the session ({from_pass} of them passed; {fixed} places "
+            "that failed no longer fail)"
         )
         return "reject", reasons
-    if counts["worse"]:
+    if counts["worse_to_fail"]:
+        reasons.append(
+            f"{counts['worse_to_fail']} places that only warned on the map before fail on "
+            f"the map with the session, fewer than the {fixed} that failed and no longer do"
+        )
+        verdict = "review"
+    elif counts["worse"]:
         reasons.append(f"{counts['worse']} places got worse, none to FAIL")
         verdict = "review"
     else:
