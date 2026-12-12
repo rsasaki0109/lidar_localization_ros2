@@ -25,6 +25,11 @@
   `/diagnostics`. Fix: after such a restart every scan used to be dropped as older than
   the last initial pose until the new clock caught up with it, and tracking silently
   stopped; the old clock's initial-pose stamp is now dropped instead.
+  On the Istanbul preset replay (`istanbul_compare.py`, windows A/B/C, 3 runs each)
+  the watchdog and the ordering check changed nothing measurable: horizontal RMSE
+  0.225 / 0.747 / 0.460 m against 0.225 / 0.750 / 0.456 m, the same pose rate and
+  alignment times, and no health warning or dropped scan while tracking (only before
+  the bag started and after it ended).
 - The online Koide RKO-LIO profile
   (`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, used by
   `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and
