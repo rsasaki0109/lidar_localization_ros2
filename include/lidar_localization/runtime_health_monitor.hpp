@@ -116,6 +116,7 @@ struct HealthStreamState
   std::uint64_t received_count{0};
   std::uint64_t window_count{0};
   double last_receive_sec{std::numeric_limits<double>::quiet_NaN()};
+  double first_receive_sec{std::numeric_limits<double>::quiet_NaN()};
 };
 
 struct HealthStreamEvaluationInput
@@ -436,6 +437,9 @@ private:
 
   static void noteStream(HealthStreamState & stream, double now_sec)
   {
+    if (stream.received_count == 0) {
+      stream.first_receive_sec = now_sec;
+    }
     ++stream.received_count;
     ++stream.window_count;
     stream.last_receive_sec = now_sec;
@@ -616,8 +620,12 @@ private:
     using detail::formatHealthNumber;
     HealthReport report;
     report.name = "localization";
+    // Counted from the later of the last accepted scan (or initial pose) and the
+    // first scan: a pose set long before the LiDAR started is not "lost".
+    const double localized_reference = std::isfinite(s_.cloud_.first_receive_sec) ?
+      std::max(s_.last_localized_sec_, s_.cloud_.first_receive_sec) : s_.last_localized_sec_;
     const double since_localized = std::isfinite(s_.last_localized_sec_) ?
-      now_sec - s_.last_localized_sec_ : std::numeric_limits<double>::quiet_NaN();
+      now_sec - localized_reference : std::numeric_limits<double>::quiet_NaN();
     const double since_alignment = std::isfinite(s_.last_alignment_sec_) ?
       now_sec - s_.last_alignment_sec_ : std::numeric_limits<double>::quiet_NaN();
     report.values.emplace_back("map_loaded", s_.map_loaded_ ? "true" : "false");
@@ -641,6 +649,12 @@ private:
     if (!s_.initial_pose_received_) {
       report.level = HealthLevel::kWarn;
       report.message = "waiting for an initial pose (2D Pose Estimate or global localization)";
+      return report;
+    }
+    // Until the first scan arrives the cloud input task reports it; the time without
+    // an accepted scan starts counting at that scan.
+    if (s_.cloud_.received_count == 0) {
+      report.message = "waiting for the first scan";
       return report;
     }
     if (std::isfinite(since_localized)) {

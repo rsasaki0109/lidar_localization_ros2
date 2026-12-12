@@ -239,6 +239,7 @@ void test_localization_summary_states()
   assert(contains(find(reports, "localization").message, "initial pose"));
 
   monitor.noteInitialPose(3.0);
+  monitor.noteCloudReceived(3.05, 0.0);
   monitor.noteScanAccepted(3.1);
   monitor.noteAlignmentStatus(3.2, 1, "rejected: score above threshold");
   reports = monitor.evaluate(3.3);
@@ -248,6 +249,26 @@ void test_localization_summary_states()
   monitor.clearInitialPose();
   reports = monitor.evaluate(3.4);
   assert(contains(find(reports, "localization").message, "initial pose"));
+}
+
+void test_localization_waits_for_the_first_scan()
+{
+  // Initial pose at activation, LiDAR starting 30 s later: not lost.
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  auto reports = monitor.evaluate(30.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  assert(find(reports, "localization").message == "waiting for the first scan");
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kError);
+
+  monitor.noteCloudReceived(30.0, 0.0);
+  reports = monitor.evaluate(30.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  // Scans arrive but none is accepted: counted from the first scan.
+  reports = monitor.evaluate(32.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
 }
 
 void test_odom_tf_seeding()
@@ -307,6 +328,7 @@ int main()
   test_scan_latency_checks();
   test_clock_and_scan_rewinds_are_held_then_clear();
   test_localization_summary_states();
+  test_localization_waits_for_the_first_scan();
   test_odom_tf_seeding();
   test_start_clears_counters_but_keeps_configuration();
   return 0;

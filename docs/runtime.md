@@ -59,6 +59,8 @@ key/values. The node logs one line per level change of a task
 quickstart status line prints the same for the inputs, odometry TF, processing and
 time tasks.
 
+The time without an accepted scan counts from the first scan, so a pose set before the
+LiDAR starts does not read as lost (`cloud input` reports the missing scans then).
 A stream that never arrived is a configuration question (WARN for an odometry input
 you turned on, OK for the IMU); one that arrived and stopped is a fault (ERROR). The ages use the steady clock, so a
 paused `/clock` does not hide a dead sensor.
