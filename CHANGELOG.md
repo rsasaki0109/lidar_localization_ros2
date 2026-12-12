@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Fixed: on Jazzy a node destroyed within milliseconds of its construction could hang
+  forever in `~TransformListener` (the join of tf2_ros's spin thread). rclcpp 28's
+  `spin()` drops a `cancel()` issued before the thread enters it (ros2/rclcpp#3172,
+  fixed in Rolling only). The listener in `transform_listener_compat.hpp`, built on Foxy
+  only until now, checks a stop flag before every `spin_once`; it is now used on every
+  distro, and its internal node gets a local `__node` remap (as tf2_ros's does), so a
+  launch's `name=` no longer gives it the localizer's name. New test
+  `transform_listener_teardown`.
+
 - New opt-in `seed_correction_guard_odometry_gap_sec` (quickstart and config generator
   `--seed-correction-odometry-gap-sec`; default 1.0 s, as before): how long two
   odometry seeds (and the localizer's wait for the scan) must be apart before the seed

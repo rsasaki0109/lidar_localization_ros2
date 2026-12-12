@@ -207,12 +207,6 @@ if(small_gicp_FOUND)
   message(STATUS "small_gicp support enabled (SMALL_GICP, SMALL_VGICP)")
 endif()
 
-# Foxy ships tf2_ros 0.13, whose buffer-only TransformListener races its own
-# teardown; transform_listener_compat.hpp replaces it there (Galactic+: 0.17+).
-if(tf2_ros_VERSION VERSION_LESS 0.14)
-  target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_FOXY_TF_LISTENER=1)
-endif()
-
 if(vision_msgs_FOUND)
   target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_HAVE_VISION_MSGS=1)
   ament_target_dependencies(lidar_localization_component vision_msgs)
@@ -825,6 +819,11 @@ if(BUILD_TESTING)
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
   add_test(NAME imu_callback_group COMMAND test_imu_callback_group)
   set_tests_properties(imu_callback_group PROPERTIES TIMEOUT 30)
+
+  add_executable(test_transform_listener_teardown test/test_transform_listener_teardown.cpp)
+  target_link_libraries(test_transform_listener_teardown lidar_localization_component)
+  add_test(NAME transform_listener_teardown COMMAND test_transform_listener_teardown)
+  set_tests_properties(transform_listener_teardown PROPERTIES TIMEOUT 30)
 
   add_executable(test_removed_parameters test/test_removed_parameters.cpp)
   target_link_libraries(test_removed_parameters
