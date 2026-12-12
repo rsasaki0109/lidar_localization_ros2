@@ -660,6 +660,13 @@ looks good; previous-delta prediction then extrapolates the jump.
   crowd disarmed the guards, and the dragged alignments after it (0.4-2.7 m each) kept
   them disarmed until the track was lost
   ([benchmark.md](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
+  If the scans themselves stall for 1-2 s while a lidar-inertial odometry carries on
+  (a handheld sensor swung fast among people, an overloaded machine) and the log shows
+  such restarts followed by large accepted corrections, the opt-in
+  `seed_correction_guard_odometry_gap_sec` (default 1; quickstart
+  `--seed-correction-odometry-gap-sec 2.5`) raises both limits: the guards hold through
+  shorter gaps, and an odometry that jumps within one is corrected only at their release
+  ([benchmark.md](benchmark.md#crowd-losses-in-the-swing-the-guards-warmup-after-a-stall-2026-12-12)).
 - with external odometry, also enable `enable_seed_correction_window_guard` (quickstart:
   `--seed-correction-window-sec 2`) when the slide happens over several scans, each one
   within the guard: it rejects a scan when the corrections accepted within

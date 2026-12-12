@@ -336,6 +336,14 @@ def make_params(args: argparse.Namespace) -> dict[str, object]:
         )
         if getattr(args, "odom_tf_prediction", False)
         else 0.0,
+        # Opt-in: the guards warm up again only after an odometry seed gap (and a
+        # wait for the scan) longer than this; 1 s otherwise (docs/benchmark.md).
+        "seed_correction_guard_odometry_gap_sec": max(
+            float(getattr(args, "seed_correction_odometry_gap_sec", 0.0)), 0.0
+        )
+        if getattr(args, "odom_tf_prediction", False)
+        and float(getattr(args, "seed_correction_odometry_gap_sec", 0.0)) > 0.0
+        else 1.0,
         # Opt-in: an initial pose whose covariance claims at most this horizontal
         # standard deviation (quickstart's confirmed global fixes) is held to the
         # odometry from the first scan, without the warmup (docs/benchmark.md).
@@ -603,6 +611,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "up after the initial pose, reject an odometry-seeded scan whose correction "
         "would tilt map -> odom by more than this many degrees from where it was "
         "then: the odometry's gravity keeps the vertical (0: off).",
+    )
+    parser.add_argument(
+        "--seed-correction-odometry-gap-sec",
+        type=float,
+        default=0.0,
+        help="With --odom-tf-prediction: warm the seed correction guards up again "
+        "only when two odometry seeds are more than this many seconds apart and the "
+        "localizer waited as long for the scan (0: 1 s).",
     )
     parser.add_argument(
         "--trusted-global-start-std-m",

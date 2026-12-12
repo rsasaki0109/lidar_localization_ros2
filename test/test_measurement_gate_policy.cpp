@@ -580,6 +580,24 @@ void test_odom_seed_gap_detection()
   assert(ll::isOdomSeedGap(100.0, 102.0, -0.5, false));
   // No gap stays no gap.
   assert(!ll::isOdomSeedGap(100.0, 100.9, 5.0, true));
+  // seed_correction_guard_odometry_gap_sec: a longer gap keeps the guards
+  // through a 1.1-1.9 s stall of the scans, waited for or with an unseeded scan.
+  assert(!ll::isOdomSeedGap(100.0, 101.9, 1.8, false, 2.5));
+  assert(!ll::isOdomSeedGap(100.0, 101.9, 0.05, true, 2.5));
+  assert(!ll::isOdomSeedGap(100.0, 102.5, 2.4, false, 2.5));
+  // A longer stall of the odometry still counts.
+  assert(ll::isOdomSeedGap(100.0, 103.7, 3.0, false, 2.5));
+  assert(ll::isOdomSeedGap(100.0, 102.6, 0.05, true, 2.5));
+  // The localizer was busy, not waiting: still no gap.
+  assert(!ll::isOdomSeedGap(100.0, 103.7, 1.2, false, 2.5));
+  // Non-positive or non-finite values mean the default 1 s.
+  assert(ll::isOdomSeedGap(100.0, 101.2, 1.15, false, 0.0));
+  assert(ll::isOdomSeedGap(100.0, 101.2, 1.15, false, -1.0));
+  assert(ll::isOdomSeedGap(100.0, 101.2, 1.15, false, nan));
+  assert(!ll::isOdomSeedGap(100.0, 101.0, 5.0, true, 0.0));
+  // The default parameter is the constant.
+  assert(
+    ll::MeasurementGateParams{}.seed_correction_guard_odometry_gap_sec == ll::kOdomSeedGapSec);
 }
 
 void test_seed_correction_agreement_history()
