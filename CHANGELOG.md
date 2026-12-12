@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- New `map_change_detector.py` (`launch/map_change_detector.launch.py`): a monitoring
+  node that finds where the place no longer matches the map, using only the scans the
+  localizer accepted (`/alignment_status` by stamp) at their `map -> sensor` pose.
+  Structure added (off-map voxels that persist across scans and seconds) and removed
+  (map voxels the rays pass through and no longer hit) is grouped into regions and
+  published as markers, voxel clouds, a `map consistency` task on `/diagnostics` and a
+  JSON report, for deciding which part of the map to rebuild. A passer-by is not
+  reported. It never changes the localizer. See docs/perception.md, "Where the map no
+  longer matches".
 - New runtime health watchdog: the localizer publishes standard
   `diagnostic_msgs/DiagnosticArray` on `/diagnostics` every
   `health_diagnostics_period_sec` (1 s; 0 = off) from a wall timer in its own callback

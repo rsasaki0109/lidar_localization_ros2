@@ -342,6 +342,12 @@ install(PROGRAMS
   tools/perception/map_diff_object_detector.py
   DESTINATION lib/${PROJECT_NAME})
 
+# The map change detector (docs/perception.md, "Where the map no longer matches"):
+# imports its map index from map_diff_object_detector.py, installed beside it.
+install(PROGRAMS
+  tools/perception/map_change_detector.py
+  DESTINATION lib/${PROJECT_NAME})
+
 # Shared pure-Python helper module imported by installed scripts and the
 # runtime global-localization nodes from the same directory.
 install(FILES

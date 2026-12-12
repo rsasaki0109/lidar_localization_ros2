@@ -157,3 +157,60 @@ exits there. In short:
   not.
 - **Python, numpy only**: it keeps up with a 10 Hz sensor on one core, not with a
   much denser one.
+
+## Where the map no longer matches: `map_change_detector.py`
+
+The moving-object detector above leaves out what is off the map but does not move.
+`map_change_detector.py` keeps exactly that, and the opposite: map structure that is no
+longer there. It is a monitoring node next to the localizer, for deciding which part of
+the map to rebuild; it never changes what the localizer does.
+
+```bash
+ros2 launch lidar_localization_ros2 map_change_detector.launch.py \
+  input_topic:=/livox/points map:=/path/to/map.ply report:=/tmp/map_changes.json
+```
+
+It uses a scan only when the localizer accepted it as healthy: `/alignment_status`
+for that scan's stamp has level OK and an accepted `failure_category` (as the status
+line counts it). A scan the localizer rejected, or one without a verdict within
+`tf_timeout` (0.5 s), is not used, so a lost localizer does not paint changes. The
+pose is `map -> sensor` from TF at the scan's stamp.
+
+Per trusted scan, in voxels of `voxel_m` (0.5 m) in the map frame:
+
+| kind | evidence | reported once |
+|---|---|---|
+| added | the voxel's points lie at least `off_map_m` (0.2 m) from every map point, between `ground_clearance_m` (0.3 m) and `max_height_m` (4 m) above the map's ground, inside the mapped area | off the map in `min_scans` (10) scans spanning `min_persist_sec` (5 s), and in at least `min_ratio` (0.7) of the scans that saw it |
+| removed | a map voxel above the ground that the scan's rays pass through, sampled every `ray_step_m` from the sensor to `ray_margin_m` (1 m) before each end point (at most `max_rays`, 2000, per scan) | passed through in `min_scans` scans spanning `min_persist_sec`, and passed through (not hit) in at least `min_ratio` of the scans that looked at it |
+
+A person walking by stays in a voxel for a fraction of a second and is not reported; a
+parked car is, while it stays: the report keeps the first and last time each region
+was seen, to tell a parked car from a new wall. A thin pole that rays pass beside is
+also hit by them and is not reported as removed. The ground is excluded both ways
+(rays graze it, and grass and curbs change). Changed voxels are grouped into regions
+(connected in 26 directions) of at least `min_region_voxels` (4).
+
+Outputs:
+
+| | |
+|---|---|
+| `~/regions` | `visualization_msgs/MarkerArray`: a box per region (red added, blue removed) with its volume |
+| `~/added`, `~/removed` | `PointCloud2` in the map frame: the changed voxels' centres, with the scans as intensity |
+| `/diagnostics` | `map_change_detector: map consistency`: OK without a region, WARN naming the number of regions and the largest (`2 changed regions (added, removed); largest 4.0 m3 added at (-3.0, -6.0, 1.0)`); trusted, rejected and pose-less scan counts, changed voxels and the last scan's off-map ratio and time as key/values |
+| `report` (JSON) | rewritten every `publish_period_sec` (2 s) and at exit: every region with `kind`, `centre`, `min`, `max`, `volume_m3`, `voxels`, `scans`, `first_seen`, `last_seen` (scan stamps) |
+
+Every option is also a ROS parameter (`--min-persist-sec 30` or
+`-p min_persist_sec:=30`); `map_change_detector.py --help` lists them. For a site where
+cars park, raise `min_persist_sec` above a typical stop, or compare the reports of two
+runs on different days.
+
+Checked on a synthetic room (a box added, a box removed, the localizer running on
+the scans): both were found where they were put after 5 s, and nothing else; a person
+walking through the room in the unit tests is not reported. It costs about 8 ms per
+scan for 8,000 points. It has not been run on a public dataset with a known change.
+
+Limits: it only sees what the sensor sees from where the robot drives, so a removed
+wall is found only if something behind it is in range; a change below
+`ground_clearance_m` (a curb, a step) or above `max_height_m` is not looked at; and
+like the localizer it trusts the map frame, so a map that is off as a whole shows up as
+changes everywhere (the localizer would reject those scans first).

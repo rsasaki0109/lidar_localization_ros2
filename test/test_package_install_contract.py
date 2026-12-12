@@ -101,6 +101,20 @@ class TestPackageInstallContract(unittest.TestCase):
             (REPO_ROOT / "launch" / "dynamic_obstacles.launch.py").is_file()
         )
 
+    def test_map_change_detector_is_installed_with_its_launch_file(self):
+        cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        relative_path = "tools/perception/map_change_detector.py"
+
+        self.assertRegex(
+            cmake_text,
+            r"install\(PROGRAMS\s+" + re.escape(relative_path) + r"\s+"
+            r"DESTINATION\s+lib/\$\{PROJECT_NAME\}\)",
+        )
+        self.assertTrue(os.access(REPO_ROOT / relative_path, os.X_OK))
+        self.assertTrue(
+            (REPO_ROOT / "launch" / "map_change_detector.launch.py").is_file()
+        )
+
     def test_map_diff_object_detector_is_installed_with_its_launch_file(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         relative_path = "tools/perception/map_diff_object_detector.py"
