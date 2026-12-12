@@ -79,7 +79,8 @@ paused `/clock` does not hide a dead sensor.
 
 The watchdog only reports: it never changes what the localizer accepts.
 `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read it and
-fail on an ERROR task (docs/troubleshooting.md, the bringup check).
+fail on an ERROR task (docs/troubleshooting.md, the bringup check), and
+`localization_safety_gate.py` stops the robot on it (below).
 
 ### Scan stamp ordering
 
@@ -97,7 +98,56 @@ clock caught up, and tracking silently stopped. An accepted initial pose restart
 ordering. `scan_stamp_rewind_reset_sec: 0` turns the check off (and keeps the old
 initial-pose behaviour).
 
-## `/path` history
+## Stopping the robot when localization fails
+
+The watchdog only reports. `localization_safety_gate.py` acts on it: put it between
+the velocity source and the base, and it forwards the commands while the localizer is
+healthy and sends zero velocity when it is not.
+
+```bash
+ros2 launch lidar_localization_ros2 localization_safety_gate.launch.py \
+  cmd_vel_in:=/cmd_vel_nav cmd_vel_out:=/cmd_vel
+```
+
+With Nav2, remap the last stage of its velocity chain (the controller, velocity
+smoother or collision monitor) to publish on `cmd_vel_in`, and keep the base on
+`cmd_vel_out`. Set `stamped:=true` with Nav2's `enable_stamped_cmd_vel`.
+
+It stops the robot:
+
+| when | reason shown |
+| --- | --- |
+| before the localizer's first watchdog status (the localizer is not up or not active) | `waiting for the localizer's health on /diagnostics` |
+| no watchdog status for `health_timeout_sec` (3 s): the localizer died or hangs as a whole, or its watchdog is off | `no localizer health for 3.1 s` |
+| a task of `stop_tasks` at `stop_level` (ERROR) or worse: `localization` (lost: no accepted scan for 5 s, no map), `cloud input` (LiDAR stopped), `processing` (a stuck scan callback), `time` (clock or stamps jumped back) | `cloud input ERROR: point cloud stopped: none for 1.0 s` |
+
+It resumes once every stop task stayed below `stop_level` for `resume_hold_sec` (2 s),
+or with `latch:=true` only after `ros2 service call /localization_safety_gate/reset
+std_srvs/srv/Trigger` once healthy (refused while still unhealthy). A wait at startup
+never latches. `warn_speed_scale` (1.0) scales the commands while a stop task is at
+WARN, e.g. 0.3 to creep while the localizer reports no accepted scan for 2 s.
+
+While stopped it publishes zero velocity at `stop_publish_rate_hz` (10 Hz), also with
+no input, so a base that keeps its last command stops too. `~/allowed`
+(`std_msgs/Bool`, transient local) says whether commands pass, and
+`localization_safety_gate: safety gate` on `/diagnostics` gives the state (ERROR while
+stopped) and reason. It reads only the statuses of `localizer_name`
+(`lidar_localization`, the name the launch files give the localizer; `""` takes any
+node's, so another node's `<name>: localization` status would stop the robot too).
+
+Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 Hz:
+
+| phase | `cmd_vel_out` |
+| --- | --- |
+| node inactive (3 s) | zero throughout |
+| configured and active, tracking | zero until the first watchdog status (1.0 s), then 0.5 |
+| LiDAR stopped | 0.5 for 1.0 s (the cloud timeout), then zero |
+| LiDAR back | zero for 2.9 s (the first status plus the 2 s hold), then 0.5 |
+| localizer killed (`kill -9`) | zero after 3.0 s without a status |
+
+The gate is a process of its own: if it dies, nothing reaches the base, so keep the
+base's command timeout on. It is not a safety-rated stop.
+
 
 `/path` keeps the latest 2000 poses. `path_max_poses: 0` keeps the whole history
 (memory and publish cost grow with runtime); negative values fall back to 2000.

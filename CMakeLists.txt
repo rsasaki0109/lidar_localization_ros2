@@ -312,6 +312,8 @@ set(LIDAR_LOCALIZATION_RECOVERY_SCRIPTS
   scripts/global_localization_node.py
   scripts/global_localization_query.py
   scripts/inject_koide_kidnap_initialpose.py
+  scripts/localization_safety_gate.py
+  scripts/localization_safety_gate_policy.py
   scripts/make_bbs_relocalization_attempts.py
   scripts/make_route_grid_relocalization_attempts.py
   scripts/publish_relocalization_reset_commands.py
