@@ -18,6 +18,15 @@
   (`checkOdomContinuity`); not replayed here. See docs/troubleshooting.md, "The pose
   stays wrong after the odometry front end restarted".
 
+- Fixed: on Jazzy a node destroyed within milliseconds of its construction could hang
+  forever in `~TransformListener` (the join of tf2_ros's spin thread). rclcpp 28's
+  `spin()` drops a `cancel()` issued before the thread enters it (ros2/rclcpp#3172,
+  fixed in Rolling only). The listener in `transform_listener_compat.hpp`, built on Foxy
+  only until now, checks a stop flag before every `spin_once`; it is now used on every
+  distro, and its internal node gets a local `__node` remap (as tf2_ros's does), so a
+  launch's `name=` no longer gives it the localizer's name. New test
+  `transform_listener_teardown`.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config
