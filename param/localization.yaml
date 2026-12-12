@@ -72,3 +72,15 @@
       path_max_poses: 2000
       # FLOAT64 timestamp only: auto infers one unit per cloud; override ambiguous values.
       point_timestamp_unit: auto
+      # Runtime health watchdog on /diagnostics (docs/runtime.md); 0 period = off.
+      health_diagnostics_period_sec: 1.0
+      health_cloud_timeout_sec: 1.0
+      health_imu_timeout_sec: 0.5
+      health_odom_timeout_sec: 1.0
+      health_processing_stuck_sec: 5.0
+      health_localization_warn_sec: 2.0
+      health_localization_error_sec: 5.0
+      health_max_scan_latency_sec: 1.0
+      # Drop scans stamped up to this far before the last one (duplicates, reordering);
+      # a larger step back is a restarted clock and is processed but reported.
+      scan_stamp_rewind_reset_sec: 1.0

@@ -1,6 +1,7 @@
 #ifndef LIDAR_LOCALIZATION_POSE_PUBLISH_POLICY_HPP_
 #define LIDAR_LOCALIZATION_POSE_PUBLISH_POLICY_HPP_
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <optional>
@@ -203,6 +204,86 @@ inline geometry_msgs::msg::TransformStamped composeMapToOdomTransform(
   map_to_odom.child_frame_id = odom_frame_id;
   map_to_odom.transform = tf2::toMsg(map_to_odom_tf);
   return map_to_odom;
+}
+
+// The two forms of one accepted map -> odom: `tf` goes to /tf, `anchor` is
+// frozen for the odometry seed, the odom bridge pose and local re-acquisition.
+// They differ only with `level_tf_only`: then `tf` is levelled (when `level`)
+// and `anchor` keeps the registered roll/pitch. That suits a planar odometry
+// (roll = pitch = 0 in odom -> base_link): a levelled anchor would seed every
+// scan level, even on a ramp, while /tf consumers still get a level edge.
+struct MapToOdomEdges
+{
+  geometry_msgs::msg::TransformStamped tf;
+  geometry_msgs::msg::TransformStamped anchor;
+};
+
+inline MapToOdomEdges composeMapToOdomEdges(
+  const builtin_interfaces::msg::Time & stamp,
+  const std::string & global_frame_id,
+  const std::string & odom_frame_id,
+  const geometry_msgs::msg::TransformStamped & map_to_base_link,
+  const geometry_msgs::msg::TransformStamped & odom_to_base_link,
+  bool level,
+  bool level_tf_only)
+{
+  MapToOdomEdges edges;
+  edges.tf = composeMapToOdomTransform(
+    stamp, global_frame_id, odom_frame_id, map_to_base_link, odom_to_base_link, level);
+  edges.anchor = (level && level_tf_only) ?
+    composeMapToOdomTransform(
+    stamp, global_frame_id, odom_frame_id, map_to_base_link, odom_to_base_link, false) :
+    edges.tf;
+  return edges;
+}
+
+// An external odometry restart (e.g. a LIO node respawn) starts odom -> base_link
+// again near identity, at a new origin, while the frozen map -> odom anchor still
+// refers to the old one. The bridged pose is then wherever the robot was when the
+// front end last started, published with a fresh stamp and used as the next seed,
+// from which NDT may never converge. A jump of odom -> base_link by more than
+// min_jump_m that max_speed_mps cannot explain between two samples is taken for
+// such a restart. min_jump_m <= 0 disables the check.
+struct OdomDiscontinuityParams
+{
+  double min_jump_m{0.0};
+  double max_speed_mps{3.0};
+};
+
+struct OdomContinuitySample
+{
+  double stamp_sec{0.0};
+  Eigen::Vector3d position{Eigen::Vector3d::Zero()};
+};
+
+enum class OdomContinuityVerdict
+{
+  kContinuous,     // the sample is newer and explainable: it becomes the reference
+  kDiscontinuity,  // the sample is newer and jumped: drop the anchor, it becomes the reference
+  kNotNewer        // the sample is not newer than the reference: ignore it
+};
+
+inline OdomContinuityVerdict checkOdomContinuity(
+  const OdomDiscontinuityParams & params,
+  const std::optional<OdomContinuitySample> & reference,
+  const OdomContinuitySample & sample)
+{
+  if (!reference.has_value()) {
+    return OdomContinuityVerdict::kContinuous;
+  }
+  const double dt = sample.stamp_sec - reference->stamp_sec;
+  if (!(dt > 0.0)) {
+    return OdomContinuityVerdict::kNotNewer;
+  }
+  if (!(params.min_jump_m > 0.0) || !std::isfinite(params.min_jump_m)) {
+    return OdomContinuityVerdict::kContinuous;
+  }
+  const double jump = (sample.position - reference->position).norm();
+  const double max_speed = std::max(0.0, params.max_speed_mps);
+  if (jump > params.min_jump_m && jump > max_speed * dt) {
+    return OdomContinuityVerdict::kDiscontinuity;
+  }
+  return OdomContinuityVerdict::kContinuous;
 }
 
 }  // namespace lidar_localization

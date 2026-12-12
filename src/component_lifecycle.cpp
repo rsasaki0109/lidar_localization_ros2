@@ -24,6 +24,10 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("publish_tf", true);
   declare_parameter("use_odom_tf_prediction", false);
   declare_parameter("level_map_to_odom", false);
+  declare_parameter("level_map_to_odom_tf_only", false);
+  declare_parameter("odom_discontinuity_min_jump_m", 0.0);
+  declare_parameter("odom_discontinuity_max_speed_mps", 3.0);
+  declare_parameter("map_odom_tf_timer_only", false);
   declare_parameter("publish_bridge_pose_when_lost", false);
   // Switches of removed features, declared so that on_configure() can refuse them.
   for (const auto & removed : lidar_localization::kRemovedSwitches) {
@@ -35,6 +39,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("ndt_step_size", 0.1);
   declare_parameter("ndt_max_iterations", 35);
   declare_parameter("ndt_num_threads", 4);
+  declare_parameter("ndt_neighbor_search_method", "DIRECT7");
   declare_parameter("min_inlier_ratio", 0.0);
   declare_parameter("inlier_ratio_distance_m", 0.5);
   declare_parameter("map_distance_filter_m", 0.0);
@@ -91,6 +96,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("gtsam_fitness_reject", 50.0);
   declare_parameter("gtsam_huber_k", 1.345);
   declareImuPreintegrationParameters();
+  declareHealthParameters();
   declare_parameter("enable_debug", false);
   declare_parameter("predict_pose_from_previous_delta", true);
   declare_parameter("previous_delta_max_extrapolation_sec", 1.0);
@@ -149,6 +155,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("seed_correction_guard_odometry_jump_release_tolerance_m", 0.2);
   declare_parameter("seed_correction_guard_odometry_jump_release_window_sec", 5.0);
   declare_parameter("seed_correction_guard_tilt_deg", 0.0);
+  declare_parameter("seed_correction_guard_odometry_gap_sec", 1.0);
   declare_parameter("enable_rejected_seed_update", false);
   declare_parameter("rejected_seed_update_min_rejections", 0);
   declare_parameter("rejected_seed_update_max_fitness", 10.0);
@@ -291,6 +298,7 @@ bool PCLLocalization::loadMapFromPath(const std::string & path, bool reject_empt
   registration_engine_.setMap(map_cloud_ptr, map_bounds);
 
   map_received_ = true;
+  health_monitor_.setMapLoaded(true);
   return true;
 }
 
@@ -298,6 +306,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Activating");
   auto state_lock = callback_state_coordinator_.lockState();
+  // Before the initialPoseReceived() call below, which is gated on it.
+  is_active_.store(true, std::memory_order_release);
 
   pose_pub_->on_activate();
   odom_bridge_pose_pub_->on_activate();
@@ -332,6 +342,7 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
 
   if (use_pcd_map_) {
     if (!loadMapFromPath(map_path_)) {
+      is_active_.store(false, std::memory_order_release);
       return CallbackReturn::FAILURE;
     }
   }
@@ -347,6 +358,8 @@ CallbackReturn PCLLocalization::on_activate(const rclcpp_lifecycle::State &)
   }
 #endif
 
+  startRuntimeHealthMonitor();
+
   RCLCPP_INFO(get_logger(), "Activating end");
   return CallbackReturn::SUCCESS;
 }
@@ -355,6 +368,7 @@ CallbackReturn PCLLocalization::on_deactivate(const rclcpp_lifecycle::State &)
 {
   RCLCPP_INFO(get_logger(), "Deactivating");
   auto state_lock = callback_state_coordinator_.lockState();
+  is_active_.store(false, std::memory_order_release);
 
 #ifdef LIDAR_LOCALIZATION_HAVE_NAV2_BOND
   if (bond_) {
@@ -363,6 +377,7 @@ CallbackReturn PCLLocalization::on_deactivate(const rclcpp_lifecycle::State &)
   }
 #endif
 
+  stopRuntimeHealthMonitor();
   pose_pub_->on_deactivate();
   odom_bridge_pose_pub_->on_deactivate();
   path_pub_->on_deactivate();
@@ -408,6 +423,10 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
 #endif
 
   pose_publish_timer_.reset();
+  stopRuntimeHealthMonitor();
+  health_pub_.reset();
+  health_callback_group_.reset();
+  last_admitted_scan_stamp_sec_ = std::numeric_limits<double>::quiet_NaN();
 
   initial_pose_sub_.reset();
   map_sub_.reset();
@@ -443,7 +462,10 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   pose_pub_.reset();
   odom_bridge_pose_pub_.reset();
   last_good_map_to_odom_ = geometry_msgs::msg::TransformStamped{};
+  last_good_map_to_odom_anchor_ = geometry_msgs::msg::TransformStamped{};
   has_last_good_map_to_odom_ = false;
+  odom_continuity_reference_.reset();
+  odom_discontinuity_warmup_pending_ = false;
   pending_reacquisition_map_to_odom_.reset();
   local_reacquisition_confirmation_scan_ = false;
   scans_since_local_reacquisition_attempt_ = 0;
@@ -488,4 +510,6 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   recovery_supervisor_ = {RecoverySupervisorState::kTracking, "idle", 0.0, 0};
   map_received_ = false;
   initialpose_received_ = false;
+  health_monitor_.setMapLoaded(false);
+  health_monitor_.clearInitialPose();
 }

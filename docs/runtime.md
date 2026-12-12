@@ -35,7 +35,119 @@ nanoseconds. See [IMU and deskew](imu_estimation.md).
 
 Details: [quickstart and automatic initialization](quickstart.md).
 
-## `/path` history
+## Runtime health watchdog (`/diagnostics`)
+
+`/alignment_status` is published once per scan, so it goes silent exactly when the
+LiDAR stops, a callback hangs or the clock is wrong. The localizer therefore also
+runs a watchdog on a wall timer of its own (its own callback group, never the state
+lock a scan holds) and publishes it as standard `diagnostic_msgs/DiagnosticArray` on
+`/diagnostics`, where `diagnostic_aggregator` and `rqt_robot_monitor` read it. Every
+second it reports these tasks, named `<node name>: <task>`:
+
+| Task | OK | WARN | ERROR |
+| --- | --- | --- | --- |
+| `cloud input` | scans arrive | mean stamp latency above `health_max_scan_latency_sec` (or ahead of the clock by as much): `use_sim_time` off with a bag, an unsynchronized sensor clock | no scan after `health_cloud_timeout_sec`, or none for that long after some arrived |
+| `imu input`, `odom input`, `twist input` | arriving, or `not used` by the configuration; an IMU never received (IMU preintegration is on by default and runs without one) | odom or twist configured but never received | received, then none for `health_imu_timeout_sec` / `health_odom_timeout_sec` |
+| `odom tf` (with `use_odom_tf_prediction`) | every scan of the last second had an `odom -> base` TF | some scans had none, or none ever had | the TF existed before and no scan of the last second had it |
+| `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
+| `time` | | out-of-order or duplicate scans were dropped (10 s) | the ROS clock or the scan stamps jumped back (10 s): a restarted or looped bag, a rebooted sensor |
+| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN | no map; no accepted scan for `health_localization_error_sec`; the latest alignment status is ERROR |
+
+Each task carries its numbers (rates, ages, counts, processing mean/max) as
+key/values. The node logs one line per level change of a task
+(`health [imu input]: IMU message stopped: none for 1.2 s`, then `recovered`), and the
+quickstart status line prints the same for the inputs, odometry TF, processing and
+time tasks.
+
+The time without an accepted scan counts from the first scan, so a pose set before the
+LiDAR starts does not read as lost (`cloud input` reports the missing scans then).
+A stream that never arrived is a configuration question (WARN for an odometry input
+you turned on, OK for the IMU); one that arrived and stopped is a fault (ERROR). The ages use the steady clock, so a
+paused `/clock` does not hide a dead sensor.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `health_diagnostics_period_sec` | 1.0 | evaluation and publish period; 0 turns the watchdog off |
+| `health_diagnostics_topic` | `/diagnostics` | output topic |
+| `health_cloud_timeout_sec` | 1.0 | cloud silence that is an ERROR |
+| `health_imu_timeout_sec` | 0.5 | IMU silence that is an ERROR |
+| `health_odom_timeout_sec` | 1.0 | odom / twist silence that is an ERROR |
+| `health_processing_stuck_sec` | 5.0 | a running scan callback this long is stuck; 0 = off |
+| `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
+| `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
+| `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
+
+The watchdog only reports: it never changes what the localizer accepts.
+`check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read it and
+fail on an ERROR task (docs/troubleshooting.md, the bringup check), and
+`localization_safety_gate.py` stops the robot on it (below).
+
+### Scan stamp ordering
+
+A scan stamped at or before the last processed scan would move the estimate back in
+time. It is dropped (`out-of-order or duplicate`, a throttled log line and the `time`
+task) when it is less than `scan_stamp_rewind_reset_sec` (default 1.0 s) older; this
+catches two publishers on the cloud topic or a driver that reorders scans. A scan
+that far or farther back is a restarted clock (a looped bag, a rebooted sensor): it is
+processed as before, so tracking does not stop until the new clock catches up, but it
+is logged as an error and held as an ERROR on the `time` task for 10 s, because the
+pose may be wrong until it is set again. The stamp of the last initial pose belongs
+to the old clock then and no longer drops the scans before it; before this, every
+scan after such a restart was dropped as older than the initial pose until the new
+clock caught up, and tracking silently stopped. An accepted initial pose restarts the
+ordering. `scan_stamp_rewind_reset_sec: 0` turns the check off (and keeps the old
+initial-pose behaviour).
+
+## Stopping the robot when localization fails
+
+The watchdog only reports. `localization_safety_gate.py` acts on it: put it between
+the velocity source and the base, and it forwards the commands while the localizer is
+healthy and sends zero velocity when it is not.
+
+```bash
+ros2 launch lidar_localization_ros2 localization_safety_gate.launch.py \
+  cmd_vel_in:=/cmd_vel_nav cmd_vel_out:=/cmd_vel
+```
+
+With Nav2, remap the last stage of its velocity chain (the controller, velocity
+smoother or collision monitor) to publish on `cmd_vel_in`, and keep the base on
+`cmd_vel_out`. Set `stamped:=true` with Nav2's `enable_stamped_cmd_vel`.
+
+It stops the robot:
+
+| when | reason shown |
+| --- | --- |
+| before the localizer's first watchdog status (the localizer is not up or not active) | `waiting for the localizer's health on /diagnostics` |
+| no watchdog status for `health_timeout_sec` (3 s): the localizer died or hangs as a whole, or its watchdog is off | `no localizer health for 3.1 s` |
+| a task of `stop_tasks` at `stop_level` (ERROR) or worse: `localization` (lost: no accepted scan for 5 s, no map), `cloud input` (LiDAR stopped), `processing` (a stuck scan callback), `time` (clock or stamps jumped back) | `cloud input ERROR: point cloud stopped: none for 1.0 s` |
+
+It resumes once every stop task stayed below `stop_level` for `resume_hold_sec` (2 s),
+or with `latch:=true` only after `ros2 service call /localization_safety_gate/reset
+std_srvs/srv/Trigger` once healthy (refused while still unhealthy). A wait at startup
+never latches. `warn_speed_scale` (1.0) scales the commands while a stop task is at
+WARN, e.g. 0.3 to creep while the localizer reports no accepted scan for 2 s.
+
+While stopped it publishes zero velocity at `stop_publish_rate_hz` (10 Hz), also with
+no input, so a base that keeps its last command stops too. `~/allowed`
+(`std_msgs/Bool`, transient local) says whether commands pass, and
+`localization_safety_gate: safety gate` on `/diagnostics` gives the state (ERROR while
+stopped) and reason. It reads only the statuses of `localizer_name`
+(`lidar_localization`, the name the launch files give the localizer; `""` takes any
+node's, so another node's `<name>: localization` status would stop the robot too).
+
+Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 Hz:
+
+| phase | `cmd_vel_out` |
+| --- | --- |
+| node inactive (3 s) | zero throughout |
+| configured and active, tracking | zero until the first watchdog status (1.0 s), then 0.5 |
+| LiDAR stopped | 0.5 for 1.0 s (the cloud timeout), then zero |
+| LiDAR back | zero for 2.9 s (the first status plus the 2 s hold), then 0.5 |
+| localizer killed (`kill -9`) | zero after 3.0 s without a status |
+
+The gate is a process of its own: if it dies, nothing reaches the base, so keep the
+base's command timeout on. It is not a safety-rated stop.
+
 
 `/path` keeps the latest 2000 poses. `path_max_poses: 0` keeps the whole history
 (memory and publish cost grow with runtime); negative values fall back to 2000.
@@ -56,3 +168,8 @@ ros2 run lidar_localization_ros2 start_lifecycle_node.py <node_name> --timeout <
 ```
 
 `<node_name>` may be relative to the helper's ROS namespace.
+
+While the node is inactive (configured, or deactivated by a lifecycle manager such as
+Nav2's `PAUSE`), it ignores scans and `/initialpose` and broadcasts no TF: the pose
+timer and the subscriptions keep running but return at once. Activating it again picks
+up where it left off with the last accepted pose.

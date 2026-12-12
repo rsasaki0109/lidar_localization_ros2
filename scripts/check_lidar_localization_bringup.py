@@ -103,6 +103,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--require-localization-output", action="store_true")
     parser.add_argument(
+        "--health-topic",
+        default="/diagnostics",
+        help="The localizer's runtime watchdog (DiagnosticArray); empty: skip.",
+    )
+    parser.add_argument(
+        "--require-health",
+        action="store_true",
+        help="Fail when no runtime health arrives on --health-topic.",
+    )
+    parser.add_argument(
         "--wait-for-localization-sec",
         type=float,
         default=0.0,
@@ -144,6 +154,8 @@ def config_from_args(args: argparse.Namespace) -> BringupCheckConfig:
         require_odom_base_tf=bool(_arg_or_profile(args, "require_odom_base_tf")),
         require_map_odom_tf=bool(_arg_or_profile(args, "require_map_odom_tf")),
         require_localization_output=args.require_localization_output,
+        health_topic=args.health_topic,
+        require_health=args.require_health,
     )
 
 

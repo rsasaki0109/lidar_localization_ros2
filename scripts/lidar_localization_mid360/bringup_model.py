@@ -10,6 +10,35 @@ FAIL = "FAIL"
 POINTCLOUD2_TYPE = "sensor_msgs/msg/PointCloud2"
 IMU_TYPE = "sensor_msgs/msg/Imu"
 CLOUD_TIME_FIELDS = ("time", "t", "timestamp", "offset_time")
+DIAGNOSTIC_LEVEL_NAMES = {0: "OK", 1: "WARN", 2: "ERROR", 3: "STALE"}
+# The runtime watchdog's tasks (docs/runtime.md, "Runtime health watchdog") and the
+# map change detector's, published as "<node>: <task>" on /diagnostics.
+HEALTH_TASK_HINTS = {
+    "cloud input": (
+        "Check the LiDAR driver, the cloud topic remap, and use_sim_time with a bag "
+        "(latency)."
+    ),
+    "imu input": "Check the IMU driver and the imu topic remap.",
+    "odom input": "Check the odometry publisher and the odom topic remap.",
+    "twist input": "Check the twist publisher and the twist topic remap.",
+    "odom tf": "Check that the odometry publishes odom -> base on /tf.",
+    "processing": (
+        "Check CPU load (voxel size, threads); a stuck callback needs a restart of "
+        "the localizer."
+    ),
+    "time": (
+        "The clock or the scan stamps jumped back (restarted or looped bag, rebooted "
+        "sensor) or scans arrive out of order; set the pose again if it looks wrong."
+    ),
+    "localization": (
+        "Check the map, the initial pose and "
+        "/alignment_status; docs: troubleshooting.md."
+    ),
+    "map consistency": (
+        "The place no longer matches the map there; docs: perception.md (Where the "
+        "map no longer matches)."
+    ),
+}
 
 
 @dataclass
@@ -47,6 +76,48 @@ class TopicStats:
         return float(self.count - 1) / elapsed
 
 
+@dataclass
+class HealthTaskState:
+    """The latest and the worst level of one '<node>: <task>' status."""
+
+    name: str
+    task: str
+    level: int
+    message: str
+    worst_level: int
+    worst_message: str
+    count: int = 1
+
+
+def health_task(status_name: str) -> str:
+    """The task of '<node>: <task>' when it is a watchdog task, else ''."""
+    node, sep, task = str(status_name).rpartition(": ")
+    if not sep or not node:
+        return ""
+    return task if task in HEALTH_TASK_HINTS else ""
+
+
+def update_health(
+    health: dict[str, HealthTaskState], name: str, level: int, message: str
+) -> None:
+    """Record one DiagnosticStatus; statuses of other publishers are ignored."""
+    task = health_task(name)
+    if not task:
+        return
+    state = health.get(name)
+    if state is None:
+        health[name] = HealthTaskState(name, task, level, message, level, message)
+        return
+    state.level, state.message = level, message
+    state.count += 1
+    if level > state.worst_level:
+        state.worst_level, state.worst_message = level, message
+
+
+def level_name(level: int) -> str:
+    return DIAGNOSTIC_LEVEL_NAMES.get(level, str(level))
+
+
 @dataclass(frozen=True)
 class BringupCheckConfig:
     cloud_topic: str = "/livox/points"
@@ -64,6 +135,8 @@ class BringupCheckConfig:
     require_odom_base_tf: bool = True
     require_map_odom_tf: bool = False
     require_localization_output: bool = False
+    health_topic: str = "/diagnostics"
+    require_health: bool = False
 
 
 @dataclass(frozen=True)
@@ -87,6 +160,7 @@ class BringupSnapshot:
     status: TopicStats
     tf_checks: Sequence[TfCheck]
     topic_types: dict[str, Sequence[str]] = field(default_factory=dict)
+    health: dict[str, HealthTaskState] = field(default_factory=dict)
 
 
 def diagnostic_level(value) -> int:
@@ -137,6 +211,7 @@ def evaluate_snapshot(
     _evaluate_tf(config, snapshot.tf_checks, results)
     _evaluate_pose(config, snapshot.pose, results)
     _evaluate_status(config, snapshot.status, results)
+    _evaluate_health(config, snapshot.health, results)
     return results
 
 
@@ -218,8 +293,10 @@ def report_lines(
         topic_summary(config.imu_topic, snapshot.imu),
         topic_summary(config.pose_topic, snapshot.pose),
         topic_summary(config.alignment_status_topic, snapshot.status),
-        "",
     ]
+    if config.health_topic:
+        lines.append(health_summary(config, snapshot.health))
+    lines.append("")
     shown_commands: set[str] = set()
     for result in results:
         lines.append(f"[{result.level}] {result.message}")
@@ -251,6 +328,10 @@ def inspection_commands(config: BringupCheckConfig, result: CheckResult) -> list
         commands.append(
             ["ros2", "topic", "echo", config.alignment_status_topic, "--once"]
         )
+    if result.message.startswith("health [") or result.message.startswith(
+        f"no runtime health on {config.health_topic}"
+    ):
+        commands.append(["ros2", "topic", "echo", config.health_topic, "--once"])
     for target, source in (
         (config.base_frame, config.lidar_frame),
         (config.base_frame, config.imu_frame),
@@ -559,6 +640,75 @@ def _evaluate_status(
     _evaluate_scan_time_status(config, status, results)
     _evaluate_deskew_readiness_status(config, status, results)
     _evaluate_continuous_time_deskew_status(config, status, results)
+
+
+def health_summary(
+    config: BringupCheckConfig, health: dict[str, HealthTaskState]
+) -> str:
+    if not health:
+        return f"{config.health_topic}: no runtime health tasks"
+    tasks = ", ".join(
+        f"{state.task}={level_name(state.level)}"
+        for state in sorted(health.values(), key=lambda s: s.name)
+    )
+    nodes = sorted({name.rpartition(": ")[0] for name in health})
+    return f"{config.health_topic}: {', '.join(nodes)}: {tasks}"
+
+
+def _evaluate_health(
+    config: BringupCheckConfig,
+    health: dict[str, HealthTaskState],
+    results: list[CheckResult],
+) -> None:
+    """The localizer's runtime watchdog on /diagnostics (docs/runtime.md)."""
+    if not config.health_topic:
+        return
+    if not health:
+        results.append(
+            CheckResult(
+                FAIL if config.require_health else WARN,
+                f"no runtime health on {config.health_topic}",
+                (
+                    "An active localizer publishes it every "
+                    "health_diagnostics_period_sec (1 s; 0 = off) from its own timer, "
+                    "even without scans; check that the node is active, that the "
+                    "parameter is not 0, and the health_diagnostics_topic remap (an "
+                    "older localizer has no watchdog). docs: runtime.md (Runtime health "
+                    "watchdog)."
+                ),
+            )
+        )
+        return
+    good = []
+    for state in sorted(health.values(), key=lambda s: s.name):
+        hint = HEALTH_TASK_HINTS[state.task]
+        if state.level >= 2:
+            results.append(
+                CheckResult(
+                    FAIL,
+                    f"health [{state.name}] {level_name(state.level)}: {state.message}",
+                    hint,
+                )
+            )
+        elif state.level == 1:
+            results.append(
+                CheckResult(WARN, f"health [{state.name}] WARN: {state.message}", hint)
+            )
+        elif state.worst_level > 0:
+            results.append(
+                CheckResult(
+                    WARN,
+                    (
+                        f"health [{state.name}] was {level_name(state.worst_level)} "
+                        f"during the check, now OK: {state.worst_message}"
+                    ),
+                    hint,
+                )
+            )
+        else:
+            good.append(state.task)
+    if good:
+        results.append(CheckResult(OK, f"runtime health OK: {', '.join(good)}"))
 
 
 def _evaluate_imu_preintegration_status(

@@ -47,6 +47,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--require-map-odom-tf", action="store_true")
     parser.add_argument("--require-localization-output", action="store_true")
+    parser.add_argument(
+        "--health-topic",
+        default="/diagnostics",
+        help="The localizer's runtime watchdog (DiagnosticArray); empty: skip.",
+    )
+    parser.add_argument(
+        "--require-health",
+        action="store_true",
+        help="Fail when no runtime health arrives on --health-topic.",
+    )
     return parser
 
 
@@ -66,6 +76,8 @@ def config_from_args(args: argparse.Namespace) -> BringupCheckConfig:
         require_imu_base_tf=args.require_imu_base_tf,
         require_map_odom_tf=args.require_map_odom_tf,
         require_localization_output=args.require_localization_output,
+        health_topic=args.health_topic,
+        require_health=args.require_health,
     )
 
 

@@ -59,6 +59,24 @@ void PCLLocalization::broadcastTransform(
   broadcaster_.sendTransform(transform);
 }
 
+bool PCLLocalization::timerOwnsMapToOdomTf() const
+{
+  return map_odom_tf_timer_only_ && enable_timer_publishing_ && enable_map_odom_tf_;
+}
+
+void PCLLocalization::broadcastScanPathMapToOdom(
+  const geometry_msgs::msg::TransformStamped & transform)
+{
+  // Scan callbacks stamp map -> odom with the scan time, the timer with now().
+  // With both writing one edge its stamps run backwards whenever a scan's
+  // broadcast lands after a timer tick; with the timer as the only writer the
+  // scan path still updates the frozen anchor but does not broadcast it.
+  if (timerOwnsMapToOdomTf()) {
+    return;
+  }
+  broadcastTransform(transform);
+}
+
 bool PCLLocalization::publishPoseTransform(
   const builtin_interfaces::msg::Time & stamp,
   const geometry_msgs::msg::Pose & pose,
@@ -93,21 +111,27 @@ bool PCLLocalization::publishMapToOdomTransform(
       base_frame_id_.c_str(), odom_frame_id_.c_str(), ex.what());
     return false;
   }
-  const geometry_msgs::msg::TransformStamped map_to_odom =
-    lidar_localization::composeMapToOdomTransform(
+  // A sample about to become the new anchor only moves the restart check's
+  // reference; the timer's unfrozen republish (from the held pose) may still
+  // find that the odometry restarted under the frozen anchor.
+  observeOdomContinuity(odom_to_base_link_msg, !freeze_as_last_good);
+  const lidar_localization::MapToOdomEdges map_to_odom =
+    lidar_localization::composeMapToOdomEdges(
       stamp,
       global_frame_id_,
       odom_frame_id_,
       map_to_base_link_stamped,
       odom_to_base_link_msg,
-      level_map_to_odom_);
-  broadcastTransform(map_to_odom);
+      level_map_to_odom_,
+      level_map_to_odom_tf_only_);
+  broadcastScanPathMapToOdom(map_to_odom.tf);
   // Freeze this map -> odom offset so republishFrozenMapToOdomTransform can keep
   // it alive (re-stamped) through a dropout. Only called from accepted-match /
   // accepted-reset call sites (see publishPoseTransform's default and its one
   // explicit false caller, timerPublishPose) -- never from a rejected match.
   if (freeze_as_last_good) {
-    last_good_map_to_odom_ = map_to_odom;
+    last_good_map_to_odom_ = map_to_odom.tf;
+    last_good_map_to_odom_anchor_ = map_to_odom.anchor;
     has_last_good_map_to_odom_ = true;
   }
   return true;
@@ -126,8 +150,8 @@ void PCLLocalization::republishFrozenMapToOdomTransform(
   }
   geometry_msgs::msg::TransformStamped frozen = last_good_map_to_odom_;
   frozen.header.stamp = stamp;
-  broadcastTransform(frozen);
-  publishOdomBridgePose(stamp, frozen);
+  broadcastScanPathMapToOdom(frozen);
+  publishOdomBridgePose(stamp, last_good_map_to_odom_anchor_);
 }
 
 void PCLLocalization::publishOdomBridgePose(
@@ -162,6 +186,9 @@ void PCLLocalization::publishOdomBridgePose(
       get_logger(), *get_clock(), 5000,
       "odom bridge: %s -> %s lookup failed at publish time: %s",
       odom_frame_id_.c_str(), base_frame_id_.c_str(), ex.what());
+    return;
+  }
+  if (!observeOdomContinuity(odom_to_base_link_msg)) {
     return;
   }
   tf2::Transform map_to_odom_tf;
@@ -212,6 +239,9 @@ bool PCLLocalization::lookupOdomBridgePoseMatrix(
   } catch (tf2::TransformException &) {
     return false;
   }
+  if (!observeOdomContinuity(odom_to_base_link_msg)) {
+    return false;
+  }
   if (use_latest_odom_transform) {
     const rclcpp::Time node_stamp(stamp);
     const bool source_advanced =
@@ -254,7 +284,7 @@ bool PCLLocalization::lookupOdomBridgePoseMatrix(
   }
   tf2::Transform map_to_odom_tf;
   tf2::Transform odom_to_base_tf;
-  tf2::fromMsg(last_good_map_to_odom_.transform, map_to_odom_tf);
+  tf2::fromMsg(last_good_map_to_odom_anchor_.transform, map_to_odom_tf);
   tf2::fromMsg(odom_to_base_link_msg.transform, odom_to_base_tf);
   const geometry_msgs::msg::Transform composed =
     tf2::toMsg(map_to_odom_tf * odom_to_base_tf);
@@ -268,6 +298,45 @@ bool PCLLocalization::lookupOdomBridgePoseMatrix(
   tf2::fromMsg(pose, affine);
   out_pose_matrix = affine.matrix().cast<float>();
   return true;
+}
+
+bool PCLLocalization::observeOdomContinuity(
+  const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor)
+{
+  if (!(odom_discontinuity_params_.min_jump_m > 0.0)) {
+    return true;
+  }
+  const auto & t = odom_to_base_link.transform.translation;
+  const lidar_localization::OdomContinuitySample sample{
+    rclcpp::Time(odom_to_base_link.header.stamp).seconds(), Eigen::Vector3d(t.x, t.y, t.z)};
+  const auto verdict = lidar_localization::checkOdomContinuity(
+    odom_discontinuity_params_, odom_continuity_reference_, sample);
+  if (verdict == lidar_localization::OdomContinuityVerdict::kNotNewer) {
+    return true;
+  }
+  const auto previous = odom_continuity_reference_;
+  odom_continuity_reference_ = sample;
+  if (
+    verdict != lidar_localization::OdomContinuityVerdict::kDiscontinuity ||
+    !drop_anchor || !has_last_good_map_to_odom_)
+  {
+    return true;
+  }
+  RCLCPP_WARN(
+    get_logger(),
+    "%s -> %s jumped by %.2f m in %.2f s (odom_discontinuity_min_jump_m %.2f, "
+    "max_speed_mps %.2f): the odometry restarted? Dropping the frozen %s -> %s anchor; "
+    "the next registration re-anchors",
+    odom_frame_id_.c_str(), base_frame_id_.c_str(),
+    (sample.position - previous->position).norm(), sample.stamp_sec - previous->stamp_sec,
+    odom_discontinuity_params_.min_jump_m, odom_discontinuity_params_.max_speed_mps,
+    global_frame_id_.c_str(), odom_frame_id_.c_str());
+  has_last_good_map_to_odom_ = false;
+  pending_reacquisition_map_to_odom_.reset();
+  odom_bridge_transform_history_.clear();
+  has_last_odom_bridge_source_advance_node_stamp_ = false;
+  odom_discontinuity_warmup_pending_ = true;
+  return false;
 }
 
 void PCLLocalization::publishBridgePoseAsRejectedOutput(
@@ -314,6 +383,7 @@ void PCLLocalization::timerPublishPose()
   auto state_lock = callback_state_coordinator_.lockState();
   if (
     shutting_down_.load(std::memory_order_acquire) ||
+    !is_active_.load(std::memory_order_acquire) ||
     !pose_pub_ || !path_pub_ || !path_ptr_)
   {
     return;
@@ -370,11 +440,18 @@ void PCLLocalization::timerPublishPose()
   // stale (held by prediction, not a fresh accept); do not re-freeze it as the
   // bridge's "last good" reference here -- that only happens at the accepted-
   // match / accepted-reset call sites (publishCurrentPose, initialPoseReceived).
-  if (published_odom_bridge_pose) {
+  if (published_odom_bridge_pose || timerOwnsMapToOdomTf()) {
     // The pose was derived from this exact frozen edge. Re-stamp only that
     // edge here; republishFrozenMapToOdomTransform also performs an exact-time
     // odom lookup for the supervisor topic, which can consume the whole 10 Hz
     // callback budget while /clock is slightly ahead of GLIM's newest TF.
+    // In timer-only mode the same: composing the last scan's pose with odom
+    // at now() would undo the motion since that scan, so map -> base_link
+    // would stand still between scans, and through a dropout, while the robot
+    // moves.
+    if (!has_last_good_map_to_odom_) {
+      return;
+    }
     geometry_msgs::msg::TransformStamped frozen = last_good_map_to_odom_;
     frozen.header.stamp = pose_copy.header.stamp;
     broadcastTransform(frozen);

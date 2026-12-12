@@ -10,6 +10,9 @@ void exercise(bool early_tf, int invalid)
   PCLLocalization node(options);
   node.configure();
   node.pose_pub_->on_activate();
+  // initialPoseReceived is ignored while inactive; this fixture skips on_activate
+  // (no map to load), so mark the node active the way on_activate does.
+  node.is_active_.store(true, std::memory_order_release);
   node.tfbuffer_.setUsingDedicatedThread(true);
   geometry_msgs::msg::TransformStamped tf;
   tf.header.frame_id = node.odom_frame_id_;

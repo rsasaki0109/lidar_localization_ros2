@@ -1,0 +1,694 @@
+#ifndef LIDAR_LOCALIZATION_RUNTIME_HEALTH_MONITOR_HPP_
+#define LIDAR_LOCALIZATION_RUNTIME_HEALTH_MONITOR_HPP_
+
+// Runtime health watchdog: what the localizer receives, how long it takes, and
+// whether it still localizes, evaluated on a timer of its own.
+//
+// /alignment_status is published once per scan, so it goes silent exactly when the
+// LiDAR stops, a callback hangs, or the clock is wrong. This monitor is fed
+// timestamps by the callbacks (each note* call takes a few hundred nanoseconds and
+// its own mutex, never the localizer's state lock) and is evaluated from a wall
+// timer in its own callback group, so it still reports while a scan callback is
+// blocked. The component publishes the reports on /diagnostics, the topic that
+// diagnostic_aggregator and rqt_robot_monitor read.
+//
+// A stream that never arrived is a configuration question; one that arrived and
+// stopped is a fault. Times are seconds of a monotonic clock the caller picks
+// (the component uses the steady clock, so a paused or rewound /clock does not
+// hide a dead sensor); the ROS time is passed separately for the clock checks.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <mutex>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace lidar_localization
+{
+
+// diagnostic_msgs/DiagnosticStatus levels.
+enum class HealthLevel : std::uint8_t
+{
+  kOk = 0,
+  kWarn = 1,
+  kError = 2,
+  kStale = 3,
+};
+
+inline const char * healthLevelName(HealthLevel level)
+{
+  switch (level) {
+    case HealthLevel::kOk: return "OK";
+    case HealthLevel::kWarn: return "WARN";
+    case HealthLevel::kError: return "ERROR";
+    case HealthLevel::kStale: return "STALE";
+  }
+  return "UNKNOWN";
+}
+
+struct HealthReport
+{
+  // Short task name: "cloud input", "imu input", ... (the component prefixes the
+  // node name, as diagnostic_updater does).
+  std::string name;
+  HealthLevel level{HealthLevel::kOk};
+  std::string message;
+  std::vector<std::pair<std::string, std::string>> values;
+};
+
+struct RuntimeHealthParams
+{
+  // A stream that arrived and then went quiet this long is an ERROR.
+  double cloud_timeout_sec{1.0};
+  double imu_timeout_sec{0.5};
+  double odom_timeout_sec{1.0};
+  // A scan callback running this long is reported as stuck (ERROR).
+  double processing_stuck_sec{5.0};
+  // No accepted scan (or initial pose) for this long while scans arrive.
+  double localization_warn_sec{2.0};
+  double localization_error_sec{5.0};
+  // Mean (node clock - scan header stamp) above this, or below its negative, is a
+  // WARN: use_sim_time off with a bag, an unsynchronized sensor clock, or scans
+  // queued behind slow processing. 0 turns the check off.
+  double max_scan_latency_sec{1.0};
+  // How long a clock rewind or an out-of-order scan stays reported.
+  double event_hold_sec{10.0};
+  // A ROS time step back larger than this is a clock rewind.
+  double clock_rewind_tolerance_sec{0.05};
+  // Nominal scan period; the mean processing time above it is an overload WARN.
+  double scan_period_sec{0.1};
+};
+
+// Which inputs the configuration uses. Unused ones are reported as OK "not used"
+// so a monitor shows the same task list on every robot.
+struct RuntimeHealthExpectations
+{
+  bool imu{false};
+  bool odom{false};
+  bool twist{false};
+  bool odom_tf{false};
+};
+
+namespace detail
+{
+
+inline std::string formatHealthNumber(double value, int precision = 3)
+{
+  if (!std::isfinite(value)) {
+    return "nan";
+  }
+  char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), "%.*f", precision, value);
+  return buffer;
+}
+
+inline bool finite(double value) {return std::isfinite(value);}
+
+}  // namespace detail
+
+// One input stream: receive count, last receive time, and the window rate.
+struct HealthStreamState
+{
+  std::uint64_t received_count{0};
+  std::uint64_t window_count{0};
+  double last_receive_sec{std::numeric_limits<double>::quiet_NaN()};
+  double first_receive_sec{std::numeric_limits<double>::quiet_NaN()};
+};
+
+struct HealthStreamEvaluationInput
+{
+  bool expected{true};
+  // Required streams (the cloud) are an ERROR when they never arrive; optional
+  // ones are reported at never_received_level.
+  bool required{false};
+  HealthLevel never_received_level{HealthLevel::kWarn};
+  double timeout_sec{1.0};
+  std::uint64_t received_count{0};
+  double since_last_receive_sec{std::numeric_limits<double>::quiet_NaN()};
+  double since_monitor_start_sec{0.0};
+  double rate_hz{std::numeric_limits<double>::quiet_NaN()};
+};
+
+inline HealthReport evaluateHealthStream(
+  const std::string & name,
+  const std::string & what,
+  const HealthStreamEvaluationInput & input)
+{
+  using detail::formatHealthNumber;
+  HealthReport report;
+  report.name = name;
+  report.values.emplace_back("expected", input.expected ? "true" : "false");
+  report.values.emplace_back("received_count", std::to_string(input.received_count));
+  report.values.emplace_back("rate_hz", formatHealthNumber(input.rate_hz, 2));
+  report.values.emplace_back(
+    "since_last_message_sec", formatHealthNumber(input.since_last_receive_sec));
+  report.values.emplace_back("timeout_sec", formatHealthNumber(input.timeout_sec));
+  if (!input.expected) {
+    report.message = "not used";
+    return report;
+  }
+  const double timeout = input.timeout_sec > 0.0 ? input.timeout_sec : 1.0;
+  if (input.received_count == 0) {
+    if (input.since_monitor_start_sec < timeout) {
+      report.message = "waiting for the first " + what;
+      return report;
+    }
+    report.level = input.required ? HealthLevel::kError : input.never_received_level;
+    report.message = "no " + what + " received in " +
+      formatHealthNumber(input.since_monitor_start_sec, 1) + " s";
+    if (!input.required) {
+      report.message += "; what uses it stays inactive until it arrives";
+    }
+    return report;
+  }
+  if (detail::finite(input.since_last_receive_sec) && input.since_last_receive_sec > timeout) {
+    report.level = HealthLevel::kError;
+    report.message = what + " stopped: none for " +
+      formatHealthNumber(input.since_last_receive_sec, 1) + " s (timeout " +
+      formatHealthNumber(timeout, 1) + " s)";
+    return report;
+  }
+  report.message = "ok";
+  return report;
+}
+
+// Thread-safe bookkeeping plus evaluation. All note* calls are cheap.
+class RuntimeHealthMonitor
+{
+public:
+  RuntimeHealthMonitor() = default;
+
+  void configure(const RuntimeHealthParams & params, const RuntimeHealthExpectations & expect)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.params_ = params;
+    s_.expect_ = expect;
+  }
+
+  // Starts (or restarts) monitoring: counters and events are cleared.
+  void start(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    const auto params = s_.params_;
+    const auto expect = s_.expect_;
+    s_ = State{};
+    s_.params_ = params;
+    s_.expect_ = expect;
+    s_.started_ = true;
+    s_.start_sec_ = now_sec;
+    s_.window_start_sec_ = now_sec;
+  }
+
+  void noteCloudReceived(double now_sec, double latency_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    noteStream(s_.cloud_, now_sec);
+    if (std::isfinite(latency_sec)) {
+      s_.latency_sum_sec_ += latency_sec;
+      ++s_.latency_count_;
+      s_.last_latency_sec_ = latency_sec;
+    }
+  }
+  void noteImuReceived(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    noteStream(s_.imu_, now_sec);
+  }
+  void noteOdomReceived(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    noteStream(s_.odom_, now_sec);
+  }
+  void noteTwistReceived(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    noteStream(s_.twist_, now_sec);
+  }
+
+  void noteScanProcessingStarted(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.processing_in_progress_ = true;
+    s_.processing_started_sec_ = now_sec;
+  }
+  void noteScanProcessingFinished(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (!s_.processing_in_progress_) {
+      return;
+    }
+    s_.processing_in_progress_ = false;
+    const double duration = now_sec - s_.processing_started_sec_;
+    if (std::isfinite(duration) && duration >= 0.0) {
+      ++s_.processing_window_count_;
+      s_.processing_window_sum_sec_ += duration;
+      s_.processing_window_max_sec_ = std::max(s_.processing_window_max_sec_, duration);
+      s_.last_processing_sec_ = duration;
+    }
+  }
+
+  // An odom-TF seed was attempted for a scan (seeded: the TF was available).
+  void noteOdomTfSeedAttempt(bool seeded)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++s_.odom_tf_window_attempts_;
+    if (seeded) {
+      ++s_.odom_tf_window_seeded_;
+      ++s_.odom_tf_seeded_total_;
+    }
+  }
+
+  void setMapLoaded(bool loaded)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.map_loaded_ = loaded;
+  }
+
+  // An initial pose was accepted: localization restarts its "since accepted" clock.
+  void noteInitialPose(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.initial_pose_received_ = true;
+    s_.last_localized_sec_ = now_sec;
+  }
+  void clearInitialPose()
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.initial_pose_received_ = false;
+    s_.last_localized_sec_ = std::numeric_limits<double>::quiet_NaN();
+  }
+  void noteScanAccepted(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.last_localized_sec_ = now_sec;
+    ++s_.accepted_total_;
+  }
+  void noteAlignmentStatus(double now_sec, std::uint8_t level, const std::string & message)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    s_.last_alignment_sec_ = now_sec;
+    s_.last_alignment_level_ = level;
+    s_.last_alignment_message_ = message;
+  }
+
+  // Scan stamps: an out-of-order or duplicate scan was dropped, or the scan time
+  // jumped back far enough to be a restarted clock (rewind_sec > 0).
+  void noteScanOutOfOrder(double now_sec, double behind_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++s_.out_of_order_total_;
+    s_.last_out_of_order_sec_ = now_sec;
+    s_.last_out_of_order_behind_sec_ = behind_sec;
+  }
+  void noteScanStampRewind(double now_sec, double rewind_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    ++s_.scan_rewind_total_;
+    s_.last_scan_rewind_sec_ = now_sec;
+    s_.last_scan_rewind_amount_sec_ = rewind_sec;
+  }
+
+  // Called from the evaluation timer with the node's ROS time: returns the size of
+  // a rewind (> 0) when the ROS clock went back since the last call, else 0.
+  double noteRosTime(double now_sec, double ros_time_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    double rewind = 0.0;
+    if (
+      std::isfinite(s_.last_ros_time_sec_) && std::isfinite(ros_time_sec) &&
+      ros_time_sec < s_.last_ros_time_sec_ - s_.params_.clock_rewind_tolerance_sec)
+    {
+      rewind = s_.last_ros_time_sec_ - ros_time_sec;
+      ++s_.clock_rewind_total_;
+      s_.last_clock_rewind_sec_ = now_sec;
+      s_.last_clock_rewind_amount_sec_ = rewind;
+    }
+    if (std::isfinite(ros_time_sec)) {
+      s_.last_ros_time_sec_ = ros_time_sec;
+    }
+    return rewind;
+  }
+
+  // Evaluates every task and starts a new rate/timing window.
+  std::vector<HealthReport> evaluate(double now_sec)
+  {
+    std::lock_guard<std::mutex> lock(mutex_);
+    std::vector<HealthReport> reports;
+    const double window_sec = now_sec - s_.window_start_sec_;
+    const double since_start = s_.started_ ? now_sec - s_.start_sec_ : 0.0;
+
+    const auto & params = s_.params_;
+    const auto & expect = s_.expect_;
+    reports.push_back(streamReport(
+        "cloud input", "point cloud", s_.cloud_, true, true, params.cloud_timeout_sec,
+        now_sec, since_start, window_sec));
+    appendLatency(reports.back());
+    // IMU preintegration is on by default and falls back without an IMU, so an IMU
+    // that never arrives is informational; one that stops is still an ERROR.
+    reports.push_back(streamReport(
+        "imu input", "IMU message", s_.imu_, expect.imu, false, params.imu_timeout_sec,
+        now_sec, since_start, window_sec, HealthLevel::kOk));
+    reports.push_back(streamReport(
+        "odom input", "odometry message", s_.odom_, expect.odom, false,
+        params.odom_timeout_sec, now_sec, since_start, window_sec));
+    reports.push_back(streamReport(
+        "twist input", "twist message", s_.twist_, expect.twist, false,
+        params.odom_timeout_sec, now_sec, since_start, window_sec));
+    reports.push_back(odomTfReport(now_sec));
+    reports.push_back(processingReport(now_sec, window_sec));
+    reports.push_back(timeReport(now_sec));
+    reports.push_back(localizationReport(now_sec, since_start));
+
+    // New window.
+    s_.window_start_sec_ = now_sec;
+    s_.cloud_.window_count = 0;
+    s_.imu_.window_count = 0;
+    s_.odom_.window_count = 0;
+    s_.twist_.window_count = 0;
+    s_.processing_window_count_ = 0;
+    s_.processing_window_sum_sec_ = 0.0;
+    s_.processing_window_max_sec_ = 0.0;
+    s_.latency_sum_sec_ = 0.0;
+    s_.latency_count_ = 0;
+    s_.odom_tf_window_attempts_ = 0;
+    s_.odom_tf_window_seeded_ = 0;
+    return reports;
+  }
+
+  // The worst level of a set of reports.
+  static HealthLevel worstLevel(const std::vector<HealthReport> & reports)
+  {
+    HealthLevel worst = HealthLevel::kOk;
+    for (const auto & report : reports) {
+      if (static_cast<int>(report.level) > static_cast<int>(worst)) {
+        worst = report.level;
+      }
+    }
+    return worst;
+  }
+
+private:
+  // Plain state, so start() can reset it in one assignment.
+  struct State
+  {
+    RuntimeHealthParams params_;
+    RuntimeHealthExpectations expect_;
+    bool started_{false};
+    double start_sec_{0.0};
+    double window_start_sec_{0.0};
+    HealthStreamState cloud_;
+    HealthStreamState imu_;
+    HealthStreamState odom_;
+    HealthStreamState twist_;
+    double latency_sum_sec_{0.0};
+    std::uint64_t latency_count_{0};
+    double last_latency_sec_{std::numeric_limits<double>::quiet_NaN()};
+    bool processing_in_progress_{false};
+    double processing_started_sec_{0.0};
+    std::uint64_t processing_window_count_{0};
+    double processing_window_sum_sec_{0.0};
+    double processing_window_max_sec_{0.0};
+    double last_processing_sec_{std::numeric_limits<double>::quiet_NaN()};
+    std::uint64_t odom_tf_window_attempts_{0};
+    std::uint64_t odom_tf_window_seeded_{0};
+    std::uint64_t odom_tf_seeded_total_{0};
+    bool map_loaded_{false};
+    bool initial_pose_received_{false};
+    double last_localized_sec_{std::numeric_limits<double>::quiet_NaN()};
+    std::uint64_t accepted_total_{0};
+    double last_alignment_sec_{std::numeric_limits<double>::quiet_NaN()};
+    std::uint8_t last_alignment_level_{0};
+    std::string last_alignment_message_;
+    std::uint64_t out_of_order_total_{0};
+    double last_out_of_order_sec_{std::numeric_limits<double>::quiet_NaN()};
+    double last_out_of_order_behind_sec_{std::numeric_limits<double>::quiet_NaN()};
+    std::uint64_t scan_rewind_total_{0};
+    double last_scan_rewind_sec_{std::numeric_limits<double>::quiet_NaN()};
+    double last_scan_rewind_amount_sec_{std::numeric_limits<double>::quiet_NaN()};
+    double last_ros_time_sec_{std::numeric_limits<double>::quiet_NaN()};
+    std::uint64_t clock_rewind_total_{0};
+    double last_clock_rewind_sec_{std::numeric_limits<double>::quiet_NaN()};
+    double last_clock_rewind_amount_sec_{std::numeric_limits<double>::quiet_NaN()};
+  };
+
+  static void noteStream(HealthStreamState & stream, double now_sec)
+  {
+    if (stream.received_count == 0) {
+      stream.first_receive_sec = now_sec;
+    }
+    ++stream.received_count;
+    ++stream.window_count;
+    stream.last_receive_sec = now_sec;
+  }
+
+  HealthReport streamReport(
+    const std::string & name, const std::string & what, const HealthStreamState & stream,
+    bool expected, bool required, double timeout_sec, double now_sec, double since_start,
+    double window_sec, HealthLevel never_received_level = HealthLevel::kWarn) const
+  {
+    HealthStreamEvaluationInput input;
+    input.expected = expected;
+    input.required = required;
+    input.never_received_level = never_received_level;
+    input.timeout_sec = timeout_sec;
+    input.received_count = stream.received_count;
+    input.since_last_receive_sec = stream.received_count > 0 ?
+      now_sec - stream.last_receive_sec : std::numeric_limits<double>::quiet_NaN();
+    input.since_monitor_start_sec = since_start;
+    input.rate_hz = window_sec > 0.0 ?
+      static_cast<double>(stream.window_count) / window_sec :
+      std::numeric_limits<double>::quiet_NaN();
+    return evaluateHealthStream(name, what, input);
+  }
+
+  void appendLatency(HealthReport & report) const
+  {
+    using detail::formatHealthNumber;
+    const double mean = s_.latency_count_ > 0 ?
+      s_.latency_sum_sec_ / static_cast<double>(s_.latency_count_) :
+      std::numeric_limits<double>::quiet_NaN();
+    report.values.emplace_back("stamp_latency_mean_sec", formatHealthNumber(mean));
+    report.values.emplace_back("stamp_latency_last_sec", formatHealthNumber(s_.last_latency_sec_));
+    if (
+      report.level != HealthLevel::kOk || s_.params_.max_scan_latency_sec <= 0.0 ||
+      !std::isfinite(mean))
+    {
+      return;
+    }
+    if (mean > s_.params_.max_scan_latency_sec) {
+      report.level = HealthLevel::kWarn;
+      report.message = "scan stamps are " + formatHealthNumber(mean, 2) +
+        " s behind the node clock: use_sim_time off while playing a bag, an "
+        "unsynchronized sensor clock, or scans queued behind slow processing";
+    } else if (mean < -s_.params_.max_scan_latency_sec) {
+      report.level = HealthLevel::kWarn;
+      report.message = "scan stamps are " + formatHealthNumber(-mean, 2) +
+        " s ahead of the node clock: the sensor clock is not synchronized "
+        "with this computer";
+    }
+  }
+
+  HealthReport odomTfReport(double /*now_sec*/) const
+  {
+    HealthReport report;
+    report.name = "odom tf";
+    report.values.emplace_back("expected", s_.expect_.odom_tf ? "true" : "false");
+    report.values.emplace_back("window_scans", std::to_string(s_.odom_tf_window_attempts_));
+    report.values.emplace_back("window_seeded_scans", std::to_string(s_.odom_tf_window_seeded_));
+    report.values.emplace_back("seeded_total", std::to_string(s_.odom_tf_seeded_total_));
+    if (!s_.expect_.odom_tf) {
+      report.message = "not used";
+      return report;
+    }
+    if (s_.odom_tf_window_attempts_ == 0) {
+      report.message = "no scan to seed";
+      return report;
+    }
+    if (s_.odom_tf_window_seeded_ == 0) {
+      // Never seen: configuration; seen before and gone: the odometry stopped.
+      report.level = s_.odom_tf_seeded_total_ > 0 ? HealthLevel::kError : HealthLevel::kWarn;
+      report.message = s_.odom_tf_seeded_total_ > 0 ?
+        "odometry TF stopped: no scan of the last window had an odom -> base transform" :
+        "no odom -> base transform for any scan yet; scans are seeded without odometry";
+      return report;
+    }
+    if (s_.odom_tf_window_seeded_ < s_.odom_tf_window_attempts_) {
+      report.level = HealthLevel::kWarn;
+      report.message = std::to_string(s_.odom_tf_window_attempts_ - s_.odom_tf_window_seeded_) +
+        " of " + std::to_string(s_.odom_tf_window_attempts_) +
+        " scans had no odom -> base transform at their stamp";
+      return report;
+    }
+    report.message = "ok";
+    return report;
+  }
+
+  HealthReport processingReport(double now_sec, double window_sec) const
+  {
+    using detail::formatHealthNumber;
+    HealthReport report;
+    report.name = "processing";
+    const double mean = s_.processing_window_count_ > 0 ?
+      s_.processing_window_sum_sec_ / static_cast<double>(s_.processing_window_count_) :
+      std::numeric_limits<double>::quiet_NaN();
+    const double running = s_.processing_in_progress_ ?
+      now_sec - s_.processing_started_sec_ : 0.0;
+    report.values.emplace_back("window_scans", std::to_string(s_.processing_window_count_));
+    report.values.emplace_back("window_sec", formatHealthNumber(window_sec));
+    report.values.emplace_back("mean_sec", formatHealthNumber(mean));
+    report.values.emplace_back(
+      "max_sec", formatHealthNumber(
+        s_.processing_window_count_ > 0 ? s_.processing_window_max_sec_ :
+        std::numeric_limits<double>::quiet_NaN()));
+    report.values.emplace_back("last_sec", formatHealthNumber(s_.last_processing_sec_));
+    report.values.emplace_back("in_progress", s_.processing_in_progress_ ? "true" : "false");
+    report.values.emplace_back("in_progress_sec", formatHealthNumber(running));
+    report.values.emplace_back("scan_period_sec", formatHealthNumber(s_.params_.scan_period_sec));
+    if (
+      s_.processing_in_progress_ && s_.params_.processing_stuck_sec > 0.0 &&
+      running > s_.params_.processing_stuck_sec)
+    {
+      report.level = HealthLevel::kError;
+      report.message = "a scan callback has been running for " +
+        formatHealthNumber(running, 1) + " s: processing is stuck or far too slow";
+      return report;
+    }
+    if (
+      std::isfinite(mean) && s_.params_.scan_period_sec > 0.0 &&
+      mean > s_.params_.scan_period_sec)
+    {
+      report.level = HealthLevel::kWarn;
+      report.message = "mean scan processing " + formatHealthNumber(mean * 1000.0, 0) +
+        " ms exceeds the " + formatHealthNumber(s_.params_.scan_period_sec * 1000.0, 0) +
+        " ms scan period: scans are being dropped";
+      return report;
+    }
+    report.message = "ok";
+    return report;
+  }
+
+  bool held(double event_sec, double now_sec) const
+  {
+    return std::isfinite(event_sec) && now_sec - event_sec <= s_.params_.event_hold_sec;
+  }
+
+  HealthReport timeReport(double now_sec) const
+  {
+    using detail::formatHealthNumber;
+    HealthReport report;
+    report.name = "time";
+    report.values.emplace_back("clock_rewind_count", std::to_string(s_.clock_rewind_total_));
+    report.values.emplace_back(
+      "last_clock_rewind_sec", formatHealthNumber(s_.last_clock_rewind_amount_sec_));
+    report.values.emplace_back("scan_stamp_rewind_count", std::to_string(s_.scan_rewind_total_));
+    report.values.emplace_back(
+      "last_scan_stamp_rewind_sec", formatHealthNumber(s_.last_scan_rewind_amount_sec_));
+    report.values.emplace_back("out_of_order_scan_count", std::to_string(s_.out_of_order_total_));
+    report.values.emplace_back(
+      "last_out_of_order_behind_sec", formatHealthNumber(s_.last_out_of_order_behind_sec_));
+    if (held(s_.last_clock_rewind_sec_, now_sec)) {
+      report.level = HealthLevel::kError;
+      report.message = "the ROS clock jumped back " +
+        formatHealthNumber(s_.last_clock_rewind_amount_sec_, 1) +
+        " s (a restarted or looped bag?): check the pose and set it again if wrong";
+      return report;
+    }
+    if (held(s_.last_scan_rewind_sec_, now_sec)) {
+      report.level = HealthLevel::kError;
+      report.message = "scan stamps jumped back " +
+        formatHealthNumber(s_.last_scan_rewind_amount_sec_, 1) +
+        " s (a restarted sensor or bag?): check the pose and set it again if wrong";
+      return report;
+    }
+    if (held(s_.last_out_of_order_sec_, now_sec)) {
+      report.level = HealthLevel::kWarn;
+      report.message = "out-of-order or duplicate scans dropped (" +
+        std::to_string(s_.out_of_order_total_) + " so far): two publishers on the cloud "
+        "topic, or a driver that reorders scans";
+      return report;
+    }
+    report.message = "ok";
+    return report;
+  }
+
+  HealthReport localizationReport(double now_sec, double since_start) const
+  {
+    using detail::formatHealthNumber;
+    HealthReport report;
+    report.name = "localization";
+    // Counted from the later of the last accepted scan (or initial pose) and the
+    // first scan: a pose set long before the LiDAR started is not "lost".
+    const double localized_reference = std::isfinite(s_.cloud_.first_receive_sec) ?
+      std::max(s_.last_localized_sec_, s_.cloud_.first_receive_sec) : s_.last_localized_sec_;
+    const double since_localized = std::isfinite(s_.last_localized_sec_) ?
+      now_sec - localized_reference : std::numeric_limits<double>::quiet_NaN();
+    const double since_alignment = std::isfinite(s_.last_alignment_sec_) ?
+      now_sec - s_.last_alignment_sec_ : std::numeric_limits<double>::quiet_NaN();
+    report.values.emplace_back("map_loaded", s_.map_loaded_ ? "true" : "false");
+    report.values.emplace_back(
+      "initial_pose_received", s_.initial_pose_received_ ? "true" : "false");
+    report.values.emplace_back("accepted_scan_count", std::to_string(s_.accepted_total_));
+    report.values.emplace_back("since_last_accepted_sec", formatHealthNumber(since_localized));
+    report.values.emplace_back(
+      "since_last_alignment_status_sec", formatHealthNumber(since_alignment));
+    report.values.emplace_back(
+      "alignment_level", std::to_string(static_cast<int>(s_.last_alignment_level_)));
+    report.values.emplace_back("alignment_message", s_.last_alignment_message_);
+    if (!s_.map_loaded_) {
+      report.level = since_start >= s_.params_.cloud_timeout_sec ?
+        HealthLevel::kError : HealthLevel::kOk;
+      report.message = report.level == HealthLevel::kOk ?
+        "waiting for the map" :
+        "no map loaded: check map_path or the map topic";
+      return report;
+    }
+    if (!s_.initial_pose_received_) {
+      report.level = HealthLevel::kWarn;
+      report.message = "waiting for an initial pose (2D Pose Estimate or global localization)";
+      return report;
+    }
+    // Until the first scan arrives the cloud input task reports it; the time without
+    // an accepted scan starts counting at that scan.
+    if (s_.cloud_.received_count == 0) {
+      report.message = "waiting for the first scan";
+      return report;
+    }
+    if (std::isfinite(since_localized)) {
+      if (
+        s_.params_.localization_error_sec > 0.0 &&
+        since_localized >= s_.params_.localization_error_sec)
+      {
+        report.level = HealthLevel::kError;
+        report.message = "no scan accepted for " + formatHealthNumber(since_localized, 1) +
+          " s: localization is lost or carried by odometry only";
+        return report;
+      }
+      if (
+        s_.params_.localization_warn_sec > 0.0 &&
+        since_localized >= s_.params_.localization_warn_sec)
+      {
+        report.level = HealthLevel::kWarn;
+        report.message = "no scan accepted for " + formatHealthNumber(since_localized, 1) + " s";
+        return report;
+      }
+    }
+    if (std::isfinite(since_alignment) && s_.last_alignment_level_ > 0) {
+      report.level = s_.last_alignment_level_ >= 2 ? HealthLevel::kError : HealthLevel::kWarn;
+      report.message = "alignment: " + s_.last_alignment_message_;
+      return report;
+    }
+    report.message = "ok";
+    return report;
+  }
+
+  std::mutex mutex_;
+  State s_;
+};
+
+}  // namespace lidar_localization
+
+#endif  // LIDAR_LOCALIZATION_RUNTIME_HEALTH_MONITOR_HPP_

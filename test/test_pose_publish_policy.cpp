@@ -234,6 +234,97 @@ void test_level_map_to_odom_keeps_only_yaw()
   assert(near(roll, 0.17));
 }
 
+void test_level_map_to_odom_tf_only_keeps_tilt_in_the_anchor()
+{
+  // A registration on a ramp: pitch 0.15 rad; a planar odometry reports level.
+  geometry_msgs::msg::Pose on_ramp = pose_xyz(10.0, 2.0, 1.0);
+  tf2::Quaternion q;
+  q.setRPY(0.0, 0.15, 0.5);
+  on_ramp.orientation = tf2::toMsg(q);
+  const auto map_to_base = ll::makeMapToBaseTransform(stamp(3), "map", "base_link", on_ramp);
+  const auto odom_to_base = ll::makeMapToBaseTransform(
+    stamp(3), "odom", "base_link", pose_xyz(4.0, 1.0, 0.0));
+
+  const auto pitch_of = [](const geometry_msgs::msg::TransformStamped & t) {
+      tf2::Quaternion r;
+      tf2::fromMsg(t.transform.rotation, r);
+      double roll = 0.0, pitch = 0.0, yaw = 0.0;
+      tf2::Matrix3x3(r).getRPY(roll, pitch, yaw);
+      return pitch;
+    };
+  const auto base_of = [&](const geometry_msgs::msg::TransformStamped & t) {
+      tf2::Transform m2o, o2b;
+      tf2::fromMsg(t.transform, m2o);
+      tf2::fromMsg(odom_to_base.transform, o2b);
+      return m2o * o2b;
+    };
+
+  const auto split = ll::composeMapToOdomEdges(
+    stamp(3), "map", "odom", map_to_base, odom_to_base, true, true);
+  assert(near(pitch_of(split.tf), 0.0));
+  assert(near(pitch_of(split.anchor), 0.15));
+  // The anchor reproduces the registered pose, attitude included: the seed is tilted.
+  const tf2::Transform seeded = base_of(split.anchor);
+  assert(near(seeded.getOrigin().x(), 10.0) && near(seeded.getOrigin().z(), 1.0));
+  double roll = 0.0, pitch = 0.0, yaw = 0.0;
+  tf2::Matrix3x3(seeded.getRotation()).getRPY(roll, pitch, yaw);
+  assert(near(pitch, 0.15) && near(yaw, 0.5));
+  // Both forms place the base at the same position at this stamp.
+  const tf2::Vector3 levelled_base = base_of(split.tf).getOrigin();
+  assert(near(levelled_base.x(), 10.0) && near(levelled_base.y(), 2.0));
+  assert(near(levelled_base.z(), 1.0));
+  assert(split.anchor.header.frame_id == "map" && split.anchor.child_frame_id == "odom");
+
+  // Without tf_only the anchor is the levelled edge, as before.
+  const auto levelled = ll::composeMapToOdomEdges(
+    stamp(3), "map", "odom", map_to_base, odom_to_base, true, false);
+  assert(near(pitch_of(levelled.anchor), 0.0));
+  assert(near(pitch_of(levelled.tf), 0.0));
+  // tf_only without level changes nothing: both keep the tilt.
+  const auto raw = ll::composeMapToOdomEdges(
+    stamp(3), "map", "odom", map_to_base, odom_to_base, false, true);
+  assert(near(pitch_of(raw.tf), 0.15) && near(pitch_of(raw.anchor), 0.15));
+}
+
+void test_odom_continuity_detects_a_front_end_restart()
+{
+  using V = ll::OdomContinuityVerdict;
+  ll::OdomDiscontinuityParams params;
+  params.min_jump_m = 0.5;
+  params.max_speed_mps = 3.0;
+  const ll::OdomContinuitySample far{10.0, Eigen::Vector3d(40.0, -12.0, 0.5)};
+
+  // The first sample is the reference.
+  assert(ll::checkOdomContinuity(params, std::nullopt, far) == V::kContinuous);
+  // Normal motion: 0.2 m in 0.1 s.
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {10.1, Eigen::Vector3d(40.2, -12.0, 0.5)}) == V::kContinuous);
+  // A respawned front end starts again near identity 2 s later: 42 m.
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {12.0, Eigen::Vector3d(0.01, 0.0, 0.0)}) == V::kDiscontinuity);
+  // A long pause explains the same distance at max_speed (42 m in 20 s < 60 m).
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {30.0, Eigen::Vector3d(0.01, 0.0, 0.0)}) == V::kContinuous);
+  // Jumps below min_jump_m never count, however fast.
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {10.01, Eigen::Vector3d(40.4, -12.0, 0.5)}) == V::kContinuous);
+  // Out-of-order or repeated samples are ignored.
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {10.0, Eigen::Vector3d::Zero()}) == V::kNotNewer);
+  assert(
+    ll::checkOdomContinuity(
+      params, far, {9.5, Eigen::Vector3d::Zero()}) == V::kNotNewer);
+  // Off by default.
+  assert(
+    ll::checkOdomContinuity(
+      ll::OdomDiscontinuityParams{}, far, {12.0, Eigen::Vector3d::Zero()}) == V::kContinuous);
+}
+
 int main()
 {
   test_accepted_pose_publication_policy();
@@ -249,5 +340,7 @@ int main()
   test_map_to_base_transform();
   test_compose_map_to_odom_transform();
   test_level_map_to_odom_keeps_only_yaw();
+  test_level_map_to_odom_tf_only_keeps_tilt_in_the_anchor();
+  test_odom_continuity_detects_a_front_end_restart();
   return 0;
 }

@@ -1,6 +1,7 @@
 #include "lidar_localization/scan_admission_policy.hpp"
 
 #include <cassert>
+#include <limits>
 
 namespace ll = lidar_localization;
 
@@ -129,6 +130,97 @@ void test_scan_accepted_when_no_initial_pose_stamp_recorded()
   assert(ll::isScanAdmissionAccepted(decision.status));
 }
 
+void test_out_of_order_and_duplicate_scans_are_dropped()
+{
+  auto input = ready_input();
+  input.last_admitted_scan_stamp_sec = 100.0;
+  input.scan_stamp_sec = 100.0;
+  const auto duplicate = ll::decideScanAdmission(input);
+  assert(!duplicate.accepted);
+  assert(duplicate.status == ll::ScanAdmissionStatus::kOutOfOrderStamp);
+  assert(!duplicate.should_update_last_process_time);
+  assert(duplicate.out_of_order_behind_sec == 0.0);
+
+  input.scan_stamp_sec = 99.8;
+  const auto reordered = ll::decideScanAdmission(input);
+  assert(!reordered.accepted);
+  assert(reordered.status == ll::ScanAdmissionStatus::kOutOfOrderStamp);
+  assert(reordered.out_of_order_behind_sec > 0.19 && reordered.out_of_order_behind_sec < 0.21);
+
+  input.scan_stamp_sec = 100.1;
+  const auto newer = ll::decideScanAdmission(input);
+  assert(newer.accepted);
+  assert(!newer.scan_stamp_rewound);
+}
+
+void test_large_rewind_is_admitted_as_a_restarted_clock()
+{
+  auto input = ready_input();
+  input.last_admitted_scan_stamp_sec = 1000.0;
+  input.scan_stamp_sec = 10.0;
+  const auto decision = ll::decideScanAdmission(input);
+  assert(decision.accepted);
+  assert(decision.scan_stamp_rewound);
+  assert(decision.scan_stamp_rewind_sec == 990.0);
+
+  // Exactly at the threshold counts as a rewind.
+  input.last_admitted_scan_stamp_sec = 11.0;
+  const auto at_threshold = ll::decideScanAdmission(input);
+  assert(at_threshold.accepted);
+  assert(at_threshold.scan_stamp_rewound);
+}
+
+void test_restarted_clock_is_not_blocked_by_the_old_initial_pose_stamp()
+{
+  // A bag loop: the reset and the last scan are on the old clock, the new scan
+  // 900 s earlier. Without the rewind rule it would predate the initial pose and
+  // every scan would be dropped until the new clock caught up.
+  auto input = ready_input();
+  input.last_initial_pose_stamp_sec = 950.0;
+  input.last_admitted_scan_stamp_sec = 1000.0;
+  input.scan_stamp_sec = 100.0;
+  const auto decision = ll::decideScanAdmission(input);
+  assert(decision.accepted);
+  assert(decision.scan_stamp_rewound);
+
+  // No scan admitted since the reset: a scan before it is still dropped.
+  input.last_admitted_scan_stamp_sec = std::numeric_limits<double>::quiet_NaN();
+  assert(
+    ll::decideScanAdmission(input).status == ll::ScanAdmissionStatus::kPredatesInitialPose);
+
+  // A small reorder that also predates the reset is an out-of-order drop.
+  input.last_admitted_scan_stamp_sec = 1000.0;
+  input.scan_stamp_sec = 949.5;
+  input.scan_stamp_rewind_reset_sec = 100.0;
+  assert(
+    ll::decideScanAdmission(input).status == ll::ScanAdmissionStatus::kOutOfOrderStamp);
+}
+
+void test_ordering_check_off_or_without_history()
+{
+  auto input = ready_input();
+  input.scan_stamp_sec = 5.0;
+  // No admitted scan yet (NaN default).
+  assert(ll::decideScanAdmission(input).accepted);
+
+  input.last_admitted_scan_stamp_sec = 5.5;
+  input.scan_stamp_rewind_reset_sec = 0.0;
+  const auto off = ll::decideScanAdmission(input);
+  assert(off.accepted);
+  assert(!off.scan_stamp_rewound);
+}
+
+void test_waiting_and_initial_pose_checks_come_before_ordering()
+{
+  auto input = ready_input();
+  input.last_admitted_scan_stamp_sec = 100.0;
+  input.scan_stamp_sec = 99.9;
+  input.initial_pose_received = false;
+  assert(
+    ll::decideScanAdmission(input).status ==
+    ll::ScanAdmissionStatus::kWaitingForMapOrInitialPose);
+}
+
 int main()
 {
   test_shutdown_and_null_scan_do_not_update_time();
@@ -139,5 +231,10 @@ int main()
   test_scan_predating_initial_pose_is_rejected_without_time_update();
   test_scan_at_or_after_initial_pose_stamp_is_accepted();
   test_scan_accepted_when_no_initial_pose_stamp_recorded();
+  test_out_of_order_and_duplicate_scans_are_dropped();
+  test_large_rewind_is_admitted_as_a_restarted_clock();
+  test_ordering_check_off_or_without_history();
+  test_restarted_clock_is_not_blocked_by_the_old_initial_pose_stamp();
+  test_waiting_and_initial_pose_checks_come_before_ordering();
   return 0;
 }

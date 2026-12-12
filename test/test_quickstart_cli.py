@@ -1105,6 +1105,16 @@ class TestQuickstartCli(unittest.TestCase):
         self.assertIn("seed_correction_guard_release_agreement_min_scans: 8", config)
         self.assertIn("seed_correction_guard_release_agreement_rigid: true", config)
 
+    def test_the_odometry_gap_is_passed_on(self):
+        result, _, config, _ = self._settings_run("--odom-tf-prediction")
+        self.assertEqual(result, 0)
+        self.assertIn("seed_correction_guard_odometry_gap_sec: 1.0", config)
+        result, _, config, _ = self._settings_run(
+            "--odom-tf-prediction", "--seed-correction-odometry-gap-sec=2.5"
+        )
+        self.assertEqual(result, 0)
+        self.assertIn("seed_correction_guard_odometry_gap_sec: 2.5", config)
+
     def test_explicit_odometry_settings_without_odometry_are_kept(self):
         # An explicit value is kept; the localizer then ignores the window (it is
         # gated by odometry prediction) and the near-alias rule acts as off.

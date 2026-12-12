@@ -144,6 +144,69 @@ python3 tools/readme_media/initial_pose_from_tum.py \
 
 Ground truth supplies only that initial pose and evaluation; it is not an odometry input. Record `/pcl_pose` and `/alignment_status` before playing the bag. For the 150 m comparison, change only `local_map_radius` in the generated localizer YAML.
 
+## v1.15.0 release verification (2026-12-12)
+
+Two full `outdoor_hard_02b` replays at 1x passed on `release/v1.15.0`: `main` at
+`05b38d2` plus the version bump, which is not compiled in. The release commit adds only
+docs to the tree that was built and replayed.
+
+- **Build:** both this package and `ndt_omp_ros2` were built as in `AGENTS.md`, without
+  a build type, in a release workspace built from scratch. `lidar_localization_node` is
+  a new executable, as the localizer changed since v1.14.0 (the opt-in robust release
+  agreement and the opt-in odometry seed gap, both off here). `ndt_omp_ros2` was at
+  `17ce1e1` on `humble`, as for v1.14.0.
+- **Setup:** ROS 2 Jazzy in one 4-vCPU cloud container on a 2.10 GHz Xeon, the CPU
+  model of v1.14.0's check. RKO-LIO is a new build: the maintained fork at `c92e6f5`
+  (`05af44d`, rko_lio#48, plus a CI change; Release), where v1.6.0 to v1.14.0 used
+  `7e91814`.
+- **The RKO-LIO profile changed, the localizer's did not.** `localizer.yaml` and the QoS
+  file are identical to v1.14.0's; `rko.yaml` adds `samplewise_gyro_prediction: true`
+  and `max_tilt_correction_deg: 1.0` (#380), which `ros2 param get` showed the node
+  declared and set during run 1.
+
+| Metric | Run 1 | Run 2 | Demo acceptance |
+| --- | --- | --- | --- |
+| Position RMSE | 0.243 m | 0.240 m | <= 0.35 m |
+| on / off the map (163.3-259.0 s) | 0.170 / 0.354 m | 0.169 / 0.349 m | — |
+| Diagnostic cloud stamps | 2,209 / 2,209 (100.0%) | 2,209 / 2,209 (100.0%) | >= 97% |
+| Distinct GT-matched pose stamps / expected clouds | 2,201 / 2,209 (99.6%) | 2,201 / 2,209 (99.6%) | >= 95% |
+| Position error p95 | 0.536 m | 0.530 m | — |
+| Maximum output timestamp gap | 0.90 s | 0.90 s | — |
+| Alignment median / p95 | 19 / 47 ms | 17 / 41 ms | — |
+| Localizer CPU, mean / p95 cores | 0.57 / 0.97 | 0.52 / 0.87 | — |
+| Localizer anonymous memory, steady / peak | 208 / 243 MB | 216 / 254 MB | — |
+| Command / RKO / localizer / player exit codes | all 0 | all 0 | successful exit |
+
+RKO dropped 20 frames per run for too few ICP keypoints, as before. Against the v1.14.0
+check:
+
+- **Accuracy:** 0.240-0.243 m overall and 0.169-0.170 m on the map, against 0.242 m and
+  0.170 m in both runs of v1.14.0.
+- **Alignment and CPU:** 17-19 ms at the median and 41-47 ms at p95 with 0.52-0.57
+  cores, against 18 and 45-47 ms with 0.54-0.56 cores, on the same CPU model.
+- **Same-host comparison:** RKO-LIO's build and profile changed, so v1.14.0 (`5373ff8`)
+  was built on this host (same flags, on the same `ndt_omp_ros2` source), given this
+  release's RKO-LIO profile, so that only the localizer executable differed, and
+  replayed twice, interleaved with two more replays of the release build, all on the
+  host of the two release runs:
+
+  | Build, same host | RMSE (on the map) | Alignment median / p95 | CPU, mean cores |
+  | --- | --- | --- | --- |
+  | Pair 1: v1.14.0 / v1.15.0 | 0.247 / 0.247 m (0.170 / 0.170 m) | 18 / 47 vs 18 / 46 ms | 0.57 vs 0.57 |
+  | Pair 2: v1.14.0 / v1.15.0 | 0.241 / 0.251 m (0.170 / 0.171 m) | 19 / 49 vs 20 / 50 ms | 0.60 vs 0.61 |
+
+  With the gyro keys the overall RMSE varies from run to run, 0.240-0.251 m over the six
+  runs of both builds, against 0.242 m in both runs of v1.14.0's check without them; the
+  difference is off the map (0.349-0.370 m), not on it (0.169-0.171 m), and the same for
+  both builds. The release takes the same time as v1.14.0.
+
+Machine-readable summaries and receipts of [run 1](validation/v1.15.0-koide-20261212/run1/summary.json)
+and [run 2](validation/v1.15.0-koide-20261212/run2/summary.json), and the
+[provenance](validation/v1.15.0-koide-20261212/provenance.json) record the result,
+configuration, executable hashes and the same-host comparison.
+[Download the logs, trajectories, resource samples and receipts of both runs](validation/v1.15.0-koide-20261212/evidence.tar.gz).
+Archive SHA-256: `82b0c7dc6c9a3b286b6d15e2e03150cecc4b63e740fc60e4385396ae5434fcf7`. It contains no bag or map files.
+
 ## v1.14.0 release verification (2026-12-01)
 
 Two full `outdoor_hard_02b` replays at 1x passed on `release/v1.14.0`: `main` at

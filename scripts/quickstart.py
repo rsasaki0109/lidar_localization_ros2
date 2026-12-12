@@ -587,6 +587,17 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ),
     )
     tuning.add_argument(
+        "--seed-correction-odometry-gap-sec",
+        type=float,
+        default=0.0,
+        help=advanced(
+            "with odometry prediction, warm the seed guards up again only after "
+            "an odometry seed gap longer than this, so that a stall of the scans "
+            "while the odometry carries on keeps them (0: 1 s; e.g. 2.5; "
+            "docs/benchmark.md)"
+        ),
+    )
+    tuning.add_argument(
         "--map-distance-filter-m",
         type=float,
         default=0.0,
@@ -899,6 +910,13 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
         )
     if args.seed_correction_tilt_deg > 0.0:
         argv.extend(["--seed-correction-tilt-deg", str(args.seed_correction_tilt_deg)])
+    if args.seed_correction_odometry_gap_sec > 0.0:
+        argv.extend(
+            [
+                "--seed-correction-odometry-gap-sec",
+                str(args.seed_correction_odometry_gap_sec),
+            ]
+        )
     return config_tool.build_arg_parser().parse_args(argv)
 
 

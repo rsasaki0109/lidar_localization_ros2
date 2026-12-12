@@ -99,6 +99,7 @@
 #include "lidar_localization/registration_seed_policy.hpp"
 #include "lidar_localization/recovery_supervisor.hpp"
 #include "lidar_localization/recovery_supervisor_state_policy.hpp"
+#include "lidar_localization/runtime_health_monitor.hpp"
 #include "lidar_localization/reinitialization_latch_policy.hpp"
 #include "lidar_localization/reinitialization_request_output_policy.hpp"
 #include "lidar_localization/scan_preprocessing_policy.hpp"
@@ -427,6 +428,10 @@ public:
   // available via TF composition with the (external, e.g. GLIM) live
   // odom -> base_link the whole time -- never updated from a rejected match.
   geometry_msgs::msg::TransformStamped last_good_map_to_odom_;
+  // The same accepted map -> odom as used for the odometry seed, the odom bridge
+  // pose and local re-acquisition. Equal to last_good_map_to_odom_ unless
+  // level_map_to_odom_tf_only_ keeps its roll/pitch (see composeMapToOdomEdges).
+  geometry_msgs::msg::TransformStamped last_good_map_to_odom_anchor_;
   // Local re-acquisition after an odometry-bridged outage (opt-in).
   lidar_localization::LocalReacquisitionParams local_reacquisition_params_;
   std::optional<lidar_localization::OccupancyGridMap> local_reacquisition_map_;
@@ -463,6 +468,16 @@ public:
   // registration_seed_policy.hpp's kOdomTfPrediction. Off by default.
   bool use_odom_tf_prediction_{false};
   bool level_map_to_odom_{false};
+  // With level_map_to_odom_: level only the map -> odom sent to /tf and keep the
+  // registered roll/pitch in the anchor (for a planar odometry). Off by default.
+  bool level_map_to_odom_tf_only_{false};
+  // Opt-in: drop the frozen map -> odom anchor when odom -> base_link jumps (an
+  // external odometry restart), see checkOdomContinuity. Off by default.
+  lidar_localization::OdomDiscontinuityParams odom_discontinuity_params_;
+  std::optional<lidar_localization::OdomContinuitySample> odom_continuity_reference_;
+  // Set when the anchor was dropped: the seed correction guards warm up again at
+  // the next odometry-seeded scan, as after an odometry seed gap.
+  bool odom_discontinuity_warmup_pending_{false};
   // Opt-in output continuity: while a scan is rejected/lost, /pcl_pose (the
   // benchmark's coverage/RMSE source) otherwise goes silent (only accepted
   // matches call publishCurrentPose). When set, publish the odom bridge pose
@@ -489,6 +504,7 @@ public:
   lidar_localization::ErrorFloorCovarianceParams error_floor_covariance_params_;
 
   int ndt_num_threads_;
+  std::string ndt_neighbor_search_method_{"DIRECT7"};
   // With min_inlier_ratio > 0, the score is the inlier ratio on the fitness scale
   // (registration_fitness.hpp).
   double min_inlier_ratio_{0.0};
@@ -534,6 +550,9 @@ public:
 
   double pose_publish_frequency_;
   bool enable_timer_publishing_{false};
+  // With enable_timer_publishing, the pose timer is the only writer of
+  // map -> odom on /tf (see timerOwnsMapToOdomTf).
+  bool map_odom_tf_timer_only_{false};
 
   lidar_localization::ScanTimeRangeStatus latest_scan_time_status_{
     lidar_localization::ScanTimeRangeStatus::kNoTimeField};
@@ -580,6 +599,11 @@ public:
   std::optional<lidar_localization::TimestampedTwist> scan_twist_;
   // Read by the dedicated IMU callback without taking the callback-state lock.
   std::atomic<bool> shutting_down_{false};
+  // True between a successful on_activate and on_deactivate. The scan and
+  // /initialpose subscriptions and the pose timer are created in on_configure,
+  // so they keep firing while the node is inactive; they check this flag so an
+  // inactive node no longer registers scans or broadcasts map -> odom.
+  std::atomic<bool> is_active_{false};
   // The last /reinitialization_requested output.
   lidar_localization::ReinitializationRequestOutputState reinitialization_request_;
   bool enable_reinitialization_request_latch_{true};
@@ -593,6 +617,30 @@ public:
     RecoverySupervisorState::kTracking, "idle", 0.0, 0};
 
   rclcpp::TimerBase::SharedPtr pose_publish_timer_;
+
+  // --- Runtime health watchdog (runtime_health_monitor.hpp) ---
+  // Fed by the callbacks without the state lock; evaluated by health_timer_ in its own
+  // callback group and published on health_diagnostics_topic (default /diagnostics).
+  lidar_localization::RuntimeHealthMonitor health_monitor_;
+  rclcpp::TimerBase::SharedPtr health_timer_;
+  rclcpp::CallbackGroup::SharedPtr health_callback_group_;
+  rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr
+    health_pub_;
+  double health_diagnostics_period_sec_{1.0};
+  std::string health_diagnostics_topic_{"/diagnostics"};
+  lidar_localization::RuntimeHealthParams health_params_;
+  // The level each task last reported, to log its transitions once (timer only).
+  std::vector<lidar_localization::HealthLevel> health_logged_levels_;
+  // Scan stamp ordering (scan_admission_policy.hpp): NaN until a scan is admitted.
+  double last_admitted_scan_stamp_sec_{std::numeric_limits<double>::quiet_NaN()};
+  double scan_stamp_rewind_reset_sec_{1.0};
+
+  void declareHealthParameters();
+  void loadHealthParameters();
+  void startRuntimeHealthMonitor();
+  void stopRuntimeHealthMonitor();
+  void publishRuntimeHealth();
+  static double steadyNowSec();
 
   // --- Per-scan admission and alignment pipeline ---
 
@@ -618,6 +666,9 @@ public:
   SelectedRegistrationSeed selectRegistrationSeed(
     const builtin_interfaces::msg::Time & stamp, double scan_stamp_sec);
   void broadcastTransform(const geometry_msgs::msg::TransformStamped & transform);
+  bool timerOwnsMapToOdomTf() const;
+  // map -> odom from a scan or /initialpose callback: skipped when the timer owns the edge.
+  void broadcastScanPathMapToOdom(const geometry_msgs::msg::TransformStamped & transform);
   void applyMapDistanceFilter(
     lidar_localization::AlignmentAttempt & attempt, bool filter_by_map_distance);
   void initializeDynamicObjectsSubscription();
@@ -802,6 +853,11 @@ public:
     Eigen::Matrix4f & out_pose_matrix,
     bool use_latest_odom_transform = false,
     builtin_interfaces::msg::Time * resolved_stamp = nullptr);
+  // Feeds one odom -> base_link sample to the odometry restart check; returns
+  // false when it dropped the frozen anchor (drop_anchor false only updates the
+  // reference, for a sample about to become the new anchor).
+  bool observeOdomContinuity(
+    const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor = true);
   void publishBridgePoseAsRejectedOutput(const builtin_interfaces::msg::Time & stamp);
   void fillPoseCovariance(double fitness_score);
 

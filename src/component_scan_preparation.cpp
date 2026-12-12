@@ -35,7 +35,10 @@ bool PCLLocalization::admitScanMessage(
       elapsed_since_last_process_sec,
       registration_engine_.consecutiveCropFailures(),
       registration_engine_.cropFailureGuardActive(),
-      prediction_state_.have_last_accepted_pose});
+      prediction_state_.have_last_accepted_pose,
+      100,
+      last_admitted_scan_stamp_sec_,
+      scan_stamp_rewind_reset_sec_});
 
   if (admission.should_warn_null_scan) {
     RCLCPP_WARN(get_logger(), "Received null point cloud message");
@@ -71,9 +74,30 @@ bool PCLLocalization::admitScanMessage(
     }
   }
 
+  if (admission.status == lidar_localization::ScanAdmissionStatus::kOutOfOrderStamp) {
+    health_monitor_.noteScanOutOfOrder(steadyNowSec(), admission.out_of_order_behind_sec);
+    RCLCPP_WARN_THROTTLE(
+      get_logger(), *get_clock(), 2000,
+      "dropping a scan that is not newer than the last processed scan (%.3f s older): "
+      "a duplicate or out-of-order message; two publishers on the cloud topic?",
+      admission.out_of_order_behind_sec);
+  }
+
   if (!admission.accepted) {
     return false;
   }
+
+  if (admission.scan_stamp_rewound) {
+    health_monitor_.noteScanStampRewind(steadyNowSec(), admission.scan_stamp_rewind_sec);
+    // The last reset is stamped on the old clock (see decideScanAdmission).
+    last_initial_pose_stamp_sec_ = -1.0;
+    RCLCPP_ERROR(
+      get_logger(),
+      "scan stamps jumped back %.2f s (a restarted sensor clock or a looped bag); "
+      "processing continues on the new clock, but the pose may be wrong until it is "
+      "set again", admission.scan_stamp_rewind_sec);
+  }
+  last_admitted_scan_stamp_sec_ = current_scan_stamp_sec;
 
   if (scan_stamp_sec) {
     *scan_stamp_sec = current_scan_stamp_sec;

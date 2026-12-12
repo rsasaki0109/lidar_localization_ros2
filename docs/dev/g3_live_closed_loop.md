@@ -596,3 +596,32 @@ With threads back at 1 the regression **passes** under the full new stack
 one reset, `recovery_confirmed`, stable window, `overall_pass=true`). Note the
 HDL kidnap now also genuinely sticks (pre-07-04 passes were exposed to the same
 evaporation race), so this pass is the first fully honest HDL validation.
+
+### Field report: settle-and-fitness verification accepts aliases (#386, 2026-12-12)
+
+A user shared measurements from an outdoor wheeled robot (Jazzy, Nav2, MID-360, a LIO
+front end plus a 2D EKF for `odom -> base_link`, NDT_OMP with odom-TF prediction and
+`map -> odom`) that support finding 5 above from a different data set. This is a
+private field data set, not an open benchmark; the numbers are theirs.
+
+- Relocalization: a separate 3D-BBS search (top 10, 30 s submap, each answer
+  NDT-refined) seeds the localizer through `/initialpose`; a verify step accepts the seed
+  only if the localizer settles within 1.0 m / 10 deg of it with a good quality within
+  20 s.
+- Over 288 fresh starts, that verify step accepted 66 of 124 wrong seeds (30-122 m from
+  the truth) and refused 21 of 134 right ones, all on distance. The pose timer repeats
+  the seed, so the distance check only fails if NDT slides more than 1 m, and the first
+  accepted match reports full quality: "settled with good fitness" means "a match was
+  accepted", not "the pose is right".
+- A second check on the median of the first 2 s (fitness <= 0.30 and inlier ratio at
+  0.5 m >= 0.90) kept all 134 right seeds and left 4 of the 66 wrong ones; clean tracking
+  would be refused 0.8-1.3 % of the time.
+- The 4 left were on the same straight road as the truth, 31-45 m along it. No score,
+  and none of the localizability fields, separated them.
+- In the search, a minimum of 300 scan cells before accepting a far answer removed
+  answers 122 m off that the verify step would have passed.
+
+Takeaway for G2/G3: a fitness or settle check after a reset is necessary but not
+sufficient. Aliases along a straight road or corridor are removed only by an independent
+position check: the post-confirm re-query here (finding 5), or a search restricted around
+a known pose (a dock, the last verified pose) that refuses ties.

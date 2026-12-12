@@ -1,0 +1,335 @@
+#include "lidar_localization/runtime_health_monitor.hpp"
+
+#include <cassert>
+#include <string>
+#include <vector>
+
+namespace ll = lidar_localization;
+
+namespace
+{
+
+ll::HealthReport find(const std::vector<ll::HealthReport> & reports, const std::string & name)
+{
+  for (const auto & report : reports) {
+    if (report.name == name) {
+      return report;
+    }
+  }
+  assert(false && "missing report");
+  return reports.front();
+}
+
+std::string value(const ll::HealthReport & report, const std::string & key)
+{
+  for (const auto & kv : report.values) {
+    if (kv.first == key) {
+      return kv.second;
+    }
+  }
+  return "<missing>";
+}
+
+bool contains(const std::string & text, const std::string & part)
+{
+  return text.find(part) != std::string::npos;
+}
+
+void setup(
+  ll::RuntimeHealthMonitor & monitor,
+  const ll::RuntimeHealthExpectations & expect = {},
+  const ll::RuntimeHealthParams & params = {})
+{
+  monitor.configure(params, expect);
+  monitor.start(0.0);
+}
+
+// A tracking monitor: map, initial pose, 10 Hz scans that are all accepted.
+void feedTracking(ll::RuntimeHealthMonitor & monitor, double from, double to)
+{
+  for (double t = from; t < to; t += 0.1) {
+    monitor.noteCloudReceived(t, 0.05);
+    monitor.noteScanProcessingStarted(t);
+    monitor.noteScanProcessingFinished(t + 0.03);
+    monitor.noteScanAccepted(t + 0.03);
+    monitor.noteAlignmentStatus(t + 0.03, 0, "ok");
+  }
+}
+
+void test_cloud_never_received_is_an_error_after_the_timeout()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  auto reports = monitor.evaluate(0.5);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kOk);
+  assert(contains(find(reports, "cloud input").message, "waiting"));
+
+  reports = monitor.evaluate(3.0);
+  const auto cloud = find(reports, "cloud input");
+  assert(cloud.level == ll::HealthLevel::kError);
+  assert(contains(cloud.message, "no point cloud received"));
+  // Unused inputs are listed but OK.
+  assert(find(reports, "imu input").level == ll::HealthLevel::kOk);
+  assert(find(reports, "imu input").message == "not used");
+  assert(find(reports, "odom tf").message == "not used");
+}
+
+void test_healthy_tracking_is_ok_everywhere_with_rates()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  monitor.evaluate(1.0);
+  feedTracking(monitor, 1.0, 2.0);
+  const auto reports = monitor.evaluate(2.0);
+  for (const auto & report : reports) {
+    assert(report.level == ll::HealthLevel::kOk);
+  }
+  const double rate = std::stod(value(find(reports, "cloud input"), "rate_hz"));
+  assert(rate > 9.0 && rate < 11.0);
+  assert(value(find(reports, "processing"), "max_sec") == "0.030");
+  assert(ll::RuntimeHealthMonitor::worstLevel(reports) == ll::HealthLevel::kOk);
+}
+
+void test_cloud_that_stops_is_an_error_and_recovers()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  auto reports = monitor.evaluate(3.5);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "cloud input").message, "stopped"));
+  // No accepted scan for > 2 s.
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  reports = monitor.evaluate(7.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kError);
+
+  feedTracking(monitor, 7.0, 8.0);
+  reports = monitor.evaluate(8.0);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kOk);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+}
+
+void test_optional_stream_never_received_warns_but_stopped_is_error()
+{
+  ll::RuntimeHealthExpectations expect;
+  expect.imu = true;
+  expect.odom = true;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, expect);
+  auto reports = monitor.evaluate(2.0);
+  // IMU preintegration is on by default and works without an IMU: informational.
+  assert(find(reports, "imu input").level == ll::HealthLevel::kOk);
+  assert(contains(find(reports, "imu input").message, "inactive until it arrives"));
+  // An explicitly enabled odometry input that never arrived is a WARN.
+  assert(find(reports, "odom input").level == ll::HealthLevel::kWarn);
+
+  for (double t = 2.0; t < 3.0; t += 0.005) {
+    monitor.noteImuReceived(t);
+  }
+  reports = monitor.evaluate(3.0);
+  assert(find(reports, "imu input").level == ll::HealthLevel::kOk);
+  reports = monitor.evaluate(4.0);
+  assert(find(reports, "imu input").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "imu input").message, "stopped"));
+}
+
+void test_stuck_callback_is_reported_while_it_runs()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  monitor.noteCloudReceived(0.0, 0.0);
+  monitor.noteScanProcessingStarted(0.0);
+  auto reports = monitor.evaluate(2.0);
+  assert(find(reports, "processing").level == ll::HealthLevel::kOk);
+  assert(value(find(reports, "processing"), "in_progress") == "true");
+  reports = monitor.evaluate(6.0);
+  assert(find(reports, "processing").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "processing").message, "stuck"));
+  monitor.noteScanProcessingFinished(6.5);
+  reports = monitor.evaluate(7.0);
+  assert(find(reports, "processing").level != ll::HealthLevel::kError);
+}
+
+void test_slow_processing_is_an_overload_warning()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  for (double t = 0.0; t < 1.0; t += 0.2) {
+    monitor.noteCloudReceived(t, 0.0);
+    monitor.noteScanProcessingStarted(t);
+    monitor.noteScanProcessingFinished(t + 0.18);
+  }
+  const auto reports = monitor.evaluate(1.0);
+  assert(find(reports, "processing").level == ll::HealthLevel::kWarn);
+  assert(contains(find(reports, "processing").message, "exceeds"));
+}
+
+void test_scan_latency_checks()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  for (double t = 0.0; t < 1.0; t += 0.1) {
+    monitor.noteCloudReceived(t, 1.7e9);  // wall clock vs bag stamps
+  }
+  auto reports = monitor.evaluate(1.0);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kWarn);
+  assert(contains(find(reports, "cloud input").message, "use_sim_time"));
+
+  for (double t = 1.0; t < 2.0; t += 0.1) {
+    monitor.noteCloudReceived(t, -3.0);
+  }
+  reports = monitor.evaluate(2.0);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kWarn);
+  assert(contains(find(reports, "cloud input").message, "ahead"));
+
+  ll::RuntimeHealthParams off;
+  off.max_scan_latency_sec = 0.0;
+  ll::RuntimeHealthMonitor unchecked;
+  setup(unchecked, {}, off);
+  unchecked.noteCloudReceived(0.1, 100.0);
+  reports = unchecked.evaluate(0.5);
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kOk);
+}
+
+void test_clock_and_scan_rewinds_are_held_then_clear()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  assert(monitor.noteRosTime(0.0, 100.0) == 0.0);
+  assert(monitor.noteRosTime(1.0, 101.0) == 0.0);
+  const double rewind = monitor.noteRosTime(2.0, 5.0);
+  assert(rewind > 95.9 && rewind < 96.1);
+  auto reports = monitor.evaluate(3.0);
+  assert(find(reports, "time").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "time").message, "ROS clock jumped back"));
+  reports = monitor.evaluate(13.0);
+  assert(find(reports, "time").level == ll::HealthLevel::kOk);
+  assert(value(find(reports, "time"), "clock_rewind_count") == "1");
+
+  monitor.noteScanStampRewind(14.0, 30.0);
+  reports = monitor.evaluate(15.0);
+  assert(find(reports, "time").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "time").message, "scan stamps jumped back"));
+
+  monitor.noteScanOutOfOrder(30.0, 0.1);
+  reports = monitor.evaluate(31.0);
+  assert(find(reports, "time").level == ll::HealthLevel::kWarn);
+  assert(value(find(reports, "time"), "out_of_order_scan_count") == "1");
+}
+
+void test_localization_summary_states()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  auto reports = monitor.evaluate(0.5);
+  assert(find(reports, "localization").message == "waiting for the map");
+  reports = monitor.evaluate(2.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kError);
+
+  monitor.setMapLoaded(true);
+  reports = monitor.evaluate(2.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  assert(contains(find(reports, "localization").message, "initial pose"));
+
+  monitor.noteInitialPose(3.0);
+  monitor.noteCloudReceived(3.05, 0.0);
+  monitor.noteScanAccepted(3.1);
+  monitor.noteAlignmentStatus(3.2, 1, "rejected: score above threshold");
+  reports = monitor.evaluate(3.3);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  assert(contains(find(reports, "localization").message, "alignment: rejected"));
+
+  monitor.clearInitialPose();
+  reports = monitor.evaluate(3.4);
+  assert(contains(find(reports, "localization").message, "initial pose"));
+}
+
+void test_localization_waits_for_the_first_scan()
+{
+  // Initial pose at activation, LiDAR starting 30 s later: not lost.
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  auto reports = monitor.evaluate(30.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  assert(find(reports, "localization").message == "waiting for the first scan");
+  assert(find(reports, "cloud input").level == ll::HealthLevel::kError);
+
+  monitor.noteCloudReceived(30.0, 0.0);
+  reports = monitor.evaluate(30.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  // Scans arrive but none is accepted: counted from the first scan.
+  reports = monitor.evaluate(32.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+}
+
+void test_odom_tf_seeding()
+{
+  ll::RuntimeHealthExpectations expect;
+  expect.odom_tf = true;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, expect);
+  auto reports = monitor.evaluate(1.0);
+  assert(find(reports, "odom tf").message == "no scan to seed");
+
+  monitor.noteOdomTfSeedAttempt(false);
+  reports = monitor.evaluate(2.0);
+  assert(find(reports, "odom tf").level == ll::HealthLevel::kWarn);
+
+  monitor.noteOdomTfSeedAttempt(true);
+  monitor.noteOdomTfSeedAttempt(true);
+  reports = monitor.evaluate(3.0);
+  assert(find(reports, "odom tf").level == ll::HealthLevel::kOk);
+
+  monitor.noteOdomTfSeedAttempt(true);
+  monitor.noteOdomTfSeedAttempt(false);
+  reports = monitor.evaluate(4.0);
+  assert(find(reports, "odom tf").level == ll::HealthLevel::kWarn);
+
+  monitor.noteOdomTfSeedAttempt(false);
+  reports = monitor.evaluate(5.0);
+  assert(find(reports, "odom tf").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "odom tf").message, "stopped"));
+}
+
+void test_start_clears_counters_but_keeps_configuration()
+{
+  ll::RuntimeHealthExpectations expect;
+  expect.imu = true;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, expect);
+  monitor.noteCloudReceived(0.1, 0.0);
+  monitor.noteScanOutOfOrder(0.2, 0.1);
+  monitor.start(10.0);
+  const auto reports = monitor.evaluate(10.5);
+  assert(value(find(reports, "cloud input"), "received_count") == "0");
+  assert(value(find(reports, "time"), "out_of_order_scan_count") == "0");
+  assert(value(find(reports, "imu input"), "expected") == "true");
+}
+
+}  // namespace
+
+int main()
+{
+  test_cloud_never_received_is_an_error_after_the_timeout();
+  test_healthy_tracking_is_ok_everywhere_with_rates();
+  test_cloud_that_stops_is_an_error_and_recovers();
+  test_optional_stream_never_received_warns_but_stopped_is_error();
+  test_stuck_callback_is_reported_while_it_runs();
+  test_slow_processing_is_an_overload_warning();
+  test_scan_latency_checks();
+  test_clock_and_scan_rewinds_are_held_then_clear();
+  test_localization_summary_states();
+  test_localization_waits_for_the_first_scan();
+  test_odom_tf_seeding();
+  test_start_clears_counters_but_keeps_configuration();
+  return 0;
+}

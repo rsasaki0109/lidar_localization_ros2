@@ -1,0 +1,149 @@
+{
+ "date": "2026-12-12",
+ "localizer_source_commit": "05b38d2",
+ "localizer_source_note": "release/v1.15.0: main at 05b38d2 plus the version bump in package.xml and CMakeLists.txt (the version is not compiled in), built and replayed from the working tree before the release commit, which adds only docs and this evidence to that tree",
+ "localizer_build": "colcon build --symlink-install --packages-up-to lidar_localization_ros2, no CMAKE_BUILD_TYPE (as in AGENTS.md), BUILD_TESTING=OFF, in a release workspace built from scratch; lidar_localization_node is relinked, as the localizer source changed since v1.14.0 (the opt-in robust release agreement and the opt-in odometry seed gap of the seed correction guards, both off here); ndt_omp_ros2 also without a build type (it defaults to Release)",
+ "localizer_sha256": "d0bb5be796fba3a866542682923a3cfe4168c5afd1dccd86c54ec3e5810398d6",
+ "localizer_library_check": "AMENT_PREFIX_PATH held only the release workspace and /opt/ros/jazzy (ros2 pkg prefix lidar_localization_ros2: the release workspace); LD_LIBRARY_PATH also held the RKO-LIO workspace's lib, for its component library; ldd resolved liblidar_localization_component.so to the release workspace; ndt_omp is linked statically",
+ "ndt_omp_source_commit": "17ce1e19831447a1f5bc5a68a4522fa8087f8933",
+ "ndt_omp_source_note": "humble at 17ce1e1, the same commit as for v1.11.0 to v1.14.0",
+ "rko_source": "https://github.com/rsasaki0109/rko_lio",
+ "rko_source_commit": "c92e6f5c3756a3b55f6ca2f761d5ba6c08163b44",
+ "rko_source_note": "the maintained fork at c92e6f5, which differs from 05af44d (rko_lio#48, samplewise_gyro_prediction) only in CI; v1.6.0 to v1.14.0 were checked with 7e91814. The profile's samplewise_gyro_prediction and max_tilt_correction_deg (#380) were confirmed declared and set with ros2 param get during run 1",
+ "rko_pinned_by": "lidar_slam_ros2 739882e (#733) pins 05af44d (Thirdparty/rko_lio)",
+ "rko_version": "0.3.2",
+ "rko_build": "Release",
+ "rko_sha256": "f3398acd3fba9f7ec24df7b8c0bf82b45bdb082c3633ad0962c590b5197e2f87",
+ "rko_component_sha256": "c1334bbe2e0264cc8bba11cdc46519ecf48659706e289cc10c87458cea4f8dcd",
+ "profile": "tools/readme_media/koide_outdoor_hard_02b_online.yaml: NDT_OMP, 75 m local map built in the background, 60 m scan range, gyro-only imu_pose_history deskew, min_inlier_ratio 0.8 (unchanged since v1.13.0); RKO-LIO: koide_outdoor_hard_02b_online_rko.yaml with samplewise_gyro_prediction true and max_tilt_correction_deg 1.0 (new in #380)",
+ "ros_distro": "jazzy",
+ "architecture": "x86_64",
+ "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz",
+ "cpu_count": 4,
+ "command": "ros2 run lidar_localization_ros2 run_koide_public_bag.py --data-dir /home/user/koide-data --output <scratch>/v1150_N --ros-domain-id 77 --rko-executable /home/user/rko_ws/install/rko_lio/lib/rko_lio/online_node (page cache warmed by reading the bag and map first; the IMU-unit check of #379 passed)",
+ "command_exit_code": 0,
+ "repeat_count": 2,
+ "rko_insufficient_icp_keypoint_drops": [
+  20,
+  20
+ ],
+ "alignment_ms": {
+  "median": [
+   19,
+   17
+  ],
+  "p95": [
+   47,
+   41
+  ]
+ },
+ "same_host_comparison": {
+  "note": "The release runs scored 0.243 and 0.240 m where v1.14.0's check scored 0.242 m in both, and took 19 / 47 and 17 / 41 ms. The RKO-LIO build and profile changed, so v1.14.0 (5373ff8) was built on this host in a scratch workspace with the same flags and the same ndt_omp_ros2 source (localizer sha256 a4ba7c7dcb02c529d4c112657b759bd66c020ba3e31d9aa569640a1ef8e55f82), given this release's RKO-LIO profile (koide_outdoor_hard_02b_online.yaml is unchanged since v1.14.0, so localizer.yaml, rko.yaml and points-qos.yaml were byte-identical between the builds) and replayed twice, interleaved with two more replays of the release build (v1.14.0, v1.15.0, v1.14.0, v1.15.0), all on the host of the two release runs. The extra runs are not in evidence.tar.gz.",
+  "v1.14.0": {
+   "rmse_m": [
+    0.247,
+    0.241
+   ],
+   "rmse_on_map_m": [
+    0.17,
+    0.17
+   ],
+   "diagnostic_coverage": [
+    1.0,
+    1.0
+   ],
+   "alignment_ms": {
+    "median": [
+     18,
+     19
+    ],
+    "p95": [
+     47,
+     49
+    ]
+   },
+   "cpu_cores_mean": [
+    0.57,
+    0.6
+   ],
+   "anon_rss_mb_steady": [
+    209.7,
+    222.2
+   ]
+  },
+  "v1.15.0": {
+   "rmse_m": [
+    0.247,
+    0.251
+   ],
+   "rmse_on_map_m": [
+    0.17,
+    0.171
+   ],
+   "diagnostic_coverage": [
+    1.0,
+    1.0
+   ],
+   "alignment_ms": {
+    "median": [
+     18,
+     20
+    ],
+    "p95": [
+     46,
+     50
+    ]
+   },
+   "cpu_cores_mean": [
+    0.571,
+    0.614
+   ],
+   "anon_rss_mb_steady": [
+    214.4,
+    221.5
+   ]
+  }
+ },
+ "previous_release": {
+  "version": "v1.14.0",
+  "evidence": "docs/validation/v1.14.0-koide-20261201",
+  "rmse_m": [
+   0.242,
+   0.242
+  ],
+  "rmse_on_map_m": [
+   0.17,
+   0.17
+  ],
+  "diagnostic_coverage": [
+   1.0,
+   1.0
+  ],
+  "alignment_ms": {
+   "median": [
+    18,
+    18
+   ],
+   "p95": [
+    47,
+    45
+   ]
+  },
+  "cpu_cores_mean": [
+   0.56,
+   0.544
+  ],
+  "note": "the same localizer profile, QoS configuration, ndt_omp_ros2 commit, container type and CPU model; a different localizer executable (the source changed), RKO-LIO build (7e91814 then, c92e6f5 now) and RKO-LIO profile (no gyro keys then)",
+  "cpu_model": "Intel(R) Xeon(R) Processor @ 2.10GHz"
+ },
+ "boreas": {
+  "run": false,
+  "note": "not re-run: the Boreas fixture (boreas-2021-09-02-11-42) is not on the release-check machine; v1.14.0's check scored 0.132 m, 0.127 m with preintegration",
+  "previous_release_rmse_m": [
+   0.132,
+   0.127
+  ]
+ },
+ "hardware_validation": false,
+ "notes": "Full public sequence at 1x, one cloud container, ROS 2 Jazzy, 4 vCPUs. localizer.yaml and points-qos.yaml are byte-identical to v1.14.0's; rko.yaml differs by the two gyro keys of #380, and the receipts differ in the localizer, RKO-LIO and rko.yaml hashes. With the gyro keys the overall RMSE varies from run to run (0.240-0.251 m over the six runs of both builds, 0.169-0.171 m on the map), where v1.14.0's two runs gave 0.242 m; the spread is the same for both builds. The release check runs the localizer with the Koide profile, not quickstart, so the opt-in features (search_nice, the robust release agreement, the odometry seed gap) are not exercised; the reinitialization supervisor does not run."
+}

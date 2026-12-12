@@ -360,6 +360,7 @@ void PCLLocalization::publishAlignmentDiagnosticStatus(
   const builtin_interfaces::msg::Time & stamp,
   const diagnostic_msgs::msg::DiagnosticStatus & status)
 {
+  health_monitor_.noteAlignmentStatus(steadyNowSec(), status.level, status.message);
   status_pub_->publish(makeAlignmentDiagnosticArray(stamp, status));
 }
 

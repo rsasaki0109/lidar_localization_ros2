@@ -27,6 +27,9 @@ table adds where to look next.
 | `No scan has matched the map ...; the pose follows odometry only` | Odometry only: check pose (orange) | as below, while an external `odom ->` TF still arrives (gap <= 2 s) | the pose may still be right; compare the scan with the map in RViz and set the pose only if it is off |
 | `Tracking lost` | Lost: set 2D Pose Estimate (red) | `stale_prediction`, `reinitialization_requested`, or no accepted scan for 5 s (also while the scans are empty), without live odometry | wait for automatic recovery when global search is on, else set the pose |
 | `No scan processed for N s` | No scans arriving (red) | no `/alignment_status` | `ros2 topic hz <cloud_topic>`; with `use_sim_time`, check that `/clock` runs (`ros2 bag play --clock`) |
+| `imu input: ...` / `odom input: ...` / `twist input: ...` / `odom tf: ...` | unchanged | the watchdog on `/diagnostics` | the input stopped or never arrived: driver, topic remap, `odom -> base` TF; [runtime health watchdog](runtime.md#runtime-health-watchdog-diagnostics) |
+| `processing: a scan callback has been running for N s` | unchanged | the watchdog on `/diagnostics` | a stuck or extremely slow callback: CPU load, map size; restart the localizer if it does not end |
+| `time: the ROS clock jumped back` / `scan stamps jumped back` | unchanged | the watchdog on `/diagnostics` | a restarted or looped bag or a rebooted sensor: check the pose and set it again if wrong |
 
 While the startup search runs, its own lines (`Searching the map for the robot ...`)
 are printed by `startup_initialization` instead; see
@@ -86,6 +89,13 @@ ros2 run tf2_ros tf2_echo map base_link
 
 If `/pcl_pose` never updates, inspect `/alignment_status` next.
 
+`/alignment_status` stays silent while no scan is processed; the runtime health
+watchdog says which input is missing or whether a callback is stuck:
+
+```bash
+ros2 topic echo /diagnostics --once   # or: ros2 run rqt_robot_monitor rqt_robot_monitor
+```
+
 For a combined input, TF and output check:
 
 ```bash
@@ -97,6 +107,17 @@ Missing inputs, TF and pose output include `check:` commands using your configur
 topics and frames. Run the command under the relevant failure first. Diagnostic
 `echo --once` waits for a message; use Ctrl-C if none arrives. The MID-360 checker
 uses the same report format. Commands are suggestions and are not run automatically.
+
+The checker also reads the localizer's runtime watchdog on `/diagnostics`
+(`--health-topic`; empty to skip). Its tasks that are OK make one line
+(`[OK] runtime health OK: cloud input, imu input, ...`); a WARN task is a WARN with a
+hint, an ERROR or STALE task fails the check (`[FAIL] health [lidar_localization: cloud
+input] ERROR: point cloud stopped: none for 7.1 s`), and a task that went bad and came
+back during the check is a WARN naming what happened. This catches what
+`/alignment_status` cannot: it is published per scan, so after the LiDAR stops it still
+shows its last `ok`. No watchdog status is a WARN (the node is inactive, has
+`health_diagnostics_period_sec: 0`, or predates the watchdog); `--require-health` makes
+it a failure. Other publishers' statuses on `/diagnostics` are ignored.
 
 ## Reading `/alignment_status`
 
@@ -586,6 +607,9 @@ What to take from it:
   scans at `pose_publish_frequency`. It costs little (0.6 ms/scan), but without
   odometry it extrapolates the pose, and a fast vehicle's error rises with it. Leave it
   off when odometry carries the pose between scans, as in the preset.
+  If you keep it on with `enable_map_odom_tf` (Nav2 wants `map -> odom` at a steady
+  rate), set `map_odom_tf_timer_only: true` so the timer is the edge's only writer
+  ([frame_contract.md](frame_contract.md#mode-b-map---odom-with-external-odom---base_link)).
 - **Check the IMU unit** (`imu_accel_scale`) before judging any of this:
   `livox_ros_driver2` publishes the acceleration in g (`9.80665`), most other drivers
   in m/s^2 (`1.0`). A wrong value costs more than any knob saves
@@ -660,6 +684,13 @@ looks good; previous-delta prediction then extrapolates the jump.
   crowd disarmed the guards, and the dragged alignments after it (0.4-2.7 m each) kept
   them disarmed until the track was lost
   ([benchmark.md](benchmark.md#re-measured-with-the-quickstart-defaults-of-2026-11-29)).
+  If the scans themselves stall for 1-2 s while a lidar-inertial odometry carries on
+  (a handheld sensor swung fast among people, an overloaded machine) and the log shows
+  such restarts followed by large accepted corrections, the opt-in
+  `seed_correction_guard_odometry_gap_sec` (default 1; quickstart
+  `--seed-correction-odometry-gap-sec 2.5`) raises both limits: the guards hold through
+  shorter gaps, and an odometry that jumps within one is corrected only at their release
+  ([benchmark.md](benchmark.md#crowd-losses-in-the-swing-the-guards-warmup-after-a-stall-2026-12-12)).
 - with external odometry, also enable `enable_seed_correction_window_guard` (quickstart:
   `--seed-correction-window-sec 2`) when the slide happens over several scans, each one
   within the guard: it rejects a scan when the corrections accepted within
@@ -685,6 +716,15 @@ looks good; previous-delta prediction then extrapolates the jump.
   [benchmark.md](benchmark.md#a-robust-release-agreement-2026-12-10)). A hold whose
   scans also fit badly (fitness over the threshold) is a lost track, not a
   disagreement: no agreement rule releases it.
+- with a sparse scan (a LIO front end's voxel-thinned cloud) and `NDT_OMP`, try
+  `ndt_neighbor_search_method: KDTREE` before the guards. The default `DIRECT7` scores a
+  point only against its own voxel and the 6 next to it, so with few points per voxel
+  the walls barely pull and the pose can drift along the corridor; `KDTREE` searches all
+  voxel centroids within the resolution. In one replay of a sparse cloud `DIRECT7` slid to
+  51.7 m of error and `KDTREE` stayed under 0.6 m, at an alignment p50 of 6 ms.
+  `KDTREE` gives the same result on one thread or several (test `ndt_neighbor_search`).
+  `DIRECT1` (own voxel only) is the cheapest but needs a close seed: from 0.3 m off it
+  ended 1 m away in that test.
 - in a long corridor or a tunnel, where the walls pin nothing along it and the pose
   slides along it in small steps every guard lets through, set
   `enable_degeneracy_remapping` (NDT_OMP only, default off): when the Hessian is weakest
@@ -801,6 +841,42 @@ deterministic replay):
 Leave it off when the odometry's own roll/pitch drifts. With the older outdoor RKO-LIO
 settings, which have no gravity alignment, it raised `outdoor_hard_02b` from 0.37 m to
 1.46 m.
+
+With a planar odometry (a 2D EKF on wheels and IMU yaw, roll = pitch = 0 in
+`odom -> base_link`), the levelled `map -> odom` seeds every scan level, even on a ramp.
+A user reported seed pitch errors of 6-11 deg on ramps and twice the alignment time
+there (#385). Set `level_map_to_odom_tf_only: true` together with `level_map_to_odom:
+true`: only the `map -> odom` sent to `/tf` is levelled; the anchor used for the odometry
+seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
+registered roll/pitch. Without `level_map_to_odom` it has no effect. For such an odometry
+also leave `seed_correction_guard_tilt_deg` at 0 (see `seed_correction_tilt_guard_rejected`).
+
+### The pose stays wrong after the odometry front end restarted
+
+With `enable_map_odom_tf` and odometry seeding, `map -> base_link` is the frozen
+accepted `map -> odom` times the live `odom -> base_link`. When the front end restarts
+(a LIO node crash and respawn), `odom -> base_link` starts again near identity at a new
+origin, so the bridged pose is where the robot was when the front end last started. NDT
+cannot converge from a seed metres away, the anchor is never replaced, and the wrong
+pose persists with fresh stamps (#384).
+`seed_correction_guard_odometry_jump_release_m` does not cover this: it releases a
+correction once a registration finds it.
+
+Set `odom_discontinuity_min_jump_m` (default 0, off; 0.5 is a reasonable value). When
+`odom -> base_link` moves by more than that between two samples, faster than
+`odom_discontinuity_max_speed_mps` (default 3.0) can explain, the node logs
+
+```text
+odom -> base_link jumped by 41.98 m in 2.00 s (...): the odometry restarted? Dropping the
+frozen map -> odom anchor; the next registration re-anchors
+```
+
+and drops the frozen anchor: `odom_bridge_pose` and the bridged `/pcl_pose` stop instead
+of reporting a confident wrong pose, and the next scan is seeded from the previous
+accepted pose (plus the previous delta or twist, as configured) instead of the odometry.
+The next accepted registration re-anchors, and the seed correction guards warm up again.
+A restart that leaves the robot within `max_speed_mps` x the restart time of the old
+origin is not detected; raise `max_speed_mps` only as far as the platform cannot move.
 
 ### Pose jumps while the sensor is covered
 
