@@ -27,6 +27,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("level_map_to_odom_tf_only", false);
   declare_parameter("odom_discontinuity_min_jump_m", 0.0);
   declare_parameter("odom_discontinuity_max_speed_mps", 3.0);
+  declare_parameter("map_odom_tf_timer_only", false);
   declare_parameter("publish_bridge_pose_when_lost", false);
   // Switches of removed features, declared so that on_configure() can refuse them.
   for (const auto & removed : lidar_localization::kRemovedSwitches) {

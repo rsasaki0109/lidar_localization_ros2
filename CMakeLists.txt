@@ -812,6 +812,12 @@ if(BUILD_TESTING)
   add_test(NAME deactivated_node_quiet COMMAND test_deactivated_node_quiet)
   set_tests_properties(deactivated_node_quiet PROPERTIES TIMEOUT 30)
 
+  add_executable(test_map_odom_tf_timer_only test/test_map_odom_tf_timer_only.cpp)
+  target_link_libraries(test_map_odom_tf_timer_only
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME map_odom_tf_timer_only COMMAND test_map_odom_tf_timer_only)
+  set_tests_properties(map_odom_tf_timer_only PROPERTIES TIMEOUT 60)
+
   add_executable(test_localization_followup_integration test/test_localization_followup_integration.cpp)
   target_link_libraries(test_localization_followup_integration
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})

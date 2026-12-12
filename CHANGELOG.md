@@ -39,6 +39,14 @@
   unknown name fails `configure()` like an unknown `registration_method`. New test
   `ndt_neighbor_search`.
 
+- New opt-in `map_odom_tf_timer_only` (default false): with `enable_timer_publishing`
+  and `enable_map_odom_tf`, the pose timer is the only writer of `map -> odom` on
+  `/tf` and re-stamps the last accepted edge, as the odom-bridge mode already does. By
+  default the timer composes the last scan's pose with odom at `now()`, which undoes
+  the motion since that scan (`map -> base_link` stands still between scans), and scan
+  callbacks write the same edge with the scan stamp, so its stamps can run backwards.
+  New test `map_odom_tf_timer_only`.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config
