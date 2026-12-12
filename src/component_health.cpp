@@ -150,7 +150,7 @@ void PCLLocalization::publishRuntimeHealth()
     status.level = static_cast<uint8_t>(report.level);
     status.name = prefix + report.name;
     status.message = report.message;
-    status.hardware_id = get_fully_qualified_name();
+    status.hardware_id = get_node_base_interface()->get_fully_qualified_name();
     for (const auto & [key, value] : report.values) {
       diagnostic_msgs::msg::KeyValue kv;
       kv.key = key;
