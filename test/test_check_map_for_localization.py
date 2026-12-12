@@ -103,6 +103,26 @@ class TestJudging(unittest.TestCase):
         self.assertEqual(row["status"], "FAIL")
         self.assertIn("no_return_forward+backward+left+right", row["reasons"])
 
+    def test_guesses_come_back_to_the_best_fit(self):
+        # The alignment from the pose stopped 0.3 m short of the minimum every guess
+        # reached with a better fit: the guesses came back, the offset still counts.
+        sample = sample_at()
+        short = sample["pose"].copy()
+        short[0, 3] += 0.3
+        settled = sample["pose"].copy()
+        settled[0, 3] += 0.05
+        perturbed = {name: result(settled, fitness=0.02) for name in check.PERTURBATIONS}
+        row = check.judge_sample(sample, result(short), perturbed, check.Thresholds())
+        self.assertEqual(row["status"], "WARN")
+        self.assertEqual(row["reasons"], "pose_offset")
+        self.assertEqual(row["return_share"], 1.0)
+        # Guesses that land elsewhere with a worse fit still do not come back.
+        perturbed = {name: result(settled, fitness=0.2) for name in check.PERTURBATIONS}
+        row = check.judge_sample(sample, result(short), perturbed, check.Thresholds())
+        self.assertEqual(row["return_anchor"], "ref")
+        self.assertEqual(row["return_share"], 0.0)
+        self.assertEqual(row["status"], "FAIL")
+
     def test_scan_off_map_and_score(self):
         sample = sample_at()
         thresholds = check.Thresholds(score_threshold=1.0)

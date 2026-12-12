@@ -103,6 +103,65 @@ that as `--trajectory`, or give any trajectory of it in the map frame. Then
 `scan_off_map` shows what changed since mapping, and a FAIL is a place the localizer
 would lose.
 
+## Check a map store update
+
+lidar_slam keeps a long-term map in a store: each session that comes back to the place
+is anchored to the stored map and added to it, and `store assess` tells whether it
+should update the map (`keep`, `update`, `remap`, `inspect`). `check_map_update.py`
+asks the localizer's side of that question for an update: it runs this check on the
+map as it was before the session and on the map with it, along the session's route
+with its own scans, and compares them place by place.
+
+```bash
+python -m lidarslam live mapping_bag --store STORE --out run --assess-update ...
+ros2 run lidar_localization_ros2 check_map_update.py \
+  --store STORE --run run --bag mapping_bag --topic /points_raw \
+  --params param/localization.yaml --sensor-pose 0 0 0.2 0 0 0 1 \
+  --out update_check
+```
+
+`run` holds the assessment (`update_assessment/summary.json`) and the session's
+trajectory in the store frame as it was committed, after the store's height fits
+(`trajectory_committed.tum`). The two maps are exported with `python -m lidarslam store
+export STORE --before ID` (`--lidarslam-python` names the Python that has lidarslam),
+or given with `--map-before` and `--map-after`. The verdict:
+
+| Verdict | When | Exit |
+| --- | --- | --- |
+| `keep` | The assessment says the session changes nothing the map needs; nothing is checked | 0 |
+| `reject` | The assessment says `inspect`; or, on the map before it, the session is off (by more than 0.5 m or 3 deg) at half the places where that map holds its scans; or a place that did not fail before fails with the session | 1 (`--rollback-on-reject` takes the session off the store) |
+| `review` | Places got worse, none to FAIL; or the session is off the map before it at a fifth of those places | 0 (1 with `--strict`) |
+| `adopt` | Otherwise | 0 |
+
+Places are compared on how the map holds the scan: a place that only gains
+`unconstrained_*` warnings (how its surfaces pin the pose) is listed, not counted; the
+new session's ground under a scan lowers the share of it that pins the pose
+horizontally.
+
+Why the map before the session: the map with it holds the session's scans along the
+session's trajectory wherever the session was placed, since they are its own. The
+map before it does not: a session placed or drifted metres off sits off it.
+
+On six NCLT pairs from lidar_slam's store benchmark (an update session 1 day to 10
+months after the stored one; `--every-m 5`, the node's default NDT parameters, scans
+not deskewed):
+
+| Pair | Places | FAIL before → with the session | Off the map before it | Verdict | Update's horizontal error against ground truth (median) |
+| --- | --- | --- | --- | --- | --- |
+| 2012-02-18 → 06-15 | 129 | 11 → 0 | 0% | `adopt` | 0.28 m |
+| 2012-01-15 → 06-15 | 105 | 28 → 0 | 0% | `review` (one place now WARN) | 0.29 m |
+| 2012-05-11 → 05-26 | 131 | 2 → 0 | 2% | `review` (three places now WARN) | 0.59 m |
+| 2012-11-16 → 11-17 | 79 | 32 → 2 | 27% | `review` | 0.55 m |
+| 2012-01-15 → 11-16 | 155 | 90 → 3 | 35% | `review` | 1.13 m |
+| 2012-11-04 → 11-16 | 128 | 80 → 2 | 54% | `reject` | 1.62 m |
+
+The same six sessions moved by 1 m and 3 deg after they were committed are all `inspect`
+for `store assess`, and off the map before them at 97-100% of the places. The two
+sessions with a horizontal error over a metre were `update` for `store assess`; on the
+map with them every place but two or three passes or warns. The ground truth error
+includes that of the stored session (0.3-0.5 m). The thresholds (a fifth, a half) are
+set on these six pairs.
+
 ## Limits
 
 - Scans are not deskewed: give a bag whose clouds are deskewed (lidar_slam's backend

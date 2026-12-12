@@ -307,6 +307,7 @@ set(LIDAR_LOCALIZATION_CONFIG_SCRIPTS
 set(LIDAR_LOCALIZATION_DATA_SCRIPTS
   scripts/augment_pointcloud_intensity.py
   scripts/check_map_for_localization.py
+  scripts/check_map_update.py
   scripts/run_koide_public_bag.py
   scripts/tum_trajectory_to_pose_reference_csv.py
   scripts/tum_trajectory_to_pose_reference_csv_for_rosbag2.py)
@@ -853,6 +854,10 @@ if(BUILD_TESTING)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_check_map_for_localization.py)
   set_tests_properties(check_map_for_localization PROPERTIES TIMEOUT 300
     ENVIRONMENT "LIDARLOC_ALIGN_BATCH=$<TARGET_FILE:lidarloc_align_batch>")
+  # Comparing the map check before and after a lidar_slam store update.
+  add_test(NAME check_map_update
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_check_map_update.py)
+  set_tests_properties(check_map_update PROPERTIES TIMEOUT 60)
 
   add_executable(test_local_map_async_rebuild test/test_local_map_async_rebuild.cpp)
   target_link_libraries(test_local_map_async_rebuild lidar_localization_core)

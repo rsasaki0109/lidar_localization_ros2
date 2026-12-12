@@ -65,6 +65,7 @@ class Thresholds:
         self.return_m = 0.2
         self.return_deg = 1.0
         self.fail_return_share = 0.5
+        self.better_fit_ratio = 0.8
         self.min_horizontal_constraint = 0.02
         self.score_threshold = None
         self.min_source_points = 200
@@ -321,6 +322,21 @@ def judge_sample(
             flag("WARN", "unconstrained_horizontal")
         elif row["pin_weak"] < thresholds.min_horizontal_constraint:
             flag("WARN", f"unconstrained_{row['pin_weak_direction']}")
+    # The guesses come back to where the registration settles: the alignment from
+    # the pose, unless it stopped short of a minimum a guess reached with a clearly
+    # better fit (fitness under better_fit_ratio of it); then the best such guess.
+    anchor, row["return_anchor"] = reference, "ref"
+    for name in PERTURBATIONS:
+        result = perturbed.get(name)
+        if (
+            aligned
+            and result is not None
+            and result["ok"]
+            and result["converged"]
+            and result["fitness"] < thresholds.better_fit_ratio * reference["fitness"]
+            and result["fitness"] < anchor["fitness"]
+        ):
+            anchor, row["return_anchor"] = result, name
     failed = []
     for name in PERTURBATIONS:
         result = perturbed.get(name)
@@ -333,7 +349,7 @@ def judge_sample(
             and all(
                 a <= b
                 for a, b in zip(
-                    pose_difference(reference["pose"], result["pose"]),
+                    pose_difference(anchor["pose"], result["pose"]),
                     (thresholds.return_m, thresholds.return_deg),
                 )
             )

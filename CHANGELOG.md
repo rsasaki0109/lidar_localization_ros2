@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- New `check_map_update.py` checks an update of a lidar_slam map store for localization
+  (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
+  the map check on the map before the session and with it, along the session's route
+  with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
+  does). A session off the map before it at half the places where that map holds its
+  scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
+  that `store assess` had passed, and flagged the one 1.1 m off for review.
+- `check_map_for_localization.py`: the guesses off the pose come back to the alignment
+  with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
+  from the pose stopped short of it, instead of failing them all.
 - New `check_map_for_localization.py` checks whether a point cloud map, such as one a
   SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
   metres it aligns a scan to the map with the node's registration, from the
