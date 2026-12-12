@@ -108,6 +108,17 @@ topics and frames. Run the command under the relevant failure first. Diagnostic
 `echo --once` waits for a message; use Ctrl-C if none arrives. The MID-360 checker
 uses the same report format. Commands are suggestions and are not run automatically.
 
+The checker also reads the localizer's runtime watchdog on `/diagnostics`
+(`--health-topic`; empty to skip). Its tasks that are OK make one line
+(`[OK] runtime health OK: cloud input, imu input, ...`); a WARN task is a WARN with a
+hint, an ERROR or STALE task fails the check (`[FAIL] health [lidar_localization: cloud
+input] ERROR: point cloud stopped: none for 7.1 s`), and a task that went bad and came
+back during the check is a WARN naming what happened. This catches what
+`/alignment_status` cannot: it is published per scan, so after the LiDAR stops it still
+shows its last `ok`. No watchdog status is a WARN (the node is inactive, has
+`health_diagnostics_period_sec: 0`, or predates the watchdog); `--require-health` makes
+it a failure. Other publishers' statuses on `/diagnostics` are ignored.
+
 ## Reading `/alignment_status`
 
 Topic: `/alignment_status` (`diagnostic_msgs/msg/DiagnosticArray`)

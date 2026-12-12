@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read the
+  runtime watchdog on `/diagnostics` (`--health-topic`, `--require-health`): an
+  ERROR or STALE task fails the check, a WARN task or one that went bad during the
+  check warns, each with a hint per task; the OK tasks make one line. A stopped LiDAR
+  now fails the check even though `/alignment_status` still holds its last `ok`.
 - New `map_change_detector.py` (`launch/map_change_detector.launch.py`): a monitoring
   node that finds where the place no longer matches the map, using only the scans the
   localizer accepted (`/alignment_status` by stamp) at their `map -> sensor` pose.

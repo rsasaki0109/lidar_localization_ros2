@@ -21,8 +21,10 @@ from lidar_localization_mid360.bringup_model import (
     docs_hint_for_alignment,
     evaluate_snapshot,
     exit_code,
+    health_summary,
     report_lines,
     topic_summary,
+    update_health,
 )
 
 
@@ -48,8 +50,22 @@ def marked_status(message="ok", level=0, values=None):
     return status
 
 
+def healthy_watchdog():
+    health = {}
+    for task in ("cloud input", "imu input", "processing", "time", "localization"):
+        update_health(health, f"lidar_localization: {task}", 0, "ok")
+    return health
+
+
 def snapshot(
-    config, cloud, imu=None, pose=None, status=None, tf_available=None, topic_types=None
+    config,
+    cloud,
+    imu=None,
+    pose=None,
+    status=None,
+    tf_available=None,
+    topic_types=None,
+    health=None,
 ):
     return BringupSnapshot(
         cloud=cloud,
@@ -58,6 +74,7 @@ def snapshot(
         status=status if status is not None else TopicStats(),
         tf_checks=build_tf_checks(config, tf_available or {}),
         topic_types=topic_types or {},
+        health=healthy_watchdog() if health is None else health,
     )
 
 
@@ -848,6 +865,93 @@ class TestMid360BringupModel(unittest.TestCase):
         results = evaluate_snapshot(config, snapshot(config, cloud, status=status))
         fails = [r for r in results if r.level == FAIL]
         self.assertTrue(any("docs:" in r.hint for r in fails))
+
+    def test_runtime_health_ok_tasks_are_one_line(self):
+        config = BringupCheckConfig()
+        results = evaluate_snapshot(config, snapshot(config, marked_cloud()))
+        health = [r for r in results if "runtime health" in r.message]
+        self.assertEqual(len(health), 1)
+        self.assertEqual(health[0].level, OK)
+        self.assertIn("cloud input", health[0].message)
+        line = health_summary(config, healthy_watchdog())
+        self.assertIn("lidar_localization", line)
+        self.assertIn("processing=OK", line)
+
+    def test_missing_runtime_health_warns_or_fails(self):
+        config = BringupCheckConfig()
+        state = snapshot(config, marked_cloud(), health={})
+        result = [r for r in evaluate_snapshot(config, state) if "health" in r.message]
+        self.assertEqual(result[0].level, WARN)
+        self.assertIn("health_diagnostics_period_sec", result[0].hint)
+        lines = report_lines(config, state, evaluate_snapshot(config, state))
+        self.assertIn("  check: ros2 topic echo /diagnostics --once", lines)
+
+        strict = BringupCheckConfig(require_health=True)
+        state = snapshot(strict, marked_cloud(), health={})
+        self.assertEqual(exit_code(evaluate_snapshot(strict, state)), 1)
+
+        skipped = BringupCheckConfig(health_topic="")
+        state = snapshot(skipped, marked_cloud(), health={})
+        self.assertFalse(
+            [r for r in evaluate_snapshot(skipped, state) if "health" in r.message]
+        )
+
+    def test_runtime_health_error_fails_with_the_task_hint(self):
+        config = BringupCheckConfig()
+        health = healthy_watchdog()
+        update_health(
+            health,
+            "lidar_localization: processing",
+            2,
+            "stuck: a scan callback has run for 6.0 s",
+        )
+        update_health(
+            health, "lidar_localization: odom tf", 1, "no odom -> base TF for 3 scans"
+        )
+        # Another publisher's status on /diagnostics is not the localizer's.
+        update_health(health, "camera_driver: frame rate", 2, "no frames")
+        update_health(health, "no task separator", 2, "bad")
+        state = snapshot(config, marked_cloud(), health=health)
+        results = evaluate_snapshot(config, state)
+        by_message = {r.message: r for r in results}
+        stuck = by_message[
+            "health [lidar_localization: processing] ERROR: "
+            "stuck: a scan callback has run for 6.0 s"
+        ]
+        self.assertEqual(stuck.level, FAIL)
+        self.assertIn("CPU load", stuck.hint)
+        odom_tf = by_message[
+            "health [lidar_localization: odom tf] WARN: no odom -> base TF for 3 scans"
+        ]
+        self.assertEqual(odom_tf.level, WARN)
+        self.assertFalse(any("camera_driver" in r.message for r in results))
+        self.assertEqual(exit_code(results), 1)
+        ok = next(r for r in results if r.message.startswith("runtime health OK"))
+        self.assertNotIn("processing", ok.message)
+
+    def test_runtime_health_that_recovered_during_the_check_warns(self):
+        config = BringupCheckConfig()
+        health = healthy_watchdog()
+        name = "lidar_localization: time"
+        update_health(health, name, 2, "ROS clock jumped back 30.0 s")
+        update_health(health, name, 0, "ok")
+        self.assertEqual(health[name].level, 0)
+        self.assertEqual(health[name].worst_level, 2)
+        results = evaluate_snapshot(
+            config, snapshot(config, marked_cloud(), health=health)
+        )
+        recovered = [r for r in results if "during the check" in r.message]
+        self.assertEqual(len(recovered), 1)
+        self.assertEqual(recovered[0].level, WARN)
+        self.assertIn("ROS clock jumped back", recovered[0].message)
+
+    def test_cli_health_arguments(self):
+        args = generic_bringup_cli.parse_args(["--require-health"])
+        config = generic_bringup_cli.config_from_args(args)
+        self.assertEqual(config.health_topic, "/diagnostics")
+        self.assertTrue(config.require_health)
+        args = bringup_cli.build_arg_parser().parse_args(["--health-topic", ""])
+        self.assertEqual(bringup_cli.config_from_args(args).health_topic, "")
 
 
 if __name__ == "__main__":

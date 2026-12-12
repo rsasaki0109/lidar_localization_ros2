@@ -78,6 +78,8 @@ paused `/clock` does not hide a dead sensor.
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
 
 The watchdog only reports: it never changes what the localizer accepts.
+`check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read it and
+fail on an ERROR task (docs/troubleshooting.md, the bringup check).
 
 ### Scan stamp ordering
 
