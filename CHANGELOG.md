@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New `localization_safety_gate.py` (`launch/localization_safety_gate.launch.py`):
+  sits between the velocity source and the base, forwards `cmd_vel_in` to
+  `cmd_vel_out` while the localizer's runtime watchdog is healthy, and sends zero
+  velocity before the first watchdog status, after `health_timeout_sec` (3 s) without
+  one, and while `localization`, `cloud input`, `processing` or `time` is ERROR.
+  Resumes after `resume_hold_sec` (2 s) healthy, or after `~/reset` with `latch`;
+  optional `warn_speed_scale`; `~/allowed` and a `safety gate` status on
+  `/diagnostics`. Checked against the running localizer: commands stop 1.0 s after
+  the LiDAR stops and 3.0 s after the localizer is killed. See docs/runtime.md,
+  "Stopping the robot when localization fails". `package.xml` now declares
+  `std_srvs`, which the gate and `global_localization_node.py` use.
 - `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read the
   runtime watchdog on `/diagnostics` (`--health-topic`, `--require-health`): an
   ERROR or STALE task fails the check, a WARN task or one that went bad during the

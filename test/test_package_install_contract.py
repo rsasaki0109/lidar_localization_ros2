@@ -115,6 +115,22 @@ class TestPackageInstallContract(unittest.TestCase):
             (REPO_ROOT / "launch" / "map_change_detector.launch.py").is_file()
         )
 
+    def test_localization_safety_gate_is_installed_with_its_launch_file(self):
+        cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        recovery = re.search(
+            r"set\(LIDAR_LOCALIZATION_RECOVERY_SCRIPTS(.*?)\)", cmake_text, re.S
+        )
+        self.assertIsNotNone(recovery)
+        for name in (
+            "localization_safety_gate.py",
+            "localization_safety_gate_policy.py",
+        ):
+            self.assertIn(f"scripts/{name}", recovery.group(1))
+            self.assertTrue(os.access(REPO_ROOT / "scripts" / name, os.X_OK))
+        self.assertTrue(
+            (REPO_ROOT / "launch" / "localization_safety_gate.launch.py").is_file()
+        )
+
     def test_map_diff_object_detector_is_installed_with_its_launch_file(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         relative_path = "tools/perception/map_diff_object_detector.py"
