@@ -137,9 +137,12 @@ RegistrationEngine::RegistrationObjects RegistrationEngine::makeRegistrationObje
     ndt_omp->setNumThreads(threads());
     // Here rather than in configure(), so the local_map_async_rebuild spare
     // object searches the same way.
-    ndt_omp->setNeighborhoodSearchMethod(
-      static_cast<pclomp::NeighborSearchMethod>(
-        parseNdtNeighborSearchMethod(config_.ndt_neighbor_search_method)));
+    // configure() refuses an unknown name; keep NDT_OMP's default if one gets here.
+    const int search_method = parseNdtNeighborSearchMethod(config_.ndt_neighbor_search_method);
+    if (search_method >= 0) {
+      ndt_omp->setNeighborhoodSearchMethod(
+        static_cast<pclomp::NeighborSearchMethod>(search_method));
+    }
     objects.ndt_omp = ndt_omp;
   } else if (backend == RegistrationBackend::kGicpOmp) {
     pclomp::GeneralizedIterativeClosestPoint<PointT, PointT>::Ptr gicp_omp(
