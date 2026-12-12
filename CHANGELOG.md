@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## 1.15.0 - 2026-12-12
+
+**Upgrading:** nothing changes by default in the node, `quickstart.py`, the config
+generator, `param/mid360_legged.yaml` or the launch files. Every new setting keeps the
+1.14.0 behaviour unless it is asked for: `search_nice` (launch `g2_search_nice`,
+quickstart `--global-search-nice`; 0, the search on the service thread, #378),
+`seed_correction_guard_release_agreement_min_scans` and `_rigid` (0 and off: all of the
+last scans must agree, as offsets, #379) and `seed_correction_guard_odometry_gap_sec`
+(1.0 s, the gap of 1.14.0, #382). Two changes reach the replay tools:
+
+- `run_koide_public_bag.py` and `tools/benchmark/run_benchmark.py` stop before playing a
+  bag whose IMU looks like it is in g (mean |a| of its first 100 messages under 3)
+  (#379). Play the scaled bag, or pass `--skip-imu-units-check`; a suite case whose
+  odometry reads g sets `imu_units_check: false`, as the JEPLO suites and the JEPLO case
+  of `dynamic_obstacles.yaml` now do.
+- The online Koide RKO-LIO profile (`koide_outdoor_hard_02b_online_rko.yaml`, used by
+  `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and
+  `max_tilt_correction_deg: 1.0` (#380). **Both need the maintained RKO-LIO fork at
+  `05af44d` or later** (lidar_slam #733 or later builds it): rebuild RKO-LIO before the
+  replay. An older fork build, such as the `7e91814` of the release checks up to
+  v1.14.0, honours only the tilt limit, which then holds the mean-rate attitude guess
+  and is worse than neither; the upstream rko_lio ignores both. While it runs,
+  `ros2 param get /rko_lio_online_node samplewise_gyro_prediction` tells: a build
+  without the key does not declare it.
+
+The release adds three opt-in settings from the Koide `outdoor_hard_02b` crowd
+benchmark, each left off because one run per seed does not show a gain to make it a
+default: a nice value for the G2 search thread (#378; a G2 query was measured not to
+starve the odometry), a robust release agreement for the seed correction guards (#379)
+and a longer odometry seed gap before the guards warm up again (#382). It also adds the
+IMU-unit check to the replay entry points (#379) and RKO-LIO's attitude prediction from
+the integrated gyro samples to the online Koide profile, which ended the odometry breaks
+of 3 of 15 live crowd runs (#380, #381).
+
 - New opt-in `seed_correction_guard_odometry_gap_sec` (quickstart and config generator
   `--seed-correction-odometry-gap-sec`; default 1.0 s, as before): how long two
   odometry seeds (and the localizer's wait for the scan) must be apart before the seed
@@ -64,6 +98,38 @@
 - `tools/benchmark/record_pose.py` also records every odom TF (`odom_tf.csv`) and
   `tools/benchmark/g2_starvation_report.py` correlates them, and the localizer's
   alignment time, with the G2 queries of a run.
+
+### Validation
+
+- The release check: two full Koide `outdoor_hard_02b` replays at 1x passed on
+  `release/v1.15.0` (`main` at `05b38d2` plus the version bump), built without a build
+  type, with ndt_omp_ros2 at `17ce1e1`, as for v1.14.0, and RKO-LIO from the maintained
+  fork at `c92e6f5` (`05af44d` plus a CI change, Release; v1.14.0's check used
+  `7e91814`), whose profile now sets the gyro keys of #380.
+  - **Accuracy:** 0.243 and 0.240 m RMSE (0.170 and 0.169 m on the map), against
+    0.242 m in both runs of v1.14.0 (0.170 m on the map).
+  - **Coverage:** 100.0% diagnostic coverage in both.
+  - **Alignment:** 17-19 ms at the median and 41-47 ms at p95, against 18 and 45-47 ms,
+    on the same CPU model (2.10 GHz). v1.14.0 built and replayed on the same host with
+    this release's RKO-LIO build and profile, so that only the localizer differed,
+    interleaved with two more release runs, scored 0.247 and 0.241 m (0.170 m on the
+    map) in 18 / 47 and 19 / 49 ms against 0.247 and 0.251 m (0.170 and 0.171 m) in
+    18 / 46 and 20 / 50 ms for the release. With the gyro keys the overall RMSE varies
+    from run to run, 0.240-0.251 m over the six runs, for both builds alike and off the
+    map (0.169-0.171 m on it), and the release takes the same time as v1.14.0
+    ([docs/koide-online-replay.md](docs/koide-online-replay.md#v1150-release-verification-2026-12-12),
+    `docs/validation/v1.15.0-koide-20261212`).
+  - **Resources:** the localizer used 0.52-0.57 cores on average (v1.14.0 on the same
+    host: 0.57-0.60, the release 0.57-0.61) and held 208-216 MB anonymous memory in
+    steady state.
+- Boreas was not re-run: the fixture is not on the machine of the release check. The
+  localizer profile it uses (`param/boreas_ndt_velodyne.yaml`) and every default of the
+  node are unchanged since 1.14.0, which scored 0.132 m over the first 120 s, 0.127 m
+  with `use_imu_preintegration: true`.
+- The release check runs the localizer without quickstart and without the
+  reinitialization supervisor, so the opt-in settings of this release (#378, #379, #382)
+  are off in it; their results are the Koide crowd replays cited above, not re-run for
+  the release. The IMU-unit check of #379 ran (and passed) in each replay.
 
 ## 1.14.0 - 2026-12-01
 
