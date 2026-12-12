@@ -149,6 +149,7 @@ lidar_localization::RegistrationEngineConfig PCLLocalization::registrationEngine
   config.ndt_step_size = ndt_step_size_;
   config.ndt_max_iterations = ndt_max_iterations_;
   config.ndt_num_threads = ndt_num_threads_;
+  config.ndt_neighbor_search_method = ndt_neighbor_search_method_;
   config.gicp_corr_randomness = gicp_corr_randomness_;
   config.gicp_max_correspondence_distance = gicp_max_correspondence_distance_;
   config.vgicp_voxel_resolution = vgicp_voxel_resolution_;

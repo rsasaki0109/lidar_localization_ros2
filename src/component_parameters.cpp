@@ -185,6 +185,7 @@ void PCLLocalization::initializeParameters()
   get_parameter("ndt_resolution", ndt_resolution_);
   get_parameter("ndt_step_size", ndt_step_size_);
   get_parameter("ndt_num_threads", ndt_num_threads_);
+  get_parameter("ndt_neighbor_search_method", ndt_neighbor_search_method_);
   get_parameter("min_inlier_ratio", min_inlier_ratio_);
   get_parameter("inlier_ratio_distance_m", inlier_ratio_distance_m_);
   get_parameter("inlier_ratio_min_points", inlier_ratio_min_points_);
@@ -649,6 +650,8 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(get_logger(),"ndt_resolution: %lf", ndt_resolution_);
   RCLCPP_INFO(get_logger(),"ndt_step_size: %lf", ndt_step_size_);
   RCLCPP_INFO(get_logger(),"ndt_num_threads: %d", ndt_num_threads_);
+  RCLCPP_INFO(
+    get_logger(), "ndt_neighbor_search_method: %s", ndt_neighbor_search_method_.c_str());
   RCLCPP_INFO(get_logger(),"gicp_corr_randomness: %d", gicp_corr_randomness_);
   RCLCPP_INFO(get_logger(),"gicp_max_correspondence_distance: %lf", gicp_max_correspondence_distance_);
   RCLCPP_INFO(get_logger(),"vgicp_voxel_resolution: %lf", vgicp_voxel_resolution_);

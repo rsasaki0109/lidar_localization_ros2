@@ -33,6 +33,12 @@
   `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
   They now also check the lifecycle state. New test `deactivated_node_quiet`.
 
+- New `ndt_neighbor_search_method` (`KDTREE`, `DIRECT26`, `DIRECT7`, `DIRECT1`;
+  default `DIRECT7`, what NDT_OMP used before, so behaviour is unchanged) for the
+  `NDT_OMP` backend, set on the spare object of `local_map_async_rebuild` too. An
+  unknown name fails `configure()` like an unknown `registration_method`. New test
+  `ndt_neighbor_search`.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config

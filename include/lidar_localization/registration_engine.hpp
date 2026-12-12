@@ -67,6 +67,9 @@ struct RegistrationEngineConfig
   int ndt_max_iterations{35};
   // 0 or less: all OpenMP threads.
   int ndt_num_threads{4};
+  // NDT_OMP neighbour search: KDTREE, DIRECT26, DIRECT7 or DIRECT1. DIRECT7 is
+  // what NDT_OMP uses when it is not set; configure() refuses another name.
+  std::string ndt_neighbor_search_method{"DIRECT7"};
   int gicp_corr_randomness{20};
   double gicp_max_correspondence_distance{2.0};
   double vgicp_voxel_resolution{1.0};

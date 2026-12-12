@@ -38,6 +38,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("ndt_step_size", 0.1);
   declare_parameter("ndt_max_iterations", 35);
   declare_parameter("ndt_num_threads", 4);
+  declare_parameter("ndt_neighbor_search_method", "DIRECT7");
   declare_parameter("min_inlier_ratio", 0.0);
   declare_parameter("inlier_ratio_distance_m", 0.5);
   declare_parameter("map_distance_filter_m", 0.0);

@@ -692,6 +692,15 @@ looks good; previous-delta prediction then extrapolates the jump.
   [benchmark.md](benchmark.md#a-robust-release-agreement-2026-12-10)). A hold whose
   scans also fit badly (fitness over the threshold) is a lost track, not a
   disagreement: no agreement rule releases it.
+- with a sparse scan (a LIO front end's voxel-thinned cloud) and `NDT_OMP`, try
+  `ndt_neighbor_search_method: KDTREE` before the guards. The default `DIRECT7` scores a
+  point only against its own voxel and the 6 next to it, so with few points per voxel
+  the walls barely pull and the pose can drift along the corridor; `KDTREE` searches all
+  voxel centroids within the resolution. In one replay of a sparse cloud `DIRECT7` slid to
+  51.7 m of error and `KDTREE` stayed under 0.6 m, at an alignment p50 of 6 ms.
+  `KDTREE` gives the same result on one thread or several (test `ndt_neighbor_search`).
+  `DIRECT1` (own voxel only) is the cheapest but needs a close seed: from 0.3 m off it
+  ended 1 m away in that test.
 - in a long corridor or a tunnel, where the walls pin nothing along it and the pose
   slides along it in small steps every guard lets through, set
   `enable_degeneracy_remapping` (NDT_OMP only, default off): when the Hessian is weakest
