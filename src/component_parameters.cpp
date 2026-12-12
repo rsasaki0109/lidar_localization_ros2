@@ -176,6 +176,7 @@ void PCLLocalization::initializeParameters()
   get_parameter("publish_tf", publish_tf_);
   get_parameter("use_odom_tf_prediction", use_odom_tf_prediction_);
   get_parameter("level_map_to_odom", level_map_to_odom_);
+  get_parameter("map_odom_tf_timer_only", map_odom_tf_timer_only_);
   get_parameter("publish_bridge_pose_when_lost", publish_bridge_pose_when_lost_);
   get_parameter("registration_method", registration_method_);
   get_parameter("score_threshold", measurement_gate_config_.score_threshold);
@@ -631,6 +632,7 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(get_logger(), "publish_tf: %d", publish_tf_);
   RCLCPP_INFO(get_logger(),"use_odom_tf_prediction: %d", use_odom_tf_prediction_);
   RCLCPP_INFO(get_logger(), "level_map_to_odom: %d", level_map_to_odom_);
+  RCLCPP_INFO(get_logger(), "map_odom_tf_timer_only: %d", map_odom_tf_timer_only_);
   RCLCPP_INFO(
     get_logger(),"publish_bridge_pose_when_lost: %d", publish_bridge_pose_when_lost_);
   RCLCPP_INFO(get_logger(),"registration_method: %s", registration_method_.c_str());

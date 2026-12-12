@@ -534,6 +534,9 @@ public:
 
   double pose_publish_frequency_;
   bool enable_timer_publishing_{false};
+  // With enable_timer_publishing, the pose timer is the only writer of
+  // map -> odom on /tf (see timerOwnsMapToOdomTf).
+  bool map_odom_tf_timer_only_{false};
 
   lidar_localization::ScanTimeRangeStatus latest_scan_time_status_{
     lidar_localization::ScanTimeRangeStatus::kNoTimeField};
@@ -618,6 +621,9 @@ public:
   SelectedRegistrationSeed selectRegistrationSeed(
     const builtin_interfaces::msg::Time & stamp, double scan_stamp_sec);
   void broadcastTransform(const geometry_msgs::msg::TransformStamped & transform);
+  bool timerOwnsMapToOdomTf() const;
+  // map -> odom from a scan or /initialpose callback: skipped when the timer owns the edge.
+  void broadcastScanPathMapToOdom(const geometry_msgs::msg::TransformStamped & transform);
   void applyMapDistanceFilter(
     lidar_localization::AlignmentAttempt & attempt, bool filter_by_map_distance);
   void initializeDynamicObjectsSubscription();

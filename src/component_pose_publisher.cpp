@@ -59,6 +59,24 @@ void PCLLocalization::broadcastTransform(
   broadcaster_.sendTransform(transform);
 }
 
+bool PCLLocalization::timerOwnsMapToOdomTf() const
+{
+  return map_odom_tf_timer_only_ && enable_timer_publishing_ && enable_map_odom_tf_;
+}
+
+void PCLLocalization::broadcastScanPathMapToOdom(
+  const geometry_msgs::msg::TransformStamped & transform)
+{
+  // Scan callbacks stamp map -> odom with the scan time, the timer with now().
+  // With both writing one edge its stamps run backwards whenever a scan's
+  // broadcast lands after a timer tick; with the timer as the only writer the
+  // scan path still updates the frozen anchor but does not broadcast it.
+  if (timerOwnsMapToOdomTf()) {
+    return;
+  }
+  broadcastTransform(transform);
+}
+
 bool PCLLocalization::publishPoseTransform(
   const builtin_interfaces::msg::Time & stamp,
   const geometry_msgs::msg::Pose & pose,
@@ -101,7 +119,7 @@ bool PCLLocalization::publishMapToOdomTransform(
       map_to_base_link_stamped,
       odom_to_base_link_msg,
       level_map_to_odom_);
-  broadcastTransform(map_to_odom);
+  broadcastScanPathMapToOdom(map_to_odom);
   // Freeze this map -> odom offset so republishFrozenMapToOdomTransform can keep
   // it alive (re-stamped) through a dropout. Only called from accepted-match /
   // accepted-reset call sites (see publishPoseTransform's default and its one
@@ -126,7 +144,7 @@ void PCLLocalization::republishFrozenMapToOdomTransform(
   }
   geometry_msgs::msg::TransformStamped frozen = last_good_map_to_odom_;
   frozen.header.stamp = stamp;
-  broadcastTransform(frozen);
+  broadcastScanPathMapToOdom(frozen);
   publishOdomBridgePose(stamp, frozen);
 }
 
@@ -370,11 +388,18 @@ void PCLLocalization::timerPublishPose()
   // stale (held by prediction, not a fresh accept); do not re-freeze it as the
   // bridge's "last good" reference here -- that only happens at the accepted-
   // match / accepted-reset call sites (publishCurrentPose, initialPoseReceived).
-  if (published_odom_bridge_pose) {
+  if (published_odom_bridge_pose || timerOwnsMapToOdomTf()) {
     // The pose was derived from this exact frozen edge. Re-stamp only that
     // edge here; republishFrozenMapToOdomTransform also performs an exact-time
     // odom lookup for the supervisor topic, which can consume the whole 10 Hz
     // callback budget while /clock is slightly ahead of GLIM's newest TF.
+    // In timer-only mode the same: composing the last scan's pose with odom
+    // at now() would undo the motion since that scan, so map -> base_link
+    // would stand still between scans, and through a dropout, while the robot
+    // moves.
+    if (!has_last_good_map_to_odom_) {
+      return;
+    }
     geometry_msgs::msg::TransformStamped frozen = last_good_map_to_odom_;
     frozen.header.stamp = pose_copy.header.stamp;
     broadcastTransform(frozen);
