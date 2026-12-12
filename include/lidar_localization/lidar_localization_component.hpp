@@ -489,6 +489,7 @@ public:
   lidar_localization::ErrorFloorCovarianceParams error_floor_covariance_params_;
 
   int ndt_num_threads_;
+  std::string ndt_neighbor_search_method_{"DIRECT7"};
   // With min_inlier_ratio > 0, the score is the inlier ratio on the fitness scale
   // (registration_fitness.hpp).
   double min_inlier_ratio_{0.0};
