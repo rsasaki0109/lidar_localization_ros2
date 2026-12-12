@@ -149,6 +149,7 @@ lidar_localization::RegistrationEngineConfig PCLLocalization::registrationEngine
   config.ndt_step_size = ndt_step_size_;
   config.ndt_max_iterations = ndt_max_iterations_;
   config.ndt_num_threads = ndt_num_threads_;
+  config.ndt_neighbor_search_method = ndt_neighbor_search_method_;
   config.gicp_corr_randomness = gicp_corr_randomness_;
   config.gicp_max_correspondence_distance = gicp_max_correspondence_distance_;
   config.vgicp_voxel_resolution = vgicp_voxel_resolution_;
@@ -175,7 +176,12 @@ void PCLLocalization::initializeRegistration()
 void PCLLocalization::initialPoseReceived(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)
 {
   auto state_lock = callback_state_coordinator_.lockState();
-  if (shutting_down_.load(std::memory_order_acquire)) {return;}
+  if (
+    shutting_down_.load(std::memory_order_acquire) ||
+    !is_active_.load(std::memory_order_acquire))
+  {
+    return;
+  }
   RCLCPP_INFO(get_logger(), "initialPoseReceived");
   const auto admission = lidar_localization::decideInitialPoseAdmission(
     lidar_localization::InitialPoseAdmissionInput{
@@ -678,7 +684,12 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
     }
   } trim_freed_heap_at_exit{this};
   auto state_lock = callback_state_coordinator_.lockState();
-  if (shutting_down_.load(std::memory_order_acquire)) {return;}
+  if (
+    shutting_down_.load(std::memory_order_acquire) ||
+    !is_active_.load(std::memory_order_acquire))
+  {
+    return;
+  }
   double scan_stamp_sec = 0.0;
   if (!admitScanMessage(msg, &scan_stamp_sec)) {
     return;

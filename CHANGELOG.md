@@ -65,6 +65,35 @@
   (`checkOdomContinuity`); not replayed here. See docs/troubleshooting.md, "The pose
   stays wrong after the odometry front end restarted".
 
+- Fixed: on Jazzy a node destroyed within milliseconds of its construction could hang
+  forever in `~TransformListener` (the join of tf2_ros's spin thread). rclcpp 28's
+  `spin()` drops a `cancel()` issued before the thread enters it (ros2/rclcpp#3172,
+  fixed in Rolling only). The listener in `transform_listener_compat.hpp`, built on Foxy
+  only until now, checks a stop flag before every `spin_once`; it is now used on every
+  distro, and its internal node gets a local `__node` remap (as tf2_ros's does), so a
+  launch's `name=` no longer gives it the localizer's name. New test
+  `transform_listener_teardown`.
+
+- Fixed: a deactivated node kept registering scans, accepting `/initialpose` and
+  broadcasting `map -> odom`. The scan and `/initialpose` subscriptions and the pose
+  timer are created in `on_configure`, and their callbacks checked only
+  `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
+  They now also check the lifecycle state. New test `deactivated_node_quiet`.
+
+- New `ndt_neighbor_search_method` (`KDTREE`, `DIRECT26`, `DIRECT7`, `DIRECT1`;
+  default `DIRECT7`, what NDT_OMP used before, so behaviour is unchanged) for the
+  `NDT_OMP` backend, set on the spare object of `local_map_async_rebuild` too. An
+  unknown name fails `configure()` like an unknown `registration_method`. New test
+  `ndt_neighbor_search`.
+
+- New opt-in `map_odom_tf_timer_only` (default false): with `enable_timer_publishing`
+  and `enable_map_odom_tf`, the pose timer is the only writer of `map -> odom` on
+  `/tf` and re-stamps the last accepted edge, as the odom-bridge mode already does. By
+  default the timer composes the last scan's pose with odom at `now()`, which undoes
+  the motion since that scan (`map -> base_link` stands still between scans), and scan
+  callbacks write the same edge with the scan stamp, so its stamps can run backwards.
+  New test `map_odom_tf_timer_only`.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config

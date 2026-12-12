@@ -179,12 +179,14 @@ void PCLLocalization::initializeParameters()
   get_parameter("level_map_to_odom_tf_only", level_map_to_odom_tf_only_);
   get_parameter("odom_discontinuity_min_jump_m", odom_discontinuity_params_.min_jump_m);
   get_parameter("odom_discontinuity_max_speed_mps", odom_discontinuity_params_.max_speed_mps);
+  get_parameter("map_odom_tf_timer_only", map_odom_tf_timer_only_);
   get_parameter("publish_bridge_pose_when_lost", publish_bridge_pose_when_lost_);
   get_parameter("registration_method", registration_method_);
   get_parameter("score_threshold", measurement_gate_config_.score_threshold);
   get_parameter("ndt_resolution", ndt_resolution_);
   get_parameter("ndt_step_size", ndt_step_size_);
   get_parameter("ndt_num_threads", ndt_num_threads_);
+  get_parameter("ndt_neighbor_search_method", ndt_neighbor_search_method_);
   get_parameter("min_inlier_ratio", min_inlier_ratio_);
   get_parameter("inlier_ratio_distance_m", inlier_ratio_distance_m_);
   get_parameter("inlier_ratio_min_points", inlier_ratio_min_points_);
@@ -644,12 +646,15 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(
     get_logger(), "odom_discontinuity: min_jump_m=%lf max_speed_mps=%lf",
     odom_discontinuity_params_.min_jump_m, odom_discontinuity_params_.max_speed_mps);
+  RCLCPP_INFO(get_logger(), "map_odom_tf_timer_only: %d", map_odom_tf_timer_only_);
   RCLCPP_INFO(
     get_logger(),"publish_bridge_pose_when_lost: %d", publish_bridge_pose_when_lost_);
   RCLCPP_INFO(get_logger(),"registration_method: %s", registration_method_.c_str());
   RCLCPP_INFO(get_logger(),"ndt_resolution: %lf", ndt_resolution_);
   RCLCPP_INFO(get_logger(),"ndt_step_size: %lf", ndt_step_size_);
   RCLCPP_INFO(get_logger(),"ndt_num_threads: %d", ndt_num_threads_);
+  RCLCPP_INFO(
+    get_logger(), "ndt_neighbor_search_method: %s", ndt_neighbor_search_method_.c_str());
   RCLCPP_INFO(get_logger(),"gicp_corr_randomness: %d", gicp_corr_randomness_);
   RCLCPP_INFO(get_logger(),"gicp_max_correspondence_distance: %lf", gicp_max_correspondence_distance_);
   RCLCPP_INFO(get_logger(),"vgicp_voxel_resolution: %lf", vgicp_voxel_resolution_);

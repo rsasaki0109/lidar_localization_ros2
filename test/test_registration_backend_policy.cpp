@@ -43,6 +43,16 @@ void test_small_gicp_classification()
     std::string(ll::smallGicpRegistrationType(ll::RegistrationBackend::kSmallVgicp)) == "VGICP");
 }
 
+void test_parse_ndt_neighbor_search_method()
+{
+  assert(ll::parseNdtNeighborSearchMethod("KDTREE") == 0);
+  assert(ll::parseNdtNeighborSearchMethod("DIRECT26") == 1);
+  assert(ll::parseNdtNeighborSearchMethod("DIRECT7") == 2);
+  assert(ll::parseNdtNeighborSearchMethod("DIRECT1") == 3);
+  assert(ll::parseNdtNeighborSearchMethod("kdtree") == -1);
+  assert(ll::parseNdtNeighborSearchMethod("") == -1);
+}
+
 void test_thread_count_resolution()
 {
   assert(ll::resolveRegistrationThreadCount(4, 8) == 4);
@@ -57,6 +67,7 @@ int main()
   test_parse_registration_backend();
   test_filtered_target_and_initializer_classification();
   test_small_gicp_classification();
+  test_parse_ndt_neighbor_search_method();
   test_thread_count_resolution();
   return 0;
 }

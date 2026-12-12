@@ -4,7 +4,6 @@
 #include <tf2_ros/buffer.h>
 #include <tf2_ros/transform_listener.h>
 
-#ifdef LIDAR_LOCALIZATION_FOXY_TF_LISTENER
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -12,20 +11,19 @@
 #include <thread>
 
 #include <rclcpp/rclcpp.hpp>
-#endif
 
 namespace lidar_localization
 {
 
-#ifndef LIDAR_LOCALIZATION_FOXY_TF_LISTENER
-using TransformListener = tf2_ros::TransformListener;
-#else
 // Foxy's tf2_ros::TransformListener(buffer) destroys its internal node before it
 // stops the thread spinning that node, and can cancel the spin before it starts:
 // a node constructed and destroyed repeatedly then crashes in a parameter-event
 // callback or hangs on join a few percent of the time. This listener owns the
 // same kind of internal node and stops its thread before anything is destroyed.
-// Later distributions fixed the upstream class, which they use unchanged.
+// Jazzy's class (rclcpp 28) still hangs on join when it is destroyed before
+// its thread enters spin(): spin() discards a cancel() issued before it starts
+// (ros2/rclcpp#3172, fixed in Rolling only). The stop flag here is checked before
+// every spin_once, so it is never lost; the class is therefore used on every distro.
 class TransformListener
 {
 public:
@@ -56,9 +54,12 @@ private:
   {
     std::ostringstream name;
     name << "transform_listener_impl_" << std::hex << reinterpret_cast<std::uintptr_t>(owner);
+    // A local __node remap, as tf2_ros uses: a launch's global one (Node(name=...))
+    // would otherwise give this node the localizer's name.
     return rclcpp::Node::make_shared(
       name.str(),
-      rclcpp::NodeOptions().start_parameter_services(false).start_parameter_event_publisher(false));
+      rclcpp::NodeOptions().start_parameter_services(false).start_parameter_event_publisher(false)
+      .arguments({"--ros-args", "-r", "__node:=" + name.str()}));
   }
 
   rclcpp::Node::SharedPtr node_;
@@ -67,7 +68,6 @@ private:
   std::atomic<bool> stop_{false};
   std::thread thread_;
 };
-#endif
 
 }  // namespace lidar_localization
 

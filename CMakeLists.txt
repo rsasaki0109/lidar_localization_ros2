@@ -84,6 +84,10 @@ function(lidar_localization_add_core_c_api_test)
   target_link_libraries(test_map_distance_filter lidar_localization_core)
   add_test(NAME map_distance_filter COMMAND test_map_distance_filter)
   set_tests_properties(map_distance_filter PROPERTIES TIMEOUT 60)
+  add_executable(test_ndt_neighbor_search test/test_ndt_neighbor_search.cpp)
+  target_link_libraries(test_ndt_neighbor_search lidar_localization_core)
+  add_test(NAME ndt_neighbor_search COMMAND test_ndt_neighbor_search)
+  set_tests_properties(ndt_neighbor_search PROPERTIES TIMEOUT 60)
   add_executable(test_dynamic_object_exclusion test/test_dynamic_object_exclusion.cpp)
   target_link_libraries(test_dynamic_object_exclusion lidar_localization_core)
   add_test(NAME dynamic_object_exclusion COMMAND test_dynamic_object_exclusion)
@@ -206,12 +210,6 @@ if(small_gicp_FOUND)
   target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_HAVE_SMALL_GICP=1)
   target_link_libraries(lidar_localization_component small_gicp::small_gicp)
   message(STATUS "small_gicp support enabled (SMALL_GICP, SMALL_VGICP)")
-endif()
-
-# Foxy ships tf2_ros 0.13, whose buffer-only TransformListener races its own
-# teardown; transform_listener_compat.hpp replaces it there (Galactic+: 0.17+).
-if(tf2_ros_VERSION VERSION_LESS 0.14)
-  target_compile_definitions(lidar_localization_component PUBLIC LIDAR_LOCALIZATION_FOXY_TF_LISTENER=1)
 endif()
 
 if(vision_msgs_FOUND)
@@ -824,6 +822,18 @@ if(BUILD_TESTING)
   add_test(NAME initial_pose_bridge_reset COMMAND test_initial_pose_bridge_reset)
   set_tests_properties(initial_pose_bridge_reset PROPERTIES TIMEOUT 30)
 
+  add_executable(test_deactivated_node_quiet test/test_deactivated_node_quiet.cpp)
+  target_link_libraries(test_deactivated_node_quiet
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME deactivated_node_quiet COMMAND test_deactivated_node_quiet)
+  set_tests_properties(deactivated_node_quiet PROPERTIES TIMEOUT 30)
+
+  add_executable(test_map_odom_tf_timer_only test/test_map_odom_tf_timer_only.cpp)
+  target_link_libraries(test_map_odom_tf_timer_only
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME map_odom_tf_timer_only COMMAND test_map_odom_tf_timer_only)
+  set_tests_properties(map_odom_tf_timer_only PROPERTIES TIMEOUT 60)
+
   add_executable(test_localization_followup_integration test/test_localization_followup_integration.cpp)
   target_link_libraries(test_localization_followup_integration
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
@@ -841,6 +851,11 @@ if(BUILD_TESTING)
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
   add_test(NAME imu_callback_group COMMAND test_imu_callback_group)
   set_tests_properties(imu_callback_group PROPERTIES TIMEOUT 30)
+
+  add_executable(test_transform_listener_teardown test/test_transform_listener_teardown.cpp)
+  target_link_libraries(test_transform_listener_teardown lidar_localization_component)
+  add_test(NAME transform_listener_teardown COMMAND test_transform_listener_teardown)
+  set_tests_properties(transform_listener_teardown PROPERTIES TIMEOUT 30)
 
   add_executable(test_removed_parameters test/test_removed_parameters.cpp)
   target_link_libraries(test_removed_parameters

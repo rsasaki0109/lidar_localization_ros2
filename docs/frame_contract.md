@@ -28,6 +28,11 @@ This document answers common frame-tree confusion reported in issues
 - the localizer publishes only `map -> odom`
 - another node must already publish `odom -> base_link` (wheel odom, `robot_localization`, replay helper, etc.)
 - if `odom -> base_link` is missing, TF lookup fails and map->odom is not published
+- with the pose timer on (`enable_timer_publishing: true`), set `map_odom_tf_timer_only: true`:
+  the timer then is the only writer of `map -> odom` and re-stamps the last accepted edge.
+  Without it the timer composes the last scan's pose with odom at `now()`, so
+  `map -> base_link` stands still between scans, and the scan callbacks write the same
+  edge with older stamps
 
 ### Mode C: no TF from the localizer
 
@@ -111,6 +116,8 @@ base_frame_id: base_link
 publish_tf: true
 enable_map_odom_tf: false
 use_odom: false
+enable_timer_publishing: false
+map_odom_tf_timer_only: false   # true with the timer in Mode B
 ```
 
 For Nav2 urban preset defaults, see `param/nav2_ndt_urban.yaml`.
