@@ -314,6 +314,7 @@ void PCLLocalization::timerPublishPose()
   auto state_lock = callback_state_coordinator_.lockState();
   if (
     shutting_down_.load(std::memory_order_acquire) ||
+    !is_active_.load(std::memory_order_acquire) ||
     !pose_pub_ || !path_pub_ || !path_ptr_)
   {
     return;

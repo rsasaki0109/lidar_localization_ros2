@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Fixed: a deactivated node kept registering scans, accepting `/initialpose` and
+  broadcasting `map -> odom`. The scan and `/initialpose` subscriptions and the pose
+  timer are created in `on_configure`, and their callbacks checked only
+  `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
+  They now also check the lifecycle state. New test `deactivated_node_quiet`.
+
 - New opt-in `seed_correction_guard_odometry_gap_sec` (quickstart and config generator
   `--seed-correction-odometry-gap-sec`; default 1.0 s, as before): how long two
   odometry seeds (and the localizer's wait for the scan) must be apart before the seed
