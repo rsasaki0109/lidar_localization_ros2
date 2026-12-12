@@ -111,7 +111,9 @@ class TestJudging(unittest.TestCase):
         short[0, 3] += 0.3
         settled = sample["pose"].copy()
         settled[0, 3] += 0.05
-        perturbed = {name: result(settled, fitness=0.02) for name in check.PERTURBATIONS}
+        perturbed = {
+            name: result(settled, fitness=0.02) for name in check.PERTURBATIONS
+        }
         row = check.judge_sample(sample, result(short), perturbed, check.Thresholds())
         self.assertEqual(row["status"], "WARN")
         self.assertEqual(row["reasons"], "pose_offset")

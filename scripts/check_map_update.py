@@ -45,7 +45,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import check_map_for_localization as check  # noqa: E402
+import check_map_for_localization as check
 
 STATUS_RANK = check.STATUS_RANK
 EXIT = {"adopt": 0, "keep": 0, "review": 0, "reject": 1}
@@ -81,8 +81,14 @@ def compare(before: list[dict], after: list[dict]) -> dict:
     how the map holds the scan (fit_status); `less_pinned` lists the places that only
     gained unconstrained_* warnings."""
     by_stamp = {round(float(row["stamp"]), 6): row for row in before}
-    places = {"worse_to_fail": [], "worse": [], "better": [], "still_fail": [], "same": [],
-              "less_pinned": []}
+    places = {
+        "worse_to_fail": [],
+        "worse": [],
+        "better": [],
+        "still_fail": [],
+        "same": [],
+        "less_pinned": [],
+    }
     unmatched = 0
     for row in after:
         old = by_stamp.get(round(float(row["stamp"]), 6))
@@ -101,7 +107,9 @@ def compare(before: list[dict], after: list[dict]) -> dict:
             "reasons_after": row["reasons"],
         }
         if b > a:
-            places["worse_to_fail" if row["status"] == "FAIL" else "worse"].append(place)
+            places["worse_to_fail" if row["status"] == "FAIL" else "worse"].append(
+                place
+            )
         elif b < a:
             places["better"].append(place)
         elif row["status"] == "FAIL":
@@ -120,13 +128,15 @@ def off_old_map(before: list[dict], thresholds=None) -> dict:
     own trajectory whatever its placement; the map before it does not."""
     thresholds = thresholds or check.Thresholds()
     on_map = [
-        row for row in before
+        row
+        for row in before
         if row["converged"] == "1"
         and math.isfinite(float(row["inlier_ratio"] or "nan"))
         and float(row["inlier_ratio"]) >= thresholds.warn_inlier_ratio
     ]
     off = [
-        row for row in on_map
+        row
+        for row in on_map
         if float(row["offset_m"]) > thresholds.fail_offset_m
         or float(row["offset_deg"]) > thresholds.fail_offset_deg
     ]
@@ -137,15 +147,21 @@ def off_old_map(before: list[dict], thresholds=None) -> dict:
         "share": len(off) / len(on_map) if on_map else math.nan,
         "median_offset_m": offsets[len(offsets) // 2] if offsets else math.nan,
         "places": [
-            {"distance_m": float(r["distance_m"]), "x": float(r["x"]), "y": float(r["y"]),
-             "offset_m": float(r["offset_m"]), "offset_deg": float(r["offset_deg"])}
+            {
+                "distance_m": float(r["distance_m"]),
+                "x": float(r["x"]),
+                "y": float(r["y"]),
+                "offset_m": float(r["offset_m"]),
+                "offset_deg": float(r["offset_deg"]),
+            }
             for r in off
         ],
     }
 
 
-def decide(recommendation: str, comparison: dict | None,
-           off: dict | None = None) -> tuple[str, list[str]]:
+def decide(
+    recommendation: str, comparison: dict | None, off: dict | None = None
+) -> tuple[str, list[str]]:
     """The verdict and its reasons from the assessment, the session's offset from the
     map before it (off_old_map) and the comparison."""
     if recommendation == "keep":
@@ -214,13 +230,26 @@ def decide(recommendation: str, comparison: dict | None,
 
 
 def store_sessions(store: Path) -> list[str]:
-    return [entry["id"] for entry in json.loads((store / "store.json").read_text())["sessions"]]
+    return [
+        entry["id"]
+        for entry in json.loads((store / "store.json").read_text())["sessions"]
+    ]
 
 
 def export_map(python: str, store: Path, before: str, out: Path) -> Path:
     """The store's map as it was before session `before`, as a pointcloud_map dir."""
-    command = [python, "-m", "lidarslam", "store", "export", str(store),
-               "--before", before, "--out", str(out)]
+    command = [
+        python,
+        "-m",
+        "lidarslam",
+        "store",
+        "export",
+        str(store),
+        "--before",
+        before,
+        "--out",
+        str(out),
+    ]
     if subprocess.call(command, stdout=subprocess.DEVNULL) != 0:
         raise RuntimeError("store export failed: " + " ".join(command))
     return out / "pointcloud_map"
@@ -236,14 +265,16 @@ def maps(args, session: str) -> tuple[Path, Path]:
     if index == 0:
         raise ValueError(f"session {session} is the store's first: no map before it")
     before = args.map_before or export_map(
-        args.lidarslam_python, args.store, session, args.out / "map_before")
+        args.lidarslam_python, args.store, session, args.out / "map_before"
+    )
     if args.map_after:
         after = args.map_after
     elif index == len(ids) - 1:
         after = args.store / "export" / "pointcloud_map"
     else:
-        after = export_map(args.lidarslam_python, args.store, ids[index + 1],
-                           args.out / "map_after")
+        after = export_map(
+            args.lidarslam_python, args.store, ids[index + 1], args.out / "map_after"
+        )
     return before, after
 
 
@@ -275,22 +306,34 @@ def write_report(path: Path, summary: dict) -> None:
             )
         off = summary.get("off_old_map")
         if off and off["on_map"]:
-            lines += ["", f"On the map before it, the session is off by more than 0.5 m or 3 deg "
-                          f"at {off['off']} of the {off['on_map']} places where that map holds "
-                          f"its scans ({off['share']:.0%}; median offset "
-                          f"{off['median_offset_m']:.2f} m)."]
-        lines += ["", f"Reports: [before]({checks['before']['report']}), "
-                      f"[after]({checks['after']['report']})."]
-        for key, title in (("worse_to_fail", "Places that fail with the update"),
-                           ("worse", "Places that got worse"),
-                           ("better", "Places that got better"),
-                           ("less_pinned", "Places with only new unconstrained_* warnings")):
+            lines += [
+                "",
+                f"On the map before it, the session is off by more than 0.5 m or 3 deg "
+                f"at {off['off']} of the {off['on_map']} places where that map holds "
+                f"its scans ({off['share']:.0%}; median offset "
+                f"{off['median_offset_m']:.2f} m).",
+            ]
+        lines += [
+            "",
+            f"Reports: [before]({checks['before']['report']}), "
+            f"[after]({checks['after']['report']}).",
+        ]
+        for key, title in (
+            ("worse_to_fail", "Places that fail with the update"),
+            ("worse", "Places that got worse"),
+            ("better", "Places that got better"),
+            ("less_pinned", "Places with only new unconstrained_* warnings"),
+        ):
             rows = summary["places"][key]
             if not rows:
                 continue
-            lines += ["", f"## {title}", "",
-                      "| Route m | x | y | Before | After | Reasons before | Reasons after |",
-                      "| --- | --- | --- | --- | --- | --- | --- |"]
+            lines += [
+                "",
+                f"## {title}",
+                "",
+                "| Route m | x | y | Before | After | Reasons before | Reasons after |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ]
             for row in rows[:50]:
                 lines.append(
                     f"| {row['distance_m']:.0f} | {row['x']:.1f} | {row['y']:.1f} "
@@ -298,7 +341,9 @@ def write_report(path: Path, summary: dict) -> None:
                     f"| {row['reasons_after'] or '-'} |"
                 )
             if len(rows) > 50:
-                lines.append(f"| ... {len(rows) - 50} more in summary.json | | | | | | |")
+                lines.append(
+                    f"| ... {len(rows) - 50} more in summary.json | | | | | | |"
+                )
     path.write_text("\n".join(lines) + "\n")
 
 
@@ -311,45 +356,79 @@ def parse_args(argv):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="\n".join(__doc__.splitlines()[2:]),
     )
-    parser.add_argument("--store", required=True, type=Path, help="lidar_slam map store")
-    parser.add_argument("--run", required=True, type=Path,
-                        help="the live --out of the session (update_assessment/, "
-                             "trajectory_committed.tum)")
+    parser.add_argument(
+        "--store", required=True, type=Path, help="lidar_slam map store"
+    )
+    parser.add_argument(
+        "--run",
+        required=True,
+        type=Path,
+        help="the live --out of the session (update_assessment/, "
+        "trajectory_committed.tum)",
+    )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--bag", type=Path)
     source.add_argument("--scans-dir", type=Path)
     parser.add_argument("--topic", default="/points_raw")
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--session", help="the session (default: the assessment's)")
-    parser.add_argument("--assessment", type=Path,
-                        help="the assessment's summary.json (default: "
-                             "RUN/update_assessment/summary.json)")
-    parser.add_argument("--trajectory", type=Path,
-                        help="the session in the store frame (default: "
-                             "RUN/trajectory_committed.tum)")
+    parser.add_argument(
+        "--assessment",
+        type=Path,
+        help="the assessment's summary.json (default: "
+        "RUN/update_assessment/summary.json)",
+    )
+    parser.add_argument(
+        "--trajectory",
+        type=Path,
+        help="the session in the store frame (default: RUN/trajectory_committed.tum)",
+    )
     parser.add_argument("--map-before", type=Path)
     parser.add_argument("--map-after", type=Path)
-    parser.add_argument("--lidarslam-python", default=sys.executable,
-                        help="the Python with lidarslam installed, for store export")
-    parser.add_argument("--check-anyway", action="store_true",
-                        help="run the check on keep and inspect too")
-    parser.add_argument("--rollback-on-reject", action="store_true",
-                        help="take the session off the store on reject (it must be the "
-                             "latest): python -m lidarslam store rollback")
+    parser.add_argument(
+        "--lidarslam-python",
+        default=sys.executable,
+        help="the Python with lidarslam installed, for store export",
+    )
+    parser.add_argument(
+        "--check-anyway",
+        action="store_true",
+        help="run the check on keep and inspect too",
+    )
+    parser.add_argument(
+        "--rollback-on-reject",
+        action="store_true",
+        help="take the session off the store on reject (it must be the "
+        "latest): python -m lidarslam store rollback",
+    )
     parser.add_argument("--strict", action="store_true", help="exit 1 on review too")
     # Passed to check_map_for_localization.py.
     parser.add_argument("--params", type=Path)
-    parser.add_argument("--sensor-pose", nargs=7, type=float,
-                        metavar=("X", "Y", "Z", "QX", "QY", "QZ", "QW"))
+    parser.add_argument(
+        "--sensor-pose",
+        nargs=7,
+        type=float,
+        metavar=("X", "Y", "Z", "QX", "QY", "QZ", "QW"),
+    )
     parser.add_argument("--every-m", type=float, default=5.0)
     parser.add_argument("--threads", type=int, default=0)
     parser.add_argument("--align-batch")
     return parser.parse_args(argv)
 
 
-def run_check(args, map_path: Path, trajectory: Path, out: Path, scans_dir: Path | None):
-    argv = ["--map", str(map_path), "--trajectory", str(trajectory), "--out", str(out),
-            "--every-m", str(args.every_m)]
+def run_check(
+    args, map_path: Path, trajectory: Path, out: Path, scans_dir: Path | None
+):
+    argv = [
+        "--map",
+        str(map_path),
+        "--trajectory",
+        str(trajectory),
+        "--out",
+        str(out),
+        "--every-m",
+        str(args.every_m),
+    ]
     if scans_dir is not None:
         argv += ["--scans-dir", str(scans_dir)]
     else:
@@ -376,14 +455,20 @@ def main(argv=None) -> int:
     try:
         assessment = json.loads(assessment_path.read_text())
     except (OSError, ValueError) as error:
-        print(f"error: no assessment ({error}); run live with --assess-update or "
-              "python -m lidarslam store assess", file=sys.stderr)
+        print(
+            f"error: no assessment ({error}); run live with --assess-update or "
+            "python -m lidarslam store assess",
+            file=sys.stderr,
+        )
         return 2
     session = args.session or assessment["session"]
     recommendation = assessment["recommendation"]
     args.out.mkdir(parents=True, exist_ok=True)
-    summary = {"session": session, "recommendation": recommendation,
-               "assessment": str(assessment_path)}
+    summary = {
+        "session": session,
+        "recommendation": recommendation,
+        "assessment": str(assessment_path),
+    }
     comparison = None
     checked = recommendation in ("update", "remap") or args.check_anyway
     if checked:
@@ -392,22 +477,42 @@ def main(argv=None) -> int:
             return 2
         try:
             before, after = maps(args, session)
-            checks = {"before": run_check(args, before, trajectory, args.out / "before",
-                                          args.scans_dir)}
+            checks = {
+                "before": run_check(
+                    args, before, trajectory, args.out / "before", args.scans_dir
+                )
+            }
             # The second check reads the scans the first took.
             scans = args.scans_dir or args.out / "before" / "scans"
-            checks["after"] = run_check(args, after, trajectory, args.out / "after", scans)
+            checks["after"] = run_check(
+                args, after, trajectory, args.out / "after", scans
+            )
         except (OSError, ValueError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
-        comparison = compare(read_places(args.out / "before" / "places.csv"),
-                             read_places(args.out / "after" / "places.csv"))
-        summary["checks"] = {k: {key: v[key] for key in ("verdict", "samples", "counts",
-                                                         "reasons", "notes", "report")}
-                             for k, v in checks.items()}
+        comparison = compare(
+            read_places(args.out / "before" / "places.csv"),
+            read_places(args.out / "after" / "places.csv"),
+        )
+        summary["checks"] = {
+            k: {
+                key: v[key]
+                for key in (
+                    "verdict",
+                    "samples",
+                    "counts",
+                    "reasons",
+                    "notes",
+                    "report",
+                )
+            }
+            for k, v in checks.items()
+        }
         summary["places"] = comparison["places"]
         summary["unmatched_places"] = comparison["unmatched"]
-        summary["off_old_map"] = off_old_map(read_places(args.out / "before" / "places.csv"))
+        summary["off_old_map"] = off_old_map(
+            read_places(args.out / "before" / "places.csv")
+        )
     if recommendation in ("update", "remap"):
         verdict, reasons = decide(recommendation, comparison, summary["off_old_map"])
     else:
@@ -415,22 +520,42 @@ def main(argv=None) -> int:
     notes = summary["checks"] if checked else None
     if notes and notes["after"]["notes"] and not notes["before"]["notes"]:
         verdict = "reject"
-        reasons.insert(0, "the check on the map with the session: "
-                       + " ".join(summary["checks"]["after"]["notes"]))
+        reasons.insert(
+            0,
+            "the check on the map with the session: "
+            + " ".join(summary["checks"]["after"]["notes"]),
+        )
     summary["verdict"], summary["reasons"] = verdict, reasons
     if verdict == "reject" and args.rollback_on_reject:
         if store_sessions(args.store)[-1] != session:
-            reasons.append(f"not rolled back: session {session} is not the store's latest")
-        elif subprocess.call([args.lidarslam_python, "-m", "lidarslam", "store", "rollback",
-                              str(args.store)], stdout=subprocess.DEVNULL) == 0:
+            reasons.append(
+                f"not rolled back: session {session} is not the store's latest"
+            )
+        elif (
+            subprocess.call(
+                [
+                    args.lidarslam_python,
+                    "-m",
+                    "lidarslam",
+                    "store",
+                    "rollback",
+                    str(args.store),
+                ],
+                stdout=subprocess.DEVNULL,
+            )
+            == 0
+        ):
             summary["rolled_back"] = True
             reasons.append(f"session {session} taken off the store")
         else:
             reasons.append("store rollback failed")
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     write_report(args.out / "report.md", summary)
-    print(f"{verdict.upper()}: session {session} ({recommendation}); "
-          + "; ".join(reasons) + f"; see {args.out / 'report.md'}")
+    print(
+        f"{verdict.upper()}: session {session} ({recommendation}); "
+        + "; ".join(reasons)
+        + f"; see {args.out / 'report.md'}"
+    )
     if verdict == "review" and args.strict:
         return 1
     return EXIT[verdict]
