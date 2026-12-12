@@ -13,8 +13,10 @@
   is worse than neither. The `dynamic_obstacles.yaml` and `koide_outdoor.yaml` Koide cases
   take lidarslam's `rko_lio_mid360.yaml` and get the same keys with lidar_slam #733 or
   later. Live on the `dynamic_obstacles.yaml` Koide case (same RKO-LIO build, keys off /
-  on): one of 5 crowd runs broke without the keys (13 degrees of tilt kept from 127 s,
-  11.8 m max error) and none with them; clean runs and two `run_koide_public_bag.py`
+  on, crowd seeds 1-15): 3 of 15 crowd runs broke without the keys (a tilt or heading
+  step kept to the end, up to 30.7 m max error) and none of 15 with them; the localizer
+  lost 3 of 15 on each side without an odometry break, which the keys do not change.
+  Clean runs and two `run_koide_public_bag.py`
   replays each (RMSE 0.237-0.240 / 0.239-0.247 m, all passed) are unchanged. See
   docs/benchmark.md, "RKO-LIO attitude from the gyro samples".
 - New opt-in robust release agreement for the seed correction guards:
