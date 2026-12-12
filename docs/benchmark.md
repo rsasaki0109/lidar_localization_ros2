@@ -2710,6 +2710,104 @@ The same as the v1.14.0 check (0.242 / 0.170 m) within the run-to-run spread. Th
 runs, too, have odometry gaps of up to 0.5 s in the swing, and none broke before or
 after: four runs cannot show the fix here, only that it costs nothing.
 
+### Crowd losses in the swing: the guards' warmup after a stall (2026-12-12)
+
+In the 30 crowd runs of [the section above](#rko-lio-attitude-from-the-gyro-samples-2026-12-11)
+the localizer was lost six times while RKO-LIO's odometry stayed right (the true
+`map -> odom` within 1 degree through the swing). The node's own log and the published
+pose against the ground truth (`map -> odom` of the localizer against the true one) say
+how:
+
+- **Four of six (seeds 6, 10 after; 7, 13 before): a warmup restart.** At 113-121 s the
+  localizer waited 1.0-1.3 s for a scan (`odometry seed gap of 1.1-1.5 s ... the seed
+  correction guards warm up again`). Nothing jumped: the scans stall in the crowd
+  pipeline during the swing (the localizer processes 3-4 scans per second there against
+  6 clean), while RKO-LIO carries on. The restart turns off the per-scan and window
+  guards (the tilt guard stays) until 5 accepted corrections in a row are within 0.3 m
+  and 15 degrees. Among people, in the swing, the alignments answer 0.5-2 m, each is
+  accepted and keeps the count at 0, so the guards stayed off for 11-26 s and let
+  `map -> odom` turn by 3-15 degrees in heading (seed 10 after: +13 degrees in 1.3 s at
+  130 s, accepted steps of 3-6 degrees) and slide 1-5 m. When the walker stops at 136 s
+  the corrections back are beyond the 0.3 m guard, the release after 30 rejections finds
+  no 10 that agree, and the heading error walks the pose off (5-25 m). This is the
+  [slow-scan warmup restart](#a-slow-scan-restarted-the-guards-warmup) of 2026-11-29,
+  its "gaps in the data still restart the warmup" item.
+- **Two of six (seed 11 after, seed 3 before): a drift the armed guards let through.**
+  No long warmup; accepted corrections under the guards' limits left `map -> odom`
+  tilted by 4.5 degrees (inside the 5-degree tilt guard) or turned by 3 degrees, the
+  height error grew 2-5 m while walking, and the corrections back were held. Not
+  addressed here.
+
+Across those 32 runs (seed 6 after twice), a warmup restart in 95-140 s that left the
+guards off for over 10 s happened in 10, and 5 of them were lost (one with an RKO-LIO
+break as well); of the other 22, 2 were lost without a break (and 2 by a break).
+
+**The change** (opt-in): `seed_correction_guard_odometry_gap_sec` (default 1.0, as
+before; quickstart and the config generator `--seed-correction-odometry-gap-sec`, 0 =
+the default). The guards warm up again only when two odometry seeds are more than this
+far apart and the localizer waited as long (or a scan in between had no odometry
+seed). With 2.5 s, the 1.0-2.0 s stalls of the swing keep the guards; a longer stall of
+the odometry (the 3.7 s of a G2 query, [above](#a-reinitialization-reset-to-a-candidate-28-m-away-2026-11-30))
+still restarts the warmup. An odometry that does jump within a shorter gap is then
+corrected only at the guards' release (30 rejections, with the agreement), not by NDT
+in the warmup.
+
+**Live** (Jazzy, 4 vCPUs, one run at a time; this build from the branch for both
+sides, off = nothing passed, on = `--quickstart-args=--seed-correction-odometry-gap-sec=2.5`;
+RKO-LIO fork `c92e6f5`, lidarslam `739882e`, keys on; `run_benchmark.py
+tools/benchmark/suites/dynamic_obstacles.yaml --case outdoor_hard_02b --repeats 1`,
+crowd `--scenario pedestrians --people 150 --person-shape human --active 40: --seed N`,
+clean `--scenario crowd --fraction 0`; off and on alternate per seed). Median / p95 / max
+horizontal error (m), share over 1 m; bold: p95 over 1.5 m; warmup restarts in 95-140 s
+(the longest span with the per-scan and window guards off):
+
+| run | off: median / p95 / max (m), >1 m | restarts 95-140 s (longest unguarded) | on: median / p95 / max (m), >1 m | restarts |
+|---|---|---|---|---|
+| crowd seed 1 | 0.17 / 0.84 / 1.45, 0.008 | 1 (4 s) | 0.18 / 0.80 / 1.45, 0.009 | 0 |
+| crowd seed 2 | 0.15 / 0.85 / 1.45, 0.008 | 1 (4 s) | 0.15 / 0.84 / 1.45, 0.008 | 0 |
+| crowd seed 3 | 0.14 / 0.57 / 1.45, 0.009 | 1 (3 s) | 0.14 / 1.01 / 1.46, 0.057 | 0 |
+| crowd seed 4 | 0.15 / 0.76 / 1.46, 0.008 | 0 | 0.14 / 0.92 / 1.46, 0.024 | 0 |
+| crowd seed 5 | 0.15 / 0.80 / 1.45, 0.006 | 0 | 0.16 / 0.83 / 1.45, 0.009 | 0 |
+| crowd seed 6 | **3.79 / 10.44 / 10.82, 0.573** | 2 (10 s) | 0.15 / 0.64 / 1.47, 0.009 | 0 |
+| crowd seed 7 | 0.15 / 0.57 / 2.48, 0.022 | 1 (16 s) | 0.15 / 0.50 / 1.44, 0.008 | 0 |
+| crowd seed 8 | **2.56 / 10.27 / 10.95, 0.573** | 1 (6 s) | 0.17 / 0.66 / 1.46, 0.009 | 0 |
+| crowd seed 9 | 0.16 / 0.72 / 1.76, 0.009 | 1 (8 s) | 0.17 / 0.77 / 1.45, 0.009 | 0 |
+| crowd seed 10 | 0.15 / 0.56 / 1.45, 0.007 | 1 (3 s) | 0.16 / 0.63 / 1.45, 0.008 | 0 |
+| crowd seed 11 | **0.17 / 1.60 / 3.16, 0.108** | 2 (16 s) | 0.16 / 0.59 / 1.45, 0.009 | 0 |
+| crowd seed 12 | 0.16 / 0.68 / 1.44, 0.010 | 0 | **1.46 / 8.36 / 9.77, 0.564** | 0 |
+| crowd seed 13 | **0.19 / 2.90 / 4.93, 0.142** | 2 (20 s) | 0.16 / 0.67 / 1.47, 0.011 | 0 |
+| crowd seed 14 | 0.15 / 0.79 / 1.44, 0.007 | 0 | 0.16 / 0.65 / 1.45, 0.010 | 0 |
+| crowd seed 15 | 0.18 / 0.70 / 1.45, 0.011 | 0 | 0.16 / 0.64 / 1.45, 0.009 | 0 |
+| clean (on: 3 runs) | 0.08 / 0.28 / 1.45, 0.006 | 0 | 0.09 / 0.40 / 1.45, 0.007; 0.08 / 0.31 / 1.45, 0.007; 0.09 / 0.42 / 1.45, 0.008 | 0; 0; 0 |
+
+| | lost (p95 > 1.5 m) | median of p95 (m) | worst max (m) | warmup restarts in 95-140 s |
+|---|---|---|---|---|
+| off | 4 of 15 (seeds 6, 8, 11, 13) | 0.79 | 10.95 | 13 in 10 runs |
+| on (2.5 s) | 1 of 15 (seed 12) | 0.67 | 9.77 | 0 |
+
+Every off loss followed a warmup restart in the swing (at 117-126 s, guards off for 6-20
+s, 2.3-4.9 m and 6-11 degrees of heading error by the time they were back). No on run
+restarted the warmup in the swing (one restart in all 15 on runs, a 2.5 s gap with an
+unseeded scan; the off runs had 5-13 each, most of them 1.0-2.0 s gaps). The on loss (seed 12)
+is the other mechanism: the guards stayed armed, an accepted alignment at 134 s turned
+`map -> odom` by 3.5 degrees, the corrections back (1.0-1.7 m) were held and disagreed at
+the release, and the pose walked off from 150 s; seed 12 off tracked. Clean runs are
+unchanged (p95 0.31-0.42 m on, 0.28 off; the 2026-12-11 clean runs 0.35-0.41). Two runs
+(clean on 3, seed 6 on) carry the runner's "odometry stalled" warning (a 14-20 s RKO-LIO
+registration loop); both tracked, and the odometry TF had no gap over 1.5 s.
+
+With one run per cell, 4 of 15 against 1 of 15 is not significant on its own (Fisher
+p = 0.33) and these losses do not repeat by seed (seed 6 was lost here off, and lost once in three
+runs on 2026-12-12; seed 10, lost there, tracked here on both sides). What the runs do show is
+the mechanism: the on runs never opened the 10-25 s unguarded window the off losses all
+went through. **Not a default yet**: the cost is that an odometry that jumps within a
+1-2.5 s gap is held until the guards' release instead of pulled in by NDT, which these
+runs do not exercise (the odometry jump release, `--seed-correction-odometry-jump-release-m`,
+looks only at intervals up to 0.5 s). Not run: the Go2 / JEPLO suites (no JEPLO data on
+this machine), a replay with injected odometry jumps across a gap, more than one run per
+seed. The guarded drift (seeds 11 after and 3 before of 2026-12-11, seed 12 on here)
+remains.
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`

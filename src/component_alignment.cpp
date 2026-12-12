@@ -163,7 +163,8 @@ PCLLocalization::SelectedRegistrationSeed PCLLocalization::selectRegistrationSee
     if (
       lidar_localization::isOdomSeedGap(
         last_odom_seed_stamp_sec_, scan_stamp_sec, scan_idle_sec_,
-        unseeded_scan_since_odom_seed_))
+        unseeded_scan_since_odom_seed_,
+        measurement_gate_config_.seed_correction_guard_odometry_gap_sec))
     {
       RCLCPP_WARN(
         get_logger(),

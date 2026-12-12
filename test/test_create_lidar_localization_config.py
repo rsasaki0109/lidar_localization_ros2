@@ -231,6 +231,30 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
             config_tool.make_params(args(seed_correction_tilt_deg=5.0))[key], 0.0
         )
 
+    def test_odometry_gap_is_opt_in_with_odometry(self):
+        key = "seed_correction_guard_odometry_gap_sec"
+        self.assertEqual(config_tool.make_params(args())[key], 1.0)
+        self.assertEqual(
+            config_tool.make_params(args(odom_tf_prediction=True))[key], 1.0
+        )
+        self.assertEqual(
+            config_tool.make_params(
+                args(odom_tf_prediction=True, seed_correction_odometry_gap_sec=2.5)
+            )[key],
+            2.5,
+        )
+        # 0 (and below) keeps the default; without odometry seeding it does not apply.
+        self.assertEqual(
+            config_tool.make_params(
+                args(odom_tf_prediction=True, seed_correction_odometry_gap_sec=-1.0)
+            )[key],
+            1.0,
+        )
+        self.assertEqual(
+            config_tool.make_params(args(seed_correction_odometry_gap_sec=2.5))[key],
+            1.0,
+        )
+
     def test_dynamic_objects_topic_is_opt_in(self):
         self.assertEqual(config_tool.make_params(args())["dynamic_objects_topic"], "")
         self.assertEqual(
