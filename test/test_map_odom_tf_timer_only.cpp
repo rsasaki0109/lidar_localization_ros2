@@ -74,8 +74,12 @@ void exercise(bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & li
   g_received.clear();
 
   if (timer_on) {
-    odom.header.stamp = rclcpp::Time(node.now().nanoseconds() + 1000000000LL, RCL_ROS_TIME);
+    // Two samples around now(): Foxy's tf2 drops the t = 1 s one (older than its
+    // 10 s cache), and a single sample cannot be interpolated at now().
     odom.transform.translation.x = 5.0;
+    odom.header.stamp = rclcpp::Time(node.now().nanoseconds() - 1000000000LL, RCL_ROS_TIME);
+    assert(node.tfbuffer_.setTransform(odom, "fixture", false));
+    odom.header.stamp = rclcpp::Time(node.now().nanoseconds() + 1000000000LL, RCL_ROS_TIME);
     assert(node.tfbuffer_.setTransform(odom, "fixture", false));
     // The node's own listener has received its map -> odom, stamped at most 1.5 s.
     // Foxy's tf2 bounds an odom -> base_link lookup at now() by that edge too
@@ -84,9 +88,12 @@ void exercise(bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & li
     geometry_msgs::msg::TransformStamped map_to_odom_sample;
     map_to_odom_sample.header.frame_id = node.global_frame_id_;
     map_to_odom_sample.child_frame_id = node.odom_frame_id_;
-    map_to_odom_sample.header.stamp = odom.header.stamp;
     map_to_odom_sample.transform.translation.x = 1.0;
     map_to_odom_sample.transform.rotation.w = 1;
+    map_to_odom_sample.header.stamp =
+      rclcpp::Time(node.now().nanoseconds() - 1000000000LL, RCL_ROS_TIME);
+    assert(node.tfbuffer_.setTransform(map_to_odom_sample, "fixture", false));
+    map_to_odom_sample.header.stamp = odom.header.stamp;
     assert(node.tfbuffer_.setTransform(map_to_odom_sample, "fixture", false));
     const rclcpp::Time before = node.now();
     node.timerPublishPose();
