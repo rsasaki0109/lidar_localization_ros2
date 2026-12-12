@@ -37,6 +37,8 @@ moving files into subdirectories.
 - `watch_alignment.py`, `watch_startup.py`: status watchers.
 - `tum_trajectory_to_pose_reference_csv*.py`, `augment_pointcloud_intensity.py`:
   dataset preparation.
+- `check_map_for_localization.py`: whether a map holds the localizer along a route
+  (docs/map_check.md); drives the `lidarloc_align_batch` executable.
 - `setup_local_env.sh`, `bootstrap_colcon_workspace.sh`: local developer
   environment setup; source or run these from the repository checkout.
 

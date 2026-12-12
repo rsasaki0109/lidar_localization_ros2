@@ -34,6 +34,7 @@ you have them, and works standalone or as the localization source for Nav2.
 | You want to | Go to |
 | --- | --- |
 | Localize your robot on a map you already have | [Install](#install), then [Quick start](#quick-start) |
+| Check that a map (e.g. from SLAM) will hold localization along a route | [Map check](docs/map_check.md) |
 | Run it on a Unitree Go2 or another MID-360 robot | [Go2 / MID-360 in five minutes](docs/go2_mid360_quickstart.md) |
 | Navigate with Nav2 | [Nav2](#nav2) |
 | Try it without a robot | [Run the public dataset](#try-it-without-a-robot) |
@@ -278,6 +279,7 @@ Using it:
 - [Without ROS 2](docs/core.md): the registration as a library (`lidar_localization_core`) with a C API, for simulators and offline tools
 - [Frames](docs/frame_contract.md) and [troubleshooting](docs/troubleshooting.md)
 - [Map alignment](docs/map_alignment.md): map frame and pose offsets
+- [Map check](docs/map_check.md): whether a map holds the localizer along a route, and where it does not
 - [Dynamic obstacles](docs/dynamic_obstacles.md): stress-test your localization with synthetic people and vehicles in your own bag
 - [Moving-object detection](docs/perception.md): detect moving objects by comparing scans with the map at the localizer's pose, and score it against the simulator's people
 

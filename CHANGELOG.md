@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- New `check_map_for_localization.py` checks whether a point cloud map, such as one a
+  SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
+  metres it aligns a scan to the map with the node's registration, from the
+  trajectory's pose and from six guesses 0.5 m / 5 degrees off it, and reports where the
+  alignment leaves the pose, where the scan is off the map, where the node's
+  `score_threshold` would reject it, where the guesses do not come back and where the
+  surfaces do not pin the pose (corridors, open ground). It writes a PASS / WARN / FAIL
+  verdict, the stretches that need attention, and a coloured PLY of the checked places,
+  and names a frame mismatch between map and trajectory as such. It runs on a new
+  executable, `lidarloc_align_batch` (built in the ROS 2 and the core-only builds), and
+  a new C API call, `lidarloc_last_horizontal_constraint`. Thresholds are set on
+  synthetic maps only so far.
 - The online Koide RKO-LIO profile
   (`tools/readme_media/koide_outdoor_hard_02b_online_rko.yaml`, used by
   `run_koide_public_bag.py`) sets `samplewise_gyro_prediction: true` and

@@ -94,6 +94,13 @@ function(lidar_localization_add_core_c_api_test)
   set_tests_properties(scan_tracker PROPERTIES TIMEOUT 60)
 endfunction()
 
+# lidarloc_align_batch: many (scan, guess) alignments against one map through
+# the C API, for scripts/check_map_for_localization.py (docs/map_check.md).
+function(lidar_localization_add_align_batch)
+  add_executable(lidarloc_align_batch src/lidarloc_align_batch.cpp)
+  target_link_libraries(lidarloc_align_batch lidar_localization_core)
+endfunction()
+
 if(LIDAR_LOCALIZATION_CORE_ONLY)
   find_package(PCL REQUIRED)
   find_package(Eigen3 REQUIRED)
@@ -107,6 +114,8 @@ if(LIDAR_LOCALIZATION_CORE_ONLY)
   endif()
   lidar_localization_add_core("${NDT_OMP_ROS2_INCLUDE_DIR}" "")
   install(TARGETS lidar_localization_core ARCHIVE DESTINATION lib)
+  lidar_localization_add_align_batch()
+  install(TARGETS lidarloc_align_batch RUNTIME DESTINATION bin)
   file(GLOB LIDAR_LOCALIZATION_CORE_HEADERS
     include/lidar_localization/*.hpp include/lidar_localization/*.h)
   install(FILES ${LIDAR_LOCALIZATION_CORE_HEADERS} DESTINATION include/lidar_localization)
@@ -265,8 +274,11 @@ add_definitions(${PCL_DEFINITIONS})
 
 ament_export_libraries(lidar_localization_component)
 
+lidar_localization_add_align_batch()
+
 install(TARGETS
   lidar_localization_node
+  lidarloc_align_batch
   relocalization_ndt_score_jobs
   generate_occupancy_map_from_pcd
   DESTINATION lib/${PROJECT_NAME})
@@ -294,6 +306,7 @@ set(LIDAR_LOCALIZATION_CONFIG_SCRIPTS
 
 set(LIDAR_LOCALIZATION_DATA_SCRIPTS
   scripts/augment_pointcloud_intensity.py
+  scripts/check_map_for_localization.py
   scripts/run_koide_public_bag.py
   scripts/tum_trajectory_to_pose_reference_csv.py
   scripts/tum_trajectory_to_pose_reference_csv_for_rosbag2.py)
@@ -833,6 +846,13 @@ if(BUILD_TESTING)
   set_tests_properties(removed_parameters PROPERTIES TIMEOUT 30)
 
   lidar_localization_add_core_c_api_test()
+
+  # The whole map check (scripts/check_map_for_localization.py) on a synthetic
+  # room and corridor, through the lidarloc_align_batch just built.
+  add_test(NAME check_map_for_localization
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/test/test_check_map_for_localization.py)
+  set_tests_properties(check_map_for_localization PROPERTIES TIMEOUT 300
+    ENVIRONMENT "LIDARLOC_ALIGN_BATCH=$<TARGET_FILE:lidarloc_align_batch>")
 
   add_executable(test_local_map_async_rebuild test/test_local_map_async_rebuild.cpp)
   target_link_libraries(test_local_map_async_rebuild lidar_localization_core)
