@@ -11,6 +11,11 @@
   (`/diagnostics`, `""` turns it off), `health_localizer_name`, `health_hold_tasks`,
   `health_timeout_sec`; without watchdog statuses the supervisor behaves as before.
   See docs/global_localization.md, "Holding through an input fault".
+- Docs: `docs/benchmark.md` records a negative result for the crowd drift after accepted
+  swing corrections (tilt steps of 2-8 degrees pass the guards): a per-correction
+  rotation limit and the release agreement of #379 did not beat
+  `seed_correction_guard_odometry_gap_sec` 2.5 alone over 15 seeds. Nothing merged,
+  defaults unchanged.
 - New `localization_safety_gate.py` (`launch/localization_safety_gate.launch.py`):
   sits between the velocity source and the base, forwards `cmd_vel_in` to
   `cmd_vel_out` while the localizer's runtime watchdog is healthy, and sends zero

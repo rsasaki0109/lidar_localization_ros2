@@ -2808,6 +2808,93 @@ this machine), a replay with injected odometry jumps across a gap, more than one
 seed. The guarded drift (seeds 11 after and 3 before of 2026-12-11, seed 12 on here)
 remains.
 
+### Crowd drift after accepted swing corrections: a negative result (2026-12-13)
+
+The drift left over in [the section above](#crowd-losses-in-the-swing-the-guards-warmup-after-a-stall-2026-12-12)
+(the guards armed, the corrections under their limits) has a mechanism, and the one
+fix tried for it did not help. Nothing is merged and no default changes.
+
+**Mechanism** (`outdoor_hard_02b`, 150 pedestrians, the 102-135 s swing). When the
+odometry has turned more than about 20 degrees since the last accepted scan, half of
+the accepted corrections tilt the pose by more than 2 degrees (2-8 degrees of tilt,
+1-3.5 degrees of heading), with a good fitness (0.1-0.4) and under 0.3 m of
+translation. In calm walking the tilt per correction has a median of about 0.3
+degrees, p95 1.4 degrees, and 3% are over 2 degrees. The guards let them through:
+
+- the tilt guard limits the total tilt of `map -> odom` (5 degrees), not the step, so
+  `map -> odom` bounces by 0.5-4.9 degrees;
+- the per-scan heading limit is 15 degrees;
+- at the release (after 30 rejections) the tilt guard is skipped, and the released pose
+  becomes the new tilt reference.
+
+The drifting runs leave the swing with `map -> odom` several degrees off (median tilt
+error at 140 s 2.9 degrees, against 0.2-0.3 degrees in runs that tracked), then drift;
+the corrections back are held and the release agreement fails. Seed 7 of the third arm
+below: corrections at 109-110 s with tilt 4.2 / 7.6 degrees and heading +2.2 / -1.7
+degrees, then no accepted correction for 29 s and 3-5 m off. The earlier seed 12 loss
+was a release at 134 s that turned the heading by 3.1 degrees and the tilt by 3.6.
+
+**Tried**, all on top of `seed_correction_guard_odometry_gap_sec` 2.5, 15 crowd seeds
+and 2 clean runs per arm, one run per seed, main `5b1c799` (`run_benchmark.py
+tools/benchmark/suites/dynamic_obstacles.yaml --case outdoor_hard_02b --repeats 1`,
+crowd `--scenario pedestrians --people 150 --person-shape human --active 40: --seed N`):
+
+- **base**: the gap 2.5 s alone.
+- **rot2**: a prototype per-correction rotation limit of 2 degrees (opt-in, rejecting
+  an odometry-seeded correction that turns the pose by more than the limit once the
+  guards are warmed up; not merged, so not in the repository).
+- **rel**: the release agreement of 8 of 10 with a rigid check (#379).
+  `odometry_restart` and planar-odometry options (#391) address other causes (odometry
+  restarts, planar odometry on ramps) and were not run.
+
+| | lost (p95 > 1.5 m) | median of p95 (m) | worst max (m) |
+|---|---|---|---|
+| base | 0 of 15 | 0.82 | 3.59 |
+| rot2 | 3 of 15 (seeds 3, 4, 15) | 0.79 | 214.55 |
+| rel | 2 of 15 (seeds 7, 12) | 0.76 | 5.81 |
+
+Clean runs: no loss in any arm. rot2 did what it was meant to: the median tilt error
+at 140 s fell from 2.89 to 1.27 degrees and the heading error from 0.86 to 0.25
+degrees (Mann-Whitney p = 0.12 and 0.34, so not significant at n = 15). But seed 15
+failed because of it: consecutive swing rejections, a release at 113.9 s that
+restarted the warmup, and the unguarded swing corrections that followed took the pose
+72 m off. Seeds 3 (startup) and 4 (off the map, re-acquisition 170-250 s) are other
+modes, unrelated to the limit. rel lost seeds 7 and 12, both this mechanism: it
+does not stop the bad corrections, it only changes how the hold ends.
+
+<details>
+<summary>Per seed: median / p95 / max horizontal error (m)</summary>
+
+| run | base | rot2 (rotation rejections) | rel |
+|---|---|---|---|
+| seed 1 | 0.17 / 1.03 / 1.46 | 0.18 / 1.01 / 5.90 (166) | 0.15 / 0.85 / 1.45 |
+| seed 2 | 0.15 / 0.91 / 1.46 | 0.16 / 0.88 / 1.45 (162) | 0.19 / 1.49 / 1.98 |
+| seed 3 | 0.16 / 1.21 / 3.59 | **0.58 / 205.24 / 214.55** (4) | 0.13 / 0.71 / 1.46 |
+| seed 4 | 0.16 / 1.03 / 1.46 | **0.29 / 3.48 / 3.85** (122) | 0.15 / 1.17 / 2.01 |
+| seed 5 | 0.15 / 0.82 / 1.45 | 0.14 / 0.86 / 1.46 (110) | 0.16 / 0.84 / 1.45 |
+| seed 6 | 0.16 / 1.07 / 1.47 | 0.22 / 0.77 / 2.95 (62) | 0.17 / 0.60 / 1.47 |
+| seed 7 | 0.15 / 0.48 / 1.45 | 0.14 / 0.61 / 1.45 (130) | **2.95 / 5.57 / 5.81** |
+| seed 8 | 0.16 / 1.00 / 1.46 | 0.18 / 0.53 / 1.46 (198) | 0.16 / 0.59 / 1.46 |
+| seed 9 | 0.16 / 0.79 / 1.45 | 0.17 / 0.79 / 2.55 (154) | 0.16 / 0.76 / 1.45 |
+| seed 10 | 0.15 / 0.74 / 1.45 | 0.13 / 0.78 / 1.45 (156) | 0.16 / 1.22 / 1.70 |
+| seed 11 | 0.16 / 0.68 / 1.46 | 0.14 / 0.71 / 1.61 (114) | 0.17 / 0.72 / 1.46 |
+| seed 12 | 0.17 / 0.69 / 1.45 | 0.18 / 0.56 / 1.44 (156) | **0.17 / 3.45 / 3.68** |
+| seed 13 | 0.17 / 0.60 / 2.11 | 0.16 / 1.19 / 1.59 (102) | 0.15 / 0.69 / 1.81 |
+| seed 14 | 0.16 / 0.82 / 1.57 | 0.16 / 0.77 / 1.44 (180) | 0.16 / 0.75 / 1.45 |
+| seed 15 | 0.16 / 0.95 / 1.46 | **20.22 / 72.22 / 73.83** (68) | 0.17 / 0.68 / 1.45 |
+| clean 1 | 0.08 / 0.35 / 2.97 | 0.08 / 0.29 / 1.44 (236) | 0.08 / 0.30 / 1.45 |
+| clean 2 | 0.08 / 0.27 / 1.45 | 0.08 / 0.29 / 1.45 (278) | 0.08 / 0.88 / 1.44 |
+
+</details>
+
+**Reading it.** Fisher exact, base against rot2 p = 0.22, against rel p = 0.48. Base
+lost 0 of 15 here and 1 of 15 on 2026-12-12, so this loss occurs in roughly 0-7% of
+runs; telling a fix from noise would take about 50 runs per arm, which is not worth
+the machine time for a rare mode. **Not merged, defaults unchanged.** Ideas left
+untested: clamp instead of reject (accept the translation, keep the odometry's
+attitude), and not restarting the warmup on a release during the swing (the way
+seed 15 failed).
+
 ### Map-difference object detection with the localizer's pose (2026-11-30)
 
 The prototype above, productised as a detector: `tools/perception/map_diff_object_detector.py`
