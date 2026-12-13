@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New opt-in `bbs3d_min_scan_points` (default 0, off) for the bbs3d G2 engine: when fewer
+  scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
+  returns no candidates and `search_error: too few scan points ...` instead of the
+  search's answers (docs/global_localization.md).
 - `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
   store, a place counts toward `review` only where the session is off the map before it
   by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts
