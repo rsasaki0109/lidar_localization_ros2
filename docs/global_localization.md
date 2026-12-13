@@ -315,6 +315,7 @@ and `search_info` (`elapsed_ms`, `timed_out`, `queue_capped`, `answers`, ...).
 | `bbs3d_top_k` | 8 | answers per query (`g2_bbs3d_top_k`) |
 | `bbs3d_min_separation_m` | 3.0 | answers at least this far apart (3D); 1 m left a refined alternative near nearly every top, and most starts went to the operator |
 | `bbs3d_relative_score_floor` / `bbs3d_min_score_ratio` | 0.9 / 0.0 | after the best answer, others need 90% of its score; absolute floor as a share of scan points |
+| `bbs3d_min_scan_points` | 0 (off) | refuse the answers when fewer scan points than this remain after the range crop and `bbs3d_scan_leaf_m`; the query then answers `search_error: too few scan points ...` and no candidates, so the caller tries again with another scan. A scan of few points (facing a wall, open ground, mostly blocked) fits many places with a high score ratio; set the floor from `search_info.scan_points` of good and bad queries on your own sensor and leaf |
 | `bbs3d_timeout_sec` | 10.0 | hard limit of one search (`g2_bbs3d_timeout_sec`, quickstart `--bbs3d-timeout-sec`); it returns the answers found so far, possibly none |
 | `bbs3d_max_queue_nodes` | 4,000,000 | cap of open nodes (32 bytes each); the search stops like on the time limit |
 | `bbs3d_num_threads` | 4 | OpenMP threads (`g2_bbs3d_num_threads`, quickstart `--bbs3d-threads`) |

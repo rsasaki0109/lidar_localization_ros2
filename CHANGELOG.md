@@ -11,6 +11,51 @@
   `global_localization_recovery.launch.py` (localizer, G2, reinitialization
   supervisor) instead of the plain localizer, `start_gate:=false` leaves the gate
   out. See docs/runtime.md, "Stopping the robot when localization fails".
+- New opt-in `bbs3d_min_scan_points` (default 0, off) for the bbs3d G2 engine: when fewer
+  scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
+  returns no candidates and `search_error: too few scan points ...` instead of the
+  search's answers (docs/global_localization.md).
+- New opt-in `verification_min_inlier_ratio` (`--verification-min-inlier-ratio`,
+  default 0, off) for the startup verification: a sample also needs `inlier_ratio` in
+  `/alignment_status` at least this high, besides the fitness threshold. The same check
+  decides when the pose is saved (docs/quickstart.md).
+- New opt-in `map_odom_tf_lead_s` (default 0, at most 1 s): with `map_odom_tf_timer_only`,
+  the pose timer stamps `map -> odom` this far ahead of `now()`, so a TF lookup at the
+  newest odom stamp is answered at once instead of waiting for the next tick
+  (docs/frame_contract.md). Without timer-only mode it has no effect.
+- `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
+  store, a place counts toward `review` only where the session is off the map before it
+  by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts
+  every place off. Places that got worse, none to FAIL, ask for `review` only at 5% of
+  the places or more than got better. On lidar_slam's 20-session NCLT lifelong store,
+  the sessions as off as those already there (ground truth) are now `adopt` instead of
+  `review` (docs/map_check.md#check-a-map-store-update).
+- New `check_map_update.py` checks an update of a lidar_slam map store for localization
+  (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
+  the map check on the map before the session and with it, along the session's route
+  with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
+  does). A session off the map before it at half the places where that map holds its
+  scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
+  that `store assess` then passed, and flagged the one 1.1 m off for review (lidar_slam's
+  `store assess` now calls both `inspect`). A place that only warned before and fails
+  with the session rejects it only when more places come to fail than stop failing
+  (otherwise `review`); on lidar_slam's 20-session NCLT lifelong store this rejects only
+  the session lidar_slam also calls `inspect`.
+- `check_map_for_localization.py`: the guesses off the pose come back to the alignment
+  with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
+  from the pose stopped short of it, instead of failing them all.
+- New `check_map_for_localization.py` checks whether a point cloud map, such as one a
+  SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
+  metres it aligns a scan to the map with the node's registration, from the
+  trajectory's pose and from six guesses 0.5 m / 5 degrees off it, and reports where the
+  alignment leaves the pose, where the scan is off the map, where the node's
+  `score_threshold` would reject it, where the guesses do not come back and where the
+  surfaces do not pin the pose (corridors, open ground). It writes a PASS / WARN / FAIL
+  verdict, the stretches that need attention, and a coloured PLY of the checked places,
+  and names a frame mismatch between map and trajectory as such. It runs on a new
+  executable, `lidarloc_align_batch` (built in the ROS 2 and the core-only builds), and
+  a new C API call, `lidarloc_last_horizontal_constraint`. Thresholds are set on
+  synthetic maps only so far.
 - `reinitialization_supervisor_node.py` holds through a localizer input fault: while
   the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
   silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle
@@ -20,6 +65,11 @@
   (`/diagnostics`, `""` turns it off), `health_localizer_name`, `health_hold_tasks`,
   `health_timeout_sec`; without watchdog statuses the supervisor behaves as before.
   See docs/global_localization.md, "Holding through an input fault".
+- Docs: `docs/benchmark.md` records a negative result for the crowd drift after accepted
+  swing corrections (tilt steps of 2-8 degrees pass the guards): a per-correction
+  rotation limit and the release agreement of #379 did not beat
+  `seed_correction_guard_odometry_gap_sec` 2.5 alone over 15 seeds. Nothing merged,
+  defaults unchanged.
 - New `localization_safety_gate.py` (`launch/localization_safety_gate.launch.py`):
   sits between the velocity source and the base, forwards `cmd_vel_in` to
   `cmd_vel_out` while the localizer's runtime watchdog is healthy, and sends zero

@@ -92,6 +92,17 @@ static void check(
       }
     }
   }
+  /* The room's walls pin the scan both ways: the horizontal constraint of the
+   * alignment is symmetric with both eigenvalues well above 0 (a share of the
+   * scan's points, so at most 1 together). */
+  double information[4];
+  assert(lidarloc_last_horizontal_constraint(core, information) == 0);
+  const double trace = information[0] + information[3];
+  const double det = information[0] * information[3] - information[1] * information[2];
+  const double weakest = trace / 2.0 - sqrt(fmax(0.0, trace * trace / 4.0 - det));
+  printf("%s: horizontal constraint trace %.3f, weakest %.3f\n", method, trace, weakest);
+  assert(fabs(information[1] - information[2]) < 1e-12);
+  assert(weakest > 0.02 && trace <= 1.0);
   lidarloc_destroy(core);
 }
 
@@ -551,6 +562,8 @@ int main(void)
   lidarloc_core * empty = lidarloc_create(&config, error, sizeof error);
   assert(empty);
   assert(lidarloc_align(empty, scan, n, guess, &result) != 0);
+  double information[4];
+  assert(lidarloc_last_horizontal_constraint(empty, information) != 0);
   lidarloc_destroy(empty);
 
   /* An unknown method is refused with a reason. */

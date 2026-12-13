@@ -406,6 +406,9 @@ class StartupParams:
     query_timeout_sec: float = 30.0
     verification_timeout_sec: float = 8.0
     verification_fitness_threshold: float = 1.5
+    # A verification sample also needs this inlier ratio (alignment_status
+    # inlier_ratio); 0 turns the check off.
+    verification_min_inlier_ratio: float = 0.0
     verification_samples: int = 3
     max_global_attempts: int = 6
     global_consensus_samples: int = 2
@@ -463,6 +466,28 @@ class StartupParams:
     global_consensus_near_alias_samples: int = 0
 
 
+def verification_sample_good(
+    tracking_good: bool,
+    fitness: float | None,
+    inlier_ratio: float | None,
+    params: StartupParams,
+) -> bool:
+    if not (
+        tracking_good
+        and fitness is not None
+        and math.isfinite(fitness)
+        and fitness <= params.verification_fitness_threshold
+    ):
+        return False
+    if params.verification_min_inlier_ratio <= 0.0:
+        return True
+    return (
+        inlier_ratio is not None
+        and math.isfinite(inlier_ratio)
+        and inlier_ratio >= params.verification_min_inlier_ratio
+    )
+
+
 def validate_startup_params(params: StartupParams) -> str | None:
     finite_values = (
         params.min_candidate_score,
@@ -471,6 +496,7 @@ def validate_startup_params(params: StartupParams) -> str | None:
         params.query_timeout_sec,
         params.verification_timeout_sec,
         params.verification_fitness_threshold,
+        params.verification_min_inlier_ratio,
         params.global_consensus_translation_m,
         params.global_consensus_yaw_deg,
         params.global_consensus_translation_per_odom_m,
@@ -504,6 +530,8 @@ def validate_startup_params(params: StartupParams) -> str | None:
         return "startup timeouts must be positive"
     if params.verification_fitness_threshold < 0.0:
         return "verification_fitness_threshold must be non-negative"
+    if not 0.0 <= params.verification_min_inlier_ratio <= 1.0:
+        return "verification_min_inlier_ratio must be between 0 and 1"
     if params.verification_samples < 1 or params.max_global_attempts < 1:
         return "verification samples and global attempts must be positive"
     if params.global_consensus_samples < 1:
@@ -596,6 +624,7 @@ class StartupObservation:
     diagnostic_fresh: bool = False
     tracking_good: bool = False
     fitness: float | None = None
+    inlier_ratio: float | None = None
 
 
 @dataclass(frozen=True)
@@ -1140,11 +1169,8 @@ def decide_startup(
     if state.name == STATE_NEEDS_OPERATOR:
         confirmations = state.confirmation_samples
         if obs.diagnostic_fresh:
-            good = (
-                obs.tracking_good
-                and obs.fitness is not None
-                and math.isfinite(obs.fitness)
-                and obs.fitness <= params.verification_fitness_threshold
+            good = verification_sample_good(
+                obs.tracking_good, obs.fitness, obs.inlier_ratio, params
             )
             confirmations = confirmations + 1 if good else 0
             state = replace(state, confirmation_samples=confirmations)
@@ -1349,11 +1375,8 @@ def decide_startup(
     if state.name == STATE_VERIFYING:
         confirmations = state.confirmation_samples
         if obs.diagnostic_fresh:
-            good = (
-                obs.tracking_good
-                and obs.fitness is not None
-                and math.isfinite(obs.fitness)
-                and obs.fitness <= params.verification_fitness_threshold
+            good = verification_sample_good(
+                obs.tracking_good, obs.fitness, obs.inlier_ratio, params
             )
             confirmations = confirmations + 1 if good else 0
             state = replace(state, confirmation_samples=confirmations)

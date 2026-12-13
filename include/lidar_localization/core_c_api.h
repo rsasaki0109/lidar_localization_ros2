@@ -116,6 +116,16 @@ int lidarloc_align(
   lidarloc_core * core, const float * xyz, size_t count, const double guess[16],
   lidarloc_result * result);
 
+/* After lidarloc_align or lidarloc_localize: how the map's surfaces under the
+ * last aligned scan pin it horizontally (registration_fitness.hpp,
+ * HorizontalConstraint): the summed outer products of the horizontal parts of
+ * the surface normals under the scan's points within inlier_ratio_distance_m of
+ * the map, over its point count, row-major 2x2 in the map's x, y. Both
+ * eigenvalues near 0 on bare ground, one near 0 along a corridor. Unlike the NDT
+ * Hessian, it does not see NDT's cells. 0 on success, nonzero when there is no
+ * aligned scan or the backend has no target search tree. */
+int lidarloc_last_horizontal_constraint(lidarloc_core * core, double information[4]);
+
 /* The tracking around each alignment in lidarloc_localize: the node's
  * measurement gate, its retry from the last accepted pose and its prediction
  * (the node's parameters of the same names; no IMU). */
