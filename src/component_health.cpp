@@ -5,6 +5,7 @@
 void PCLLocalization::declareHealthParameters()
 {
   declare_parameter("health_diagnostics_period_sec", 1.0);
+  declare_parameter("health_error_check_period_sec", 0.1);
   declare_parameter("health_diagnostics_topic", "/diagnostics");
   declare_parameter("health_cloud_timeout_sec", 1.0);
   declare_parameter("health_imu_timeout_sec", 0.5);
@@ -19,6 +20,7 @@ void PCLLocalization::declareHealthParameters()
 void PCLLocalization::loadHealthParameters()
 {
   get_parameter("health_diagnostics_period_sec", health_diagnostics_period_sec_);
+  get_parameter("health_error_check_period_sec", health_error_check_period_sec_);
   get_parameter("health_diagnostics_topic", health_diagnostics_topic_);
   get_parameter("health_cloud_timeout_sec", health_params_.cloud_timeout_sec);
   get_parameter("health_imu_timeout_sec", health_params_.imu_timeout_sec);
@@ -50,6 +52,10 @@ void PCLLocalization::loadHealthParameters()
   if (!std::isfinite(health_diagnostics_period_sec_) || health_diagnostics_period_sec_ < 0.0) {
     health_diagnostics_period_sec_ = 0.0;
   }
+  // 0 (or anything not below the publish period) checks only when publishing.
+  if (!std::isfinite(health_error_check_period_sec_) || health_error_check_period_sec_ < 0.0) {
+    health_error_check_period_sec_ = 0.0;
+  }
   if (!std::isfinite(scan_stamp_rewind_reset_sec_)) {
     scan_stamp_rewind_reset_sec_ = 0.0;
   }
@@ -65,8 +71,9 @@ void PCLLocalization::loadHealthParameters()
   health_monitor_.configure(health_params_, expect);
 
   RCLCPP_INFO(
-    get_logger(), "health_diagnostics_period_sec: %lf (topic %s)",
-    health_diagnostics_period_sec_, health_diagnostics_topic_.c_str());
+    get_logger(), "health_diagnostics_period_sec: %lf (topic %s), error check every %lf s",
+    health_diagnostics_period_sec_, health_diagnostics_topic_.c_str(),
+    health_error_check_period_sec_);
   RCLCPP_INFO(
     get_logger(),
     "health timeouts: cloud %.2f s, imu %.2f s, odom %.2f s, stuck %.2f s, "
@@ -92,6 +99,12 @@ void PCLLocalization::startRuntimeHealthMonitor()
     health_monitor_.noteInitialPose(steadyNowSec());
   }
   health_logged_levels_.clear();
+  health_published_errors_.clear();
+  // The first full report one period after activation, as without the fast check:
+  // until then every task is still "waiting", and an all-OK report before the first
+  // scan would read as healthy to a consumer such as the safety gate. A fault in
+  // that period (no cloud by the cloud timeout) is still published at once.
+  health_next_publish_sec_ = steadyNowSec() + health_diagnostics_period_sec_;
   if (health_diagnostics_period_sec_ <= 0.0) {
     return;
   }
@@ -104,10 +117,13 @@ void PCLLocalization::startRuntimeHealthMonitor()
     health_callback_group_ =
       create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   }
+  const bool fast_check = health_error_check_period_sec_ > 0.0 &&
+    health_error_check_period_sec_ < health_diagnostics_period_sec_;
   health_timer_ = create_wall_timer(
     std::chrono::duration_cast<std::chrono::nanoseconds>(
-      std::chrono::duration<double>(health_diagnostics_period_sec_)),
-    std::bind(&PCLLocalization::publishRuntimeHealth, this),
+      std::chrono::duration<double>(
+        fast_check ? health_error_check_period_sec_ : health_diagnostics_period_sec_)),
+    std::bind(&PCLLocalization::onRuntimeHealthTimer, this),
     health_callback_group_);
 }
 
@@ -120,6 +136,29 @@ void PCLLocalization::stopRuntimeHealthMonitor()
   if (health_pub_) {
     health_pub_->on_deactivate();
   }
+}
+
+void PCLLocalization::onRuntimeHealthTimer()
+{
+  if (shutting_down_.load(std::memory_order_acquire) || !health_pub_) {
+    return;
+  }
+  const double steady_now = steadyNowSec();
+  const bool fast_check = health_error_check_period_sec_ > 0.0 &&
+    health_error_check_period_sec_ < health_diagnostics_period_sec_;
+  // A small slack so a tick that lands a hair before the period still publishes.
+  const double slack = 0.25 * health_error_check_period_sec_;
+  if (fast_check && steady_now + slack < health_next_publish_sec_) {
+    // Between publications: publish early only when an ERROR appeared or cleared,
+    // so a short dropout is reported (and acted on) without waiting a full period.
+    const auto errors = lidar_localization::RuntimeHealthMonitor::windowFreeErrors(
+      health_monitor_.evaluate(steady_now, false));
+    if (errors == health_published_errors_) {
+      return;
+    }
+  }
+  publishRuntimeHealth();
+  health_next_publish_sec_ = steady_now + health_diagnostics_period_sec_;
 }
 
 void PCLLocalization::publishRuntimeHealth()
@@ -137,6 +176,7 @@ void PCLLocalization::publishRuntimeHealth()
       "wrong until it is set again", clock_rewind);
   }
   const auto reports = health_monitor_.evaluate(steady_now);
+  health_published_errors_ = lidar_localization::RuntimeHealthMonitor::windowFreeErrors(reports);
 
   diagnostic_msgs::msg::DiagnosticArray array;
   array.header.stamp = ros_now;

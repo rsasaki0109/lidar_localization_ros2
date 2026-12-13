@@ -333,8 +333,10 @@ public:
     return rewind;
   }
 
-  // Evaluates every task and starts a new rate/timing window.
-  std::vector<HealthReport> evaluate(double now_sec)
+  // Evaluates every task and, with new_window, starts a new rate/timing window.
+  // Without it the reports read the window so far, which is how a fast check
+  // between two publications looks for a new fault without cutting the window.
+  std::vector<HealthReport> evaluate(double now_sec, bool new_window = true)
   {
     std::lock_guard<std::mutex> lock(mutex_);
     std::vector<HealthReport> reports;
@@ -362,6 +364,9 @@ public:
     reports.push_back(processingReport(now_sec, window_sec));
     reports.push_back(timeReport(now_sec));
     reports.push_back(localizationReport(now_sec, since_start));
+    if (!new_window) {
+      return reports;
+    }
 
     // New window.
     s_.window_start_sec_ = now_sec;
@@ -377,6 +382,20 @@ public:
     s_.odom_tf_window_attempts_ = 0;
     s_.odom_tf_window_seeded_ = 0;
     return reports;
+  }
+
+  // The tasks at ERROR whose ERROR does not depend on the window: every task but
+  // "odom tf", which judges the whole window. A change of this set is worth
+  // publishing at once; a partial window cannot fake one.
+  static std::vector<std::string> windowFreeErrors(const std::vector<HealthReport> & reports)
+  {
+    std::vector<std::string> names;
+    for (const auto & report : reports) {
+      if (report.level == HealthLevel::kError && report.name != "odom tf") {
+        names.push_back(report.name);
+      }
+    }
+    return names;
   }
 
   // The worst level of a set of reports.
