@@ -499,6 +499,19 @@ def decide(
                 replace(state, name=STATE_AWAIT_QUERY, query_issued_sec=None),
             )
         reply_scores = _resolve_candidate_scores(obs)
+        if reply_scores is not None and not requested and not state.alias_confirmed:
+            # The localizer recovered while the query was in flight: the reply is
+            # no longer needed, so neither publish it over a tracking localizer
+            # nor charge it to the attempt budget. After a reset of this episode,
+            # the cooldown still runs the self-clear cross-check.
+            cleared = replace(
+                state, query_issued_sec=None, candidate_scores=(), candidate_index=0
+            )
+            if params.enable_confirm_cross_check and state.last_reset_sec is not None:
+                return _cooldown(cleared, now, "request_cleared_during_query")
+            return SupervisorDecision(
+                ACTION_NONE, "request_cleared", _reset_to_idle(cleared)
+            )
         if reply_scores is not None:
             if reply_scores and reply_scores[0] >= params.min_candidate_score:
                 # Publish the best candidate and start walking the ranked list.
@@ -737,10 +750,10 @@ def decide(
         if inputs_unhealthy:
             # Every way out of here queries or re-arms a query; wait for inputs.
             return _input_hold(state, now)
-        if state.attempts >= params.max_attempts:
-            return SupervisorDecision(
-                ACTION_GIVE_UP, "attempts_exhausted", _to_exhausted(state)
-            )
+        # A cleared request is checked before the attempt ceiling: when the
+        # localizer recovers during the last attempt's query or cooldown, the
+        # episode ends (back to idle) instead of giving up on a problem that is
+        # already gone.
         if not requested and not state.alias_confirmed:
             if params.enable_confirm_cross_check and state.last_reset_sec is not None:
                 return SupervisorDecision(
@@ -756,6 +769,10 @@ def decide(
                 )
             return SupervisorDecision(
                 ACTION_NONE, "request_cleared", _reset_to_idle(state)
+            )
+        if state.attempts >= params.max_attempts:
+            return SupervisorDecision(
+                ACTION_GIVE_UP, "attempts_exhausted", _to_exhausted(state)
             )
         return SupervisorDecision(
             ACTION_NONE,
