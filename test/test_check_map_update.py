@@ -5,6 +5,7 @@ update, the session's offset from the map before it, and the verdict."""
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -277,6 +278,62 @@ class MainTest(unittest.TestCase):
                 summary = json.loads((out / "summary.json").read_text())
                 self.assertNotIn("checks", summary)
                 self.assertTrue((out / "report.md").is_file())
+
+    def test_live_into_the_store(self):
+        # A stand-in lidarslam whose live writes a keep assessment for session 0003.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            package = tmp / "fake" / "lidarslam"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("")
+            (package / "__main__.py").write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "args = sys.argv[1:]\n"
+                "assert args[0] == 'live' and '--assess-update' in args\n"
+                "assert '--odometry-params' in args\n"
+                "out = Path(args[args.index('--out') + 1]) / 'update_assessment'\n"
+                "out.mkdir(parents=True)\n"
+                "(out / 'summary.json').write_text(json.dumps("
+                "{'session': '0003', 'recommendation': 'keep'}))\n"
+            )
+            store = tmp / "store"
+            store.mkdir()
+            env = dict(os.environ)
+            os.environ["PYTHONPATH"] = str(tmp / "fake")
+            try:
+                status = update.main(
+                    [
+                        "--store",
+                        str(store),
+                        "--bag",
+                        str(tmp / "bag"),
+                        "--live",
+                        "--live-args",
+                        "--odometry-params odom.yaml",
+                    ]
+                )
+            finally:
+                os.environ.clear()
+                os.environ.update(env)
+            self.assertEqual(status, 0)
+            checks = store / update.CHECKS_DIR
+            summary = json.loads((checks / "0003" / "summary.json").read_text())
+            self.assertEqual(summary["verdict"], "keep")
+            # The live run sits next to the check; nothing pending is left.
+            self.assertTrue(
+                (
+                    checks / "0003" / "run" / "update_assessment" / "summary.json"
+                ).is_file()
+            )
+            self.assertEqual(sorted(p.name for p in checks.iterdir()), ["0003"])
+
+    def test_live_needs_a_bag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            status = update.main(
+                ["--store", tmp, "--scans-dir", tmp, "--live", "--out", tmp + "/o"]
+            )
+            self.assertEqual(status, 2)
 
     def test_no_assessment_is_bad_input(self):
         with tempfile.TemporaryDirectory() as tmp:

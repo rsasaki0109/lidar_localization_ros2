@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `check_map_update.py --live`: adds the bag to the lidar_slam store (`python -m lidarslam
+  live --assess-update`, `--live-args`) and checks the session in one command. Without
+  `--out`, the check is kept in `STORE/localization_checks/ID` (the live run in its `run/`),
+  the earlier checks there are its `--history`, and the exported maps and scans are deleted
+  after it (`--keep-maps`). `--run` is no longer required with `--live`; `--live-bag` names
+  the bag for live when the check reads `--scans-dir`.
 - Changed default: the runtime watchdog's `localization` task no longer turns ERROR on
   a single alignment status at ERROR. One scan that is empty or too sparse after
   filtering (`filtered_scan_empty`), or whose registration failed, is now a WARN;
