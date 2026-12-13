@@ -1767,3 +1767,157 @@ def test_unknown_input_health_keeps_the_previous_behavior():
         inputs_healthy=True,
     )
     assert base == unknown == healthy
+
+
+# --- Gate: a recovery during the last attempt ends the episode, not a give-up ---
+
+
+def _last_attempt_params():
+    return rsp.SupervisorParams(
+        request_debounce_sec=1.0,
+        min_seconds_between_attempts=5.0,
+        max_attempts=2,
+        min_candidate_score=0.6,
+        enable_confirm_cross_check=True,
+    )
+
+
+def test_recovery_during_the_last_cooldown_returns_to_idle_instead_of_giving_up():
+    # The crowd-replay race: the last query's weak reply sends the episode to
+    # cooldown, the localizer recovers meanwhile, and the cooldown used to end in
+    # attempts_exhausted before it looked at the request.
+    params = _last_attempt_params()
+    stuck = run(params, 40, requested=True, candidate_score=0.1, query_latency=3)
+    assert rsp.ACTION_GIVE_UP in actions(stuck)
+    last_query = [e[0] for e in stuck if e[1] == rsp.ACTION_QUERY][-1]
+    give_up = next(e[0] for e in stuck if e[1] == rsp.ACTION_GIVE_UP)
+
+    # Request clears after the last reply, before the cooldown elapses.
+    clears_at = last_query + 4.0
+    assert clears_at < give_up
+    events = run(
+        params,
+        40,
+        requested=lambda now: now < clears_at,
+        candidate_score=0.1,
+        query_latency=3,
+    )
+    assert rsp.ACTION_GIVE_UP not in actions(events)
+    assert rsp.STATE_EXHAUSTED not in [e[3] for e in events]
+    assert actions(events).count(rsp.ACTION_QUERY) == params.max_attempts
+    cleared = [e for e in events if e[2] == "request_cleared"]
+    assert cleared and cleared[0][3] == rsp.STATE_IDLE
+    assert events[-1][3] == rsp.STATE_IDLE
+
+
+def test_cooldown_at_the_attempt_ceiling_checks_the_request_first():
+    params = _last_attempt_params()
+    state = rsp.SupervisorState(
+        name=rsp.STATE_COOLDOWN, attempts=2, cooldown_since_sec=100.0
+    )
+    cleared = rsp.decide(
+        params,
+        state,
+        rsp.SupervisorObservation(now_sec=106.0, reinitialization_requested=False),
+    )
+    assert cleared.action == rsp.ACTION_NONE
+    assert cleared.reason == "request_cleared"
+    assert cleared.state.name == rsp.STATE_IDLE
+    assert cleared.state.attempts == 0
+
+    # Still requested: the ceiling still gives up.
+    still = rsp.decide(
+        params,
+        state,
+        rsp.SupervisorObservation(now_sec=106.0, reinitialization_requested=True),
+    )
+    assert still.action == rsp.ACTION_GIVE_UP
+    assert still.reason == "attempts_exhausted"
+    assert still.state.name == rsp.STATE_EXHAUSTED
+
+
+def test_cooldown_at_the_ceiling_after_a_reset_still_cross_checks_the_recovery():
+    params = _last_attempt_params()
+    state = rsp.SupervisorState(
+        name=rsp.STATE_COOLDOWN,
+        attempts=2,
+        last_reset_sec=90.0,
+        cooldown_since_sec=100.0,
+    )
+    dec = rsp.decide(
+        params,
+        state,
+        rsp.SupervisorObservation(now_sec=106.0, reinitialization_requested=False),
+    )
+    assert dec.action == rsp.ACTION_QUERY
+    assert dec.reason == "self_clear_cross_check_query"
+    assert dec.state.name == rsp.STATE_VERIFYING
+
+
+def test_reply_after_the_request_cleared_is_neither_published_nor_charged():
+    params = _last_attempt_params()
+    waiting = rsp.SupervisorState(
+        name=rsp.STATE_AWAIT_CANDIDATES, attempts=1, query_issued_sec=10.0
+    )
+    for scores in ((0.95, 0.9), (0.1,), ()):
+        dec = rsp.decide(
+            params,
+            waiting,
+            rsp.SupervisorObservation(
+                now_sec=12.0,
+                reinitialization_requested=False,
+                candidate_scores=scores,
+            ),
+        )
+        assert dec.action == rsp.ACTION_NONE, scores
+        assert dec.reason == "request_cleared"
+        assert dec.state.name == rsp.STATE_IDLE
+        assert dec.state.attempts == 0
+        assert dec.state.candidate_scores == ()
+
+
+def test_reply_after_the_request_cleared_keeps_the_cross_check_after_a_reset():
+    params = _last_attempt_params()
+    waiting = rsp.SupervisorState(
+        name=rsp.STATE_AWAIT_CANDIDATES,
+        attempts=1,
+        query_issued_sec=10.0,
+        last_reset_sec=2.0,
+    )
+    dec = rsp.decide(
+        params,
+        waiting,
+        rsp.SupervisorObservation(
+            now_sec=12.0, reinitialization_requested=False, candidate_scores=(0.95,)
+        ),
+    )
+    assert dec.action == rsp.ACTION_NONE
+    assert dec.reason == "request_cleared_during_query"
+    assert dec.state.name == rsp.STATE_COOLDOWN
+    assert dec.state.attempts == 1
+    after = rsp.decide(
+        params,
+        dec.state,
+        rsp.SupervisorObservation(now_sec=17.0, reinitialization_requested=False),
+    )
+    assert after.reason == "self_clear_cross_check_query"
+
+
+def test_reply_while_an_alias_is_confirmed_is_still_used():
+    # A confirmed alias keeps the episode going without the request.
+    params = _last_attempt_params()
+    waiting = rsp.SupervisorState(
+        name=rsp.STATE_AWAIT_CANDIDATES,
+        attempts=1,
+        query_issued_sec=10.0,
+        alias_confirmed=True,
+    )
+    dec = rsp.decide(
+        params,
+        waiting,
+        rsp.SupervisorObservation(
+            now_sec=12.0, reinitialization_requested=False, candidate_scores=(0.95,)
+        ),
+    )
+    assert dec.action == rsp.ACTION_PUBLISH_RESET
+    assert dec.reason == "reset_published"
