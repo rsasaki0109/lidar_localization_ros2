@@ -513,6 +513,7 @@ public:
   // The attempt whose status is being published, for /alignment_status.
   double status_registration_fitness_score_{std::numeric_limits<double>::quiet_NaN()};
   double status_inlier_ratio_{std::numeric_limits<double>::quiet_NaN()};
+  double status_transform_probability_{std::numeric_limits<double>::quiet_NaN()};
   std::string status_map_distance_filter_status_{"disabled"};
   double status_map_distance_filter_m_{std::numeric_limits<double>::quiet_NaN()};
   double status_map_distance_filter_kept_ratio_{std::numeric_limits<double>::quiet_NaN()};

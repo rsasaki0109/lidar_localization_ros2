@@ -25,6 +25,7 @@ struct AlignmentAttempt
   double alignment_time_sec{0.0};
   // Final iteration count of the backend; -1 when it does not report one.
   int registration_iterations{-1};
+  double transform_probability{std::numeric_limits<double>::quiet_NaN()};
   // The score the gate, the covariance, the recovery and the EKF and GTSAM backends read.
   // It is the registration's fitness, or with min_inlier_ratio the inlier ratio on the
   // same scale.

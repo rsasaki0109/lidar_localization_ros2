@@ -10,6 +10,7 @@ void PCLLocalization::publishAlignmentStatusForAttempt(
 {
   status_registration_fitness_score_ = attempt.registration_fitness_score;
   status_inlier_ratio_ = attempt.inlier_ratio;
+  status_transform_probability_ = attempt.transform_probability;
   status_map_distance_filter_status_ = attempt.map_distance_filter_status;
   status_map_distance_filter_m_ = attempt.map_distance_filter_m;
   status_map_distance_filter_kept_ratio_ = attempt.map_distance_filter_input_points > 0 ?
@@ -37,6 +38,7 @@ void PCLLocalization::publishAlignmentStatusForAttempt(
     attempt.registration_iterations);
   status_registration_fitness_score_ = std::numeric_limits<double>::quiet_NaN();
   status_inlier_ratio_ = std::numeric_limits<double>::quiet_NaN();
+  status_transform_probability_ = std::numeric_limits<double>::quiet_NaN();
   status_map_distance_filter_status_ = "disabled";
   status_map_distance_filter_m_ = std::numeric_limits<double>::quiet_NaN();
   status_map_distance_filter_kept_ratio_ = std::numeric_limits<double>::quiet_NaN();
@@ -277,6 +279,7 @@ PCLLocalization::prepareAlignmentDiagnosticValuesInput(
   diagnostic_input.point_timestamp_unit = point_timestamp_unit_name_;
   diagnostic_input.registration_fitness_score = status_registration_fitness_score_;
   diagnostic_input.inlier_ratio = status_inlier_ratio_;
+  diagnostic_input.transform_probability = status_transform_probability_;
   diagnostic_input.map_distance_filter_status = status_map_distance_filter_status_;
   diagnostic_input.map_distance_filter_m = status_map_distance_filter_m_;
   diagnostic_input.map_distance_filter_kept_ratio = status_map_distance_filter_kept_ratio_;

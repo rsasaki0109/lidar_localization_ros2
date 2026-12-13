@@ -681,6 +681,9 @@ RegistrationAlignResult RegistrationEngine::align(const Eigen::Matrix4f & guess)
     std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
   result.has_converged = registration_->hasConverged();
   result.iterations = registration_objects_.finalIterationCount();
+  if (registration_objects_.ndt_omp) {
+    result.transform_probability = registration_objects_.ndt_omp->getTransformationProbability();
+  }
   if (result.has_converged) {
     result.final_transformation = registration_->getFinalTransformation();
   }

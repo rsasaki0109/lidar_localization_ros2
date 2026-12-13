@@ -17,6 +17,7 @@
 #include <functional>
 #include <future>
 #include <mutex>
+#include <limits>
 #include <optional>
 #include <string>
 
@@ -93,6 +94,8 @@ struct RegistrationAlignResult
   bool has_converged{false};
   // -1 when the backend does not report it.
   int iterations{-1};
+  // NDT_OMP's transform probability (mean score per point); NaN for the other backends.
+  double transform_probability{std::numeric_limits<double>::quiet_NaN()};
   Eigen::Matrix4f final_transformation{Eigen::Matrix4f::Identity()};
   double alignment_time_sec{0.0};
 };
