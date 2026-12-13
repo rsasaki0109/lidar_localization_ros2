@@ -475,6 +475,7 @@ public:
   // external odometry restart), see checkOdomContinuity. Off by default.
   lidar_localization::OdomDiscontinuityParams odom_discontinuity_params_;
   std::optional<lidar_localization::OdomContinuitySample> odom_continuity_reference_;
+  std::optional<lidar_localization::OdomContinuitySample> odom_restart_reference_;
   // Set when the anchor was dropped: the seed correction guards warm up again at
   // the next odometry-seeded scan, as after an odometry seed gap.
   bool odom_discontinuity_warmup_pending_{false};
@@ -873,6 +874,9 @@ public:
   // reference, for a sample about to become the new anchor).
   bool observeOdomContinuity(
     const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor = true);
+  // The near-identity restart trigger, on the newest odom -> base_link sample.
+  bool observeOdomRestartNearOrigin(bool drop_anchor);
+  void dropMapToOdomAnchorAfterOdomRestart();
   void publishBridgePoseAsRejectedOutput(const builtin_interfaces::msg::Time & stamp);
   void fillPoseCovariance(double fitness_score);
 

@@ -303,14 +303,19 @@ bool PCLLocalization::lookupOdomBridgePoseMatrix(
 bool PCLLocalization::observeOdomContinuity(
   const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor)
 {
+  if (!observeOdomRestartNearOrigin(drop_anchor)) {
+    return false;
+  }
   if (!(odom_discontinuity_params_.min_jump_m > 0.0)) {
     return true;
   }
   const auto & t = odom_to_base_link.transform.translation;
   const lidar_localization::OdomContinuitySample sample{
     rclcpp::Time(odom_to_base_link.header.stamp).seconds(), Eigen::Vector3d(t.x, t.y, t.z)};
+  auto jump_params = odom_discontinuity_params_;
+  jump_params.restart_min_gap_s = 0.0;
   const auto verdict = lidar_localization::checkOdomContinuity(
-    odom_discontinuity_params_, odom_continuity_reference_, sample);
+    jump_params, odom_continuity_reference_, sample);
   if (verdict == lidar_localization::OdomContinuityVerdict::kNotNewer) {
     return true;
   }
@@ -331,12 +336,64 @@ bool PCLLocalization::observeOdomContinuity(
     (sample.position - previous->position).norm(), sample.stamp_sec - previous->stamp_sec,
     odom_discontinuity_params_.min_jump_m, odom_discontinuity_params_.max_speed_mps,
     global_frame_id_.c_str(), odom_frame_id_.c_str());
+  dropMapToOdomAnchorAfterOdomRestart();
+  return false;
+}
+
+bool PCLLocalization::observeOdomRestartNearOrigin(bool drop_anchor)
+{
+  // Judged on the newest odom -> base_link sample only: a lookup at a scan stamp inside
+  // the restart gap interpolates between the old and the new origin and hides both.
+  // The sample about to become a new anchor is skipped, as for the jump check.
+  if (!(odom_discontinuity_params_.restart_min_gap_s > 0.0) || !drop_anchor) {
+    return true;
+  }
+  geometry_msgs::msg::TransformStamped latest;
+  try {
+    latest = tfbuffer_.lookupTransform(odom_frame_id_, base_frame_id_, tf2::TimePointZero);
+  } catch (tf2::TransformException &) {
+    return true;
+  }
+  const auto & t = latest.transform.translation;
+  const lidar_localization::OdomContinuitySample sample{
+    rclcpp::Time(latest.header.stamp).seconds(), Eigen::Vector3d(t.x, t.y, t.z),
+    tf2::getYaw(latest.transform.rotation)};
+  auto restart_params = odom_discontinuity_params_;
+  restart_params.min_jump_m = 0.0;
+  const auto verdict = lidar_localization::checkOdomContinuity(
+    restart_params, odom_restart_reference_, sample);
+  if (verdict == lidar_localization::OdomContinuityVerdict::kNotNewer) {
+    return true;
+  }
+  const auto previous = odom_restart_reference_;
+  odom_restart_reference_ = sample;
+  if (
+    verdict != lidar_localization::OdomContinuityVerdict::kRestartNearOrigin ||
+    !has_last_good_map_to_odom_)
+  {
+    return true;
+  }
+  RCLCPP_WARN(
+    get_logger(),
+    "%s -> %s came back near the identity (%.2f m, %.1f deg) after %.2f s without samples, "
+    "%.2f m and %.1f deg from the last sample before: the odometry restarted? Dropping the "
+    "frozen %s -> %s anchor; the next registration re-anchors",
+    odom_frame_id_.c_str(), base_frame_id_.c_str(), sample.position.head<2>().norm(),
+    std::abs(sample.yaw) * 180.0 / M_PI, sample.stamp_sec - previous->stamp_sec,
+    (sample.position - previous->position).head<2>().norm(),
+    std::abs(std::remainder(sample.yaw - previous->yaw, 2.0 * M_PI)) * 180.0 / M_PI,
+    global_frame_id_.c_str(), odom_frame_id_.c_str());
+  dropMapToOdomAnchorAfterOdomRestart();
+  return false;
+}
+
+void PCLLocalization::dropMapToOdomAnchorAfterOdomRestart()
+{
   has_last_good_map_to_odom_ = false;
   pending_reacquisition_map_to_odom_.reset();
   odom_bridge_transform_history_.clear();
   has_last_odom_bridge_source_advance_node_stamp_ = false;
   odom_discontinuity_warmup_pending_ = true;
-  return false;
 }
 
 void PCLLocalization::publishBridgePoseAsRejectedOutput(

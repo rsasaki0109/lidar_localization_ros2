@@ -179,6 +179,13 @@ void PCLLocalization::initializeParameters()
   get_parameter("level_map_to_odom_tf_only", level_map_to_odom_tf_only_);
   get_parameter("odom_discontinuity_min_jump_m", odom_discontinuity_params_.min_jump_m);
   get_parameter("odom_discontinuity_max_speed_mps", odom_discontinuity_params_.max_speed_mps);
+  get_parameter("odom_restart_min_gap_s", odom_discontinuity_params_.restart_min_gap_s);
+  get_parameter("odom_restart_origin_radius_m", odom_discontinuity_params_.restart_origin_radius_m);
+  get_parameter("odom_restart_min_jump_m", odom_discontinuity_params_.restart_min_jump_m);
+  odom_discontinuity_params_.restart_origin_yaw_rad =
+    get_parameter("odom_restart_origin_yaw_deg").as_double() * M_PI / 180.0;
+  odom_discontinuity_params_.restart_min_jump_yaw_rad =
+    get_parameter("odom_restart_min_jump_yaw_deg").as_double() * M_PI / 180.0;
   get_parameter("map_odom_tf_timer_only", map_odom_tf_timer_only_);
   get_parameter("map_odom_tf_lead_s", map_odom_tf_lead_s_);
   if (!(map_odom_tf_lead_s_ >= 0.0 && map_odom_tf_lead_s_ <= 1.0)) {
@@ -653,6 +660,15 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(
     get_logger(), "odom_discontinuity: min_jump_m=%lf max_speed_mps=%lf",
     odom_discontinuity_params_.min_jump_m, odom_discontinuity_params_.max_speed_mps);
+  RCLCPP_INFO(
+    get_logger(),
+    "odom_restart: min_gap_s=%lf origin_radius_m=%lf origin_yaw_rad=%lf min_jump_m=%lf "
+    "min_jump_yaw_rad=%lf",
+    odom_discontinuity_params_.restart_min_gap_s,
+    odom_discontinuity_params_.restart_origin_radius_m,
+    odom_discontinuity_params_.restart_origin_yaw_rad,
+    odom_discontinuity_params_.restart_min_jump_m,
+    odom_discontinuity_params_.restart_min_jump_yaw_rad);
   RCLCPP_INFO(get_logger(), "map_odom_tf_timer_only: %d", map_odom_tf_timer_only_);
   RCLCPP_INFO(get_logger(), "map_odom_tf_lead_s: %f", map_odom_tf_lead_s_);
   RCLCPP_INFO(

@@ -898,6 +898,43 @@ The next accepted registration re-anchors, and the seed correction guards warm u
 A restart that leaves the robot within `max_speed_mps` x the restart time of the old
 origin is not detected; raise `max_speed_mps` only as far as the platform cannot move.
 
+Such a restart near the old origin is caught by where the odometry comes back instead.
+Set `odom_restart_min_gap_s` (default 0, off) to enable a second trigger with the same
+action: after more than `odom_restart_min_gap_s` without a new `odom -> base_link`
+sample, the next sample is within `odom_restart_origin_radius_m` (default 2.0) and
+`odom_restart_origin_yaw_deg` (default 45) of the identity, and it differs from the
+last sample before the gap by more than `odom_restart_min_jump_m` (default 1.0, in x/y)
+or `odom_restart_min_jump_yaw_deg` (default 20). The node then logs "came back near the
+identity ... after ... s without samples" and drops the anchor. The yaw check matters:
+a restart in place changes the heading at ordinary turning rates, so no rate limit can
+separate it from a real turn.
+
+Starting values from private recordings (one robot, a planar `robot_localization` EKF
+for `odom -> base_link`; the EKF process killed and started again 1 s later, so the
+localizer saw a gap of 2.4-4.9 s). The node was replayed with each setting; "back" means
+within 0.3 m and 3 deg of the same replay without restarts:
+
+| | restart near the old origin, outdoor (2.5 m, 159 deg) | restart near the old origin, indoor (0.4-1.1 m, 31-56 deg) | replays without restarts (380 s indoor, 80 min outdoor) |
+|---|---|---|---|
+| without the trigger (jump check on or off) | not detected; 35 m / 158 deg off, never back | not detected; 2 of 4 replays never back | no fire |
+| near-identity trigger (`odom_restart_min_gap_s: 1.0`) | detected in 2 of 2; back after 4.1-4.4 s | detected in 9 of 10; of those, 5 back within 7 s, 3 after about 27 s, 1 never | no fire |
+
+The first sample after the gap was within 0.9 m of the identity every time, but up to 36
+deg from it in yaw: when the odometry restarts during a turn, it has integrated part of
+the turn by the time its first transform is published. Hence the default of 45 deg (the
+one miss above was with 10 deg). Indoors, in a corridor that constrains the position
+poorly along its length, the registration after the anchor drop sometimes converged on
+a wrong pose; the trigger makes the restart visible and lets the localizer re-anchor, it
+cannot make that registration right.
+
+The trigger judges only the newest `odom -> base_link` sample: a lookup at a scan stamp
+inside the gap interpolates between the old and the new origin and hides both.
+
+The false-positive side is tested only on these two drives. An odometry that stalls for
+longer than `odom_restart_min_gap_s` and then resumes near its own origin, more than
+`odom_restart_min_jump_m` or `odom_restart_min_jump_yaw_deg` away from where it stopped,
+would also fire and drop a good anchor.
+
 ### Pose jumps while the sensor is covered
 
 A handheld sensor covered by a hand or the body still delivers a few dozen points. NDT can

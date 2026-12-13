@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
+  `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
+  `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
+  `odom_discontinuity_min_jump_m`, with the same action. It fires when `odom -> base_link`
+  comes back near the identity after a gap and far from its last sample, which catches a
+  restart whose new origin is close to the old one. It judges only the newest
+  `odom -> base_link` sample. Unit-tested (`checkOdomContinuity`); in node replays of
+  private recordings it detected 11 of 12 such restarts (the miss with a 10 deg yaw
+  tolerance, now 45) and never fired on 380 s indoor and 80 min outdoor without restarts.
+  See docs/troubleshooting.md, "The pose stays wrong after the odometry front end
+  restarted".
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

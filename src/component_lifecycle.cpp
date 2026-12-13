@@ -27,6 +27,11 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("level_map_to_odom_tf_only", false);
   declare_parameter("odom_discontinuity_min_jump_m", 0.0);
   declare_parameter("odom_discontinuity_max_speed_mps", 3.0);
+  declare_parameter("odom_restart_min_gap_s", 0.0);
+  declare_parameter("odom_restart_origin_radius_m", 2.0);
+  declare_parameter("odom_restart_origin_yaw_deg", 45.0);
+  declare_parameter("odom_restart_min_jump_m", 1.0);
+  declare_parameter("odom_restart_min_jump_yaw_deg", 20.0);
   declare_parameter("map_odom_tf_timer_only", false);
   declare_parameter("map_odom_tf_lead_s", 0.0);
   declare_parameter("publish_bridge_pose_when_lost", false);
@@ -466,6 +471,7 @@ void PCLLocalization::releaseRuntimeResources(bool leak_target_clouds_for_shutdo
   last_good_map_to_odom_anchor_ = geometry_msgs::msg::TransformStamped{};
   has_last_good_map_to_odom_ = false;
   odom_continuity_reference_.reset();
+  odom_restart_reference_.reset();
   odom_discontinuity_warmup_pending_ = false;
   pending_reacquisition_map_to_odom_.reset();
   local_reacquisition_confirmation_scan_ = false;
