@@ -453,7 +453,11 @@ void PCLLocalization::timerPublishPose()
       return;
     }
     geometry_msgs::msg::TransformStamped frozen = last_good_map_to_odom_;
-    frozen.header.stamp = pose_copy.header.stamp;
+    // Lead only when the timer is the edge's only writer: next to the scan path's
+    // scan-time stamps a led stamp would make the edge's stamps run backwards.
+    frozen.header.stamp = timerOwnsMapToOdomTf() ?
+      lidar_localization::leadStamp(pose_copy.header.stamp, map_odom_tf_lead_s_) :
+      pose_copy.header.stamp;
     broadcastTransform(frozen);
   } else {
     publishPoseTransform(pose_copy.header.stamp, pose_copy.pose.pose, false);

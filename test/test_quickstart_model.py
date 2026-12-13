@@ -413,6 +413,35 @@ class TestStartupPolicy(unittest.TestCase):
         self.assertEqual(decision.action, MODEL.ACTION_ACTIVE)
         self.assertEqual(decision.reason, "saved_pose_verified")
 
+    def test_verification_min_inlier_ratio_also_gates_the_samples(self):
+        params = replace(self.params, verification_min_inlier_ratio=0.9)
+        self.assertIn(
+            "between 0 and 1",
+            MODEL.validate_startup_params(
+                replace(params, verification_min_inlier_ratio=1.5)
+            ),
+        )
+        good = {"diagnostic_fresh": True, "tracking_good": True, "fitness": 0.2}
+        decision = MODEL.decide_startup(
+            params, MODEL.StartupState(), self.obs(0.0, saved_pose_available=True)
+        )
+        # A low fitness with too few inliers, or with no inlier ratio, is not good.
+        for now, inlier_ratio in ((1.0, 0.6), (2.0, None), (3.0, 0.6)):
+            decision = MODEL.decide_startup(
+                params,
+                decision.state,
+                self.obs(now, inlier_ratio=inlier_ratio, **good),
+            )
+            self.assertEqual(decision.action, MODEL.ACTION_WAIT)
+            self.assertEqual(decision.state.confirmation_samples, 0)
+        for now in (4.0, 5.0):
+            decision = MODEL.decide_startup(
+                params, decision.state, self.obs(now, inlier_ratio=0.95, **good)
+            )
+        self.assertEqual(decision.action, MODEL.ACTION_ACTIVE)
+        # Off at 0, the default: the inlier ratio is not read.
+        self.assertTrue(MODEL.verification_sample_good(True, 0.2, None, self.params))
+
     def test_explicit_pose_is_monitored_without_republication_or_operator_error(self):
         decision = MODEL.decide_startup(
             self.params,
