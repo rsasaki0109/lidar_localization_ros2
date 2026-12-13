@@ -1096,6 +1096,10 @@ unoptimized NDT_OMP
 share of the window's scans that were aligned, the alignment time and the registration
 iterations.
 
+`istanbul_dropout_replay.py` runs a window with LiDAR dropouts through the localizer
+and the safety gate and reports detection, stop and resume times and the error after
+each dropout ([runtime.md](runtime.md#lidar-dropouts-on-a-public-dataset)).
+
 `param/istanbul_small_gicp.yaml` is the same preset with `registration_method:
 SMALL_GICP` (needs small_gicp, e.g. `ros-jazzy-small-gicp-vendor`; pass `--preset
 istanbul_small_gicp.yaml`). On 2026-10-28 it gave 0.26, 0.76 and 0.45 m at 8.0-9.5

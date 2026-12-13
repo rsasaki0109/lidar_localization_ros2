@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Field operations runbook (docs/field_operations.md): for each fault (LiDAR stopped
+  or dropping out, tracking lost, localizer hung or dead, gate dead, clock jump, other
+  inputs stopped, slow startup), what the watchdog, the safety gate and the
+  reinitialization supervisor do and what the operator does.
+- `tools/benchmark/istanbul_dropout_replay.py`: replays a window of the public Autoware
+  Istanbul bag with LiDAR dropouts through the localizer and the safety gate. On window
+  C (about 18 m/s), dropouts of 1.2-5.0 s were reported 1.07 s after the last scan, the
+  gate stopped 1.1 s after it and passed again 2.0-2.3 s after the scans returned, and
+  the error after each dropout matched the run without it (docs/runtime.md).
 - The runtime watchdog publishes at once when a task reaches or leaves ERROR, checked
   every `health_error_check_period_sec` (new, default 0.1 s; 0 = off) between its
   1 s reports and without cutting their rate window (`odom tf`, which judges the

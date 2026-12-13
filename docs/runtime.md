@@ -188,6 +188,40 @@ Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 H
 The gate is a process of its own: if it dies, nothing reaches the base, so keep the
 base's command timeout on. It is not a safety-rated stop.
 
+### LiDAR dropouts on a public dataset
+
+`tools/benchmark/istanbul_dropout_replay.py` replays a window of the public Autoware
+Istanbul localization bag (docs/benchmark.md, "Autoware Istanbul") through the localizer and
+the gate and drops the scans of chosen stretches between the bag and the localizer;
+the twist keeps coming. On window `C_climb_2300` (90 s, 1.6 km at about 18 m/s, preset
+`istanbul_gtsam_smoother.yaml`, 10 Hz scans), five dropouts, against the same window
+without them, on 2026-12-13:
+
+| dropout | distance driven | `cloud input` ERROR after the last scan | gate zero | gate passes after the first scan back | 3D error, 10 s after (RMSE / max) | without the dropout |
+| --- | --- | --- | --- | --- | --- | --- |
+| 3.0 s | 52 m | 1.07 s | 1.12 s | 2.12 s | 0.58 / 1.16 m | 0.56 / 1.12 m |
+| 1.2 s | 26 m | 1.08 s | 1.12 s | 2.02 s | 0.45 / 1.02 m | 0.45 / 0.83 m |
+| 1.5 s | 32 m | 1.07 s | 1.11 s | 2.11 s | 0.40 / 0.74 m | 0.40 / 0.67 m |
+| 1.9 s | 31 m | 1.07 s | 1.11 s | 2.11 s | 0.33 / 0.63 m | 0.34 / 0.86 m |
+| 5.0 s | 73 m | 1.07 s | 1.12 s | 2.32 s | 0.46 / 0.76 m | 0.46 / 0.79 m |
+
+Every dropout was reported and stopped the commands (the 1 s cloud timeout plus one
+scan period, as the bag's scans are 10 Hz), and the 5 s one also raised `localization`
+ERROR. The localizer published no pose during a dropout and took the first scan back
+on the twist prediction: the error after it is the error without the dropout, and the
+whole window scored 0.52 m 3D RMSE against 0.50 m. The reinitialization supervisor was
+not part of this run (it needs G2 and an occupancy grid of the Istanbul map). The
+errors are against the bag's GNSS pose, which is not survey-grade ground truth.
+
+```bash
+python3 tools/benchmark/istanbul_dropout_replay.py --ws WS --fixture FIXTURE \
+  --bag BAG --map pointcloud_map.pcd --start 2300 --duration 90 --out /tmp/drop \
+  --dropout 20:3 --dropout 38:1.2 --dropout 50:1.5 --dropout 62:1.9 --dropout 75:5
+```
+
+For what to do when it stops the robot, fault by fault, see the
+[field operations runbook](field_operations.md).
+
 
 `/path` keeps the latest 2000 poses. `path_max_poses: 0` keeps the whole history
 (memory and publish cost grow with runtime); negative values fall back to 2000.
