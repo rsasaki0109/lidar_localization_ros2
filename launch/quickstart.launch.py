@@ -180,6 +180,7 @@ def generate_launch_description():
         DeclareLaunchArgument("global_query_timeout_sec", default_value="30.0"),
         DeclareLaunchArgument("verification_samples", default_value="3"),
         DeclareLaunchArgument("verification_fitness_threshold", default_value="1.5"),
+        DeclareLaunchArgument("verification_min_inlier_ratio", default_value="0.0"),
         DeclareLaunchArgument("max_global_attempts", default_value="6"),
         DeclareLaunchArgument("global_consensus_samples", default_value="2"),
         DeclareLaunchArgument("global_consensus_translation_m", default_value="2.0"),
@@ -375,6 +376,8 @@ def generate_launch_description():
                 LaunchConfiguration("verification_samples"), value_type=int),
             "verification_fitness_threshold": ParameterValue(
                 LaunchConfiguration("verification_fitness_threshold"), value_type=float),
+            "verification_min_inlier_ratio": ParameterValue(
+                LaunchConfiguration("verification_min_inlier_ratio"), value_type=float),
             "max_global_attempts": ParameterValue(
                 LaunchConfiguration("max_global_attempts"), value_type=int),
             "global_consensus_samples": ParameterValue(

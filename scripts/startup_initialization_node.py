@@ -67,6 +67,7 @@ class StartupInitializationNode(Node):
         self.declare_parameter("query_timeout_sec", 30.0)
         self.declare_parameter("verification_timeout_sec", 8.0)
         self.declare_parameter("verification_fitness_threshold", 1.5)
+        self.declare_parameter("verification_min_inlier_ratio", 0.0)
         self.declare_parameter("verification_samples", 3)
         self.declare_parameter("max_global_attempts", 6)
         self.declare_parameter("global_consensus_samples", 2)
@@ -136,6 +137,9 @@ class StartupInitializationNode(Node):
             ),
             verification_fitness_threshold=float(
                 self.get_parameter("verification_fitness_threshold").value
+            ),
+            verification_min_inlier_ratio=float(
+                self.get_parameter("verification_min_inlier_ratio").value
             ),
             verification_samples=max(
                 1, int(self.get_parameter("verification_samples").value)
@@ -261,6 +265,7 @@ class StartupInitializationNode(Node):
         self.scan_ready = False
         self.latest_pose = None
         self.latest_fitness = None
+        self.latest_inlier_ratio = None
         self.latest_tracking_good = False
         self.diagnostic_fresh = False
         self.stable_samples = 0
@@ -401,14 +406,15 @@ class StartupInitializationNode(Node):
                 )
             else:
                 good = status.message == "ok" and not reinit
+            try:
+                inlier_ratio = float(values["inlier_ratio"])
+            except (KeyError, ValueError):
+                inlier_ratio = None
             self.latest_fitness = fitness
+            self.latest_inlier_ratio = inlier_ratio
             self.latest_tracking_good = good
             self.diagnostic_fresh = True
-            if (
-                good
-                and math.isfinite(fitness)
-                and fitness <= self.params.verification_fitness_threshold
-            ):
+            if model.verification_sample_good(good, fitness, inlier_ratio, self.params):
                 self.stable_samples += 1
             else:
                 self.stable_samples = 0
@@ -490,6 +496,7 @@ class StartupInitializationNode(Node):
             diagnostic_fresh=self.diagnostic_fresh,
             tracking_good=self.latest_tracking_good,
             fitness=self.latest_fitness,
+            inlier_ratio=self.latest_inlier_ratio,
         )
         self.pending_scores = None
         self.pending_candidate_age = None
