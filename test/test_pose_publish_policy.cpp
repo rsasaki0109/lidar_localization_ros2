@@ -334,6 +334,82 @@ void test_odom_continuity_detects_a_front_end_restart()
       ll::OdomDiscontinuityParams{}, far, {12.0, Eigen::Vector3d::Zero()}) == V::kContinuous);
 }
 
+void test_odom_restart_near_origin()
+{
+  using V = ll::OdomContinuityVerdict;
+  const double deg = M_PI / 180.0;
+  ll::OdomDiscontinuityParams params;  // the jump check as shipped
+  params.min_jump_m = 0.5;
+  params.max_speed_mps = 3.0;
+  ll::OdomDiscontinuityParams with_rule = params;
+  with_rule.restart_min_gap_s = 1.0;  // the other restart_* defaults are the measured values
+
+  // The two restarts the jump check missed in the #384 replays (recorded odom -> base_link).
+  // Indoor: last sample (-0.30, 0.29, -58 deg), back at the identity 2.22 s later.
+  const ll::OdomContinuitySample indoor_prev{
+    100.0, Eigen::Vector3d(-0.30, 0.29, 0.0), -58 * deg};
+  const ll::OdomContinuitySample indoor_new{102.22, Eigen::Vector3d::Zero(), 0.0};
+  assert(ll::checkOdomContinuity(params, indoor_prev, indoor_new) == V::kContinuous);
+  assert(
+    ll::checkOdomContinuity(with_rule, indoor_prev, indoor_new) == V::kRestartNearOrigin);
+
+  // Outdoor: last sample (-1.45, -0.37, -160 deg), back at (1.06, 0.00, -1 deg) 3.90 s later.
+  const ll::OdomContinuitySample outdoor_prev{
+    200.0, Eigen::Vector3d(-1.45, -0.37, 0.0), -160 * deg};
+  const ll::OdomContinuitySample outdoor_new{
+    203.9, Eigen::Vector3d(1.06, 0.0, 0.0), -1 * deg};
+  assert(ll::checkOdomContinuity(params, outdoor_prev, outdoor_new) == V::kContinuous);
+  assert(
+    ll::checkOdomContinuity(with_rule, outdoor_prev, outdoor_new) == V::kRestartNearOrigin);
+
+  // A gap that does not come back near the identity (a stalled front end resuming
+  // where it was, far from its origin) is not a restart.
+  const ll::OdomContinuitySample far_prev{300.0, Eigen::Vector3d(25.0, -4.0, 0.0), 90 * deg};
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, far_prev, {303.0, Eigen::Vector3d(25.4, -4.0, 0.0), 95 * deg}) ==
+    V::kContinuous);
+  // ... nor one that comes back near the identity where it already was.
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{104.0, Eigen::Vector3d(0.1, 0.0, 0.0), 2 * deg},
+      {106.0, Eigen::Vector3d(0.2, 0.0, 0.0), 4 * deg}) ==
+    V::kContinuous);
+  // Back near the identity without a gap is ordinary driving past the origin.
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{100.0, Eigen::Vector3d(0.5, 0.9, 0.0), 30 * deg},
+      {100.1, Eigen::Vector3d(0.45, 0.8, 0.0), 5 * deg}) == V::kContinuous);
+  // Yaw wraps: 359 deg is near the identity, and 179 -> -179 deg is a 2 deg turn.
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{400.0, Eigen::Vector3d(0.3, 0.2, 0.0), 300 * deg},
+      {402.0, Eigen::Vector3d(0.0, 0.0, 0.0), 359 * deg}) == V::kRestartNearOrigin);
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{500.0, Eigen::Vector3d(0.5, 0.0, 0.0), 179 * deg},
+      {502.0, Eigen::Vector3d(0.6, 0.0, 0.0), -179 * deg}) == V::kContinuous);
+  // A restart during a turn: the restarted odometry has already integrated part of the
+  // turn by its first sample (0.91 m and -35.6 deg in a replay).
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{600.0, Eigen::Vector3d(-0.21, 0.30, 0.0), 20 * deg},
+      {604.35, Eigen::Vector3d(0.87, -0.28, 0.0), -35.6 * deg}) == V::kRestartNearOrigin);
+  // Beyond the identity's yaw tolerance it is not taken for a restart.
+  assert(
+    ll::checkOdomContinuity(
+      with_rule, ll::OdomContinuitySample{700.0, Eigen::Vector3d(0.5, 0.0, 0.0), 120 * deg},
+      {702.0, Eigen::Vector3d(0.6, 0.0, 0.0), 60 * deg}) == V::kContinuous);
+  // Works without the jump check, and stays off by default.
+  ll::OdomDiscontinuityParams rule_only;
+  rule_only.restart_min_gap_s = 1.0;
+  assert(
+    ll::checkOdomContinuity(rule_only, indoor_prev, indoor_new) == V::kRestartNearOrigin);
+  assert(
+    ll::checkOdomContinuity(
+      ll::OdomDiscontinuityParams{}, indoor_prev, indoor_new) == V::kContinuous);
+}
+
 int main()
 {
   test_accepted_pose_publication_policy();
@@ -352,5 +428,6 @@ int main()
   test_level_map_to_odom_keeps_only_yaw();
   test_level_map_to_odom_tf_only_keeps_tilt_in_the_anchor();
   test_odom_continuity_detects_a_front_end_restart();
+  test_odom_restart_near_origin();
   return 0;
 }
