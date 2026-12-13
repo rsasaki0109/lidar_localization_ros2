@@ -88,6 +88,72 @@ class OffOldMapTest(unittest.TestCase):
         self.assertAlmostEqual(off["share"], 0.25)
 
 
+class HistoryTest(unittest.TestCase):
+    """--history: a place counts toward review only where the session is off beyond
+    what the earlier sessions were off there."""
+
+    def earlier(self, offset_m, xs=range(10)):
+        return [{"x": 5.0 * i, "y": 0.0, "offset_m": offset_m} for i in xs]
+
+    def test_percentile(self):
+        self.assertAlmostEqual(update.percentile([0.1, 0.2, 0.3, 0.4, 0.5], 75), 0.4)
+        self.assertAlmostEqual(update.percentile([0.0, 1.0], 75), 0.75)
+
+    def test_baseline_needs_two_earlier_sessions_nearby(self):
+        self.assertIsNone(update.baseline_offset(0.0, 0.0, [self.earlier(0.4)]))
+        far = [{"x": 100.0, "y": 0.0, "offset_m": 0.4}]
+        self.assertIsNone(update.baseline_offset(0.0, 0.0, [self.earlier(0.4), far]))
+        base = update.baseline_offset(
+            0.0, 0.0, [self.earlier(0.2), self.earlier(0.4), self.earlier(0.6)]
+        )
+        self.assertAlmostEqual(base, 0.5)
+
+    def test_off_beyond_what_the_store_was(self):
+        # A session 0.6 m off everywhere, on a store whose sessions came in 0.4-0.5 m
+        # off at its first five places and 0.1 m off at the rest.
+        rows = [place(i, offset_m=0.6) for i in range(10)]
+        history = [
+            self.earlier(0.4, range(5)) + self.earlier(0.1, range(5, 10)),
+            self.earlier(0.5, range(5)) + self.earlier(0.1, range(5, 10)),
+        ]
+        off = update.off_old_map(rows, history=history)
+        self.assertEqual((off["off"], off["beyond"]), (10, 5))
+        self.assertAlmostEqual(off["beyond_share"], 0.5)
+        self.assertEqual(off["history_sessions"], 2)
+        # No history: every offset place counts, as before.
+        off = update.off_old_map(rows, history=[])
+        self.assertEqual(off["beyond"], 10)
+        self.assertNotIn("beyond", update.off_old_map(rows))
+
+    def test_read_history_takes_the_earlier_sessions_still_in_the_map(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            header = "x,y,offset_m,converged,inlier_ratio\n"
+            for sid, verdict in (
+                ("0001", "adopt"),
+                ("0002", "reject"),
+                ("0003", "keep"),
+                ("0004", "review"),
+                ("0005", "adopt"),
+            ):
+                (tmp / sid / "before").mkdir(parents=True)
+                (tmp / sid / "summary.json").write_text(
+                    json.dumps({"session": sid, "verdict": verdict})
+                )
+                (tmp / sid / "before" / "places.csv").write_text(
+                    header + "0,0,0.3,1,0.9\n1,0,0.9,1,0.2\n"
+                )
+            history = update.read_history(tmp, "0004")
+            # 0001 and 0003: 0002 was rejected, 0005 comes after; only the place on
+            # the map (inlier ratio 0.9).
+            self.assertEqual(len(history), 2)
+            self.assertEqual(history[0], [{"x": 0.0, "y": 0.0, "offset_m": 0.3}])
+            # The store's order wins over the IDs.
+            order = ["0005", "0001", "0004"]
+            self.assertEqual(len(update.read_history(tmp, "0004", order)), 2)
+            self.assertEqual(len(update.read_history(tmp, "0001", order)), 1)
+
+
 class DecideTest(unittest.TestCase):
     def comparison(self, before=None, **counts):
         """Counts of places by bucket; `before` gives the status the worse_to_fail and
@@ -123,8 +189,17 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(
             update.decide("update", c(better=40), self.off(0.0))[0], "adopt"
         )
+        # A few places of a long route that got worse, none to FAIL: listed.
+        verdict, reasons = update.decide("update", c(better=40, worse=2), self.off(0.0))
+        self.assertEqual(verdict, "adopt")
+        self.assertIn("2 of the 42 places got worse", reasons[0])
+        # 5% of the places, or more than got better: review.
         self.assertEqual(
-            update.decide("update", c(better=40, worse=2), self.off(0.0))[0], "review"
+            update.decide("update", c(better=40, worse=3), self.off(0.0))[0], "review"
+        )
+        self.assertEqual(
+            update.decide("update", c(better=1, worse=2, same=60), self.off(0.0))[0],
+            "review",
         )
         # A place that passed and now fails: rejected whatever got better.
         self.assertEqual(
@@ -159,6 +234,16 @@ class DecideTest(unittest.TestCase):
         verdict, reasons = update.decide("update", c(better=40), self.off(0.6))
         self.assertEqual(verdict, "reject")
         self.assertIn("off the map before it", reasons[0])
+        # With history: review on the places off beyond the earlier sessions, reject
+        # still on all the places off.
+        beyond = dict(self.off(0.4), beyond=10, beyond_share=0.1, history_sessions=5)
+        verdict, reasons = update.decide("update", c(better=40), beyond)
+        self.assertEqual(verdict, "adopt")
+        self.assertIn("as off as the sessions already in the store", reasons[0])
+        beyond = dict(self.off(0.4), beyond=25, beyond_share=0.25, history_sessions=5)
+        self.assertEqual(update.decide("update", c(better=40), beyond)[0], "review")
+        beyond = dict(self.off(0.6), beyond=0, beyond_share=0.0, history_sessions=5)
+        self.assertEqual(update.decide("update", c(better=40), beyond)[0], "reject")
         # Too few places on the old map to judge the offset.
         self.assertEqual(
             update.decide("update", c(better=40), self.off(0.6, on_map=5))[0], "adopt"

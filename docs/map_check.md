@@ -130,7 +130,7 @@ or given with `--map-before` and `--map-after`. The verdict:
 | --- | --- | --- |
 | `keep` | The assessment says the session changes nothing the map needs; nothing is checked | 0 |
 | `reject` | The assessment says `inspect`; or, on the map before it, the session is off (by more than 0.5 m or 3 deg) at half the places where that map holds its scans; or a place that passed before fails with the session; or more places come to fail than stop failing | 1 (`--rollback-on-reject` takes the session off the store) |
-| `review` | Places got worse: none to FAIL, or only places that warned before, fewer than those the session fixes; or the session is off the map before it at a fifth of those places | 0 (1 with `--strict`) |
+| `review` | Places got worse, none to FAIL, at 5% of the places or more than got better; or only places that warned before came to fail, fewer than those the session fixes; or the session is off the map before it at a fifth of those places (with `--history`, only where it is off beyond what the earlier sessions were) | 0 (1 with `--strict`) |
 | `adopt` | Otherwise | 0 |
 
 Places are compared on how the map holds the scan: a place that only gains
@@ -142,6 +142,14 @@ Why the map before the session: the map with it holds the session's scans along 
 session's trajectory wherever the session was placed, since they are its own. The
 map before it does not: a session placed or drifted metres off sits off it.
 
+The sessions of a long-term store disagree among themselves: a session comes in off
+the map before it about as much as those already there did. Keep each check's `--out`
+in one directory (`--out HISTORY/ID`) and pass `--history HISTORY`: a place then counts
+toward `review` only where the session is off by more than 0.3 m beyond the 75th
+percentile of what the earlier sessions still in the map were off within 10 m (where
+at least two of them were checked; elsewhere every offset place counts). `reject` still
+counts every place off.
+
 On six NCLT pairs from lidar_slam's store benchmark (an update session 1 day to 10
 months after the stored one; `--every-m 5`, the node's default NDT parameters, scans
 not deskewed):
@@ -149,8 +157,8 @@ not deskewed):
 | Pair | Places | FAIL before → with the session | Off the map before it | Verdict | Update's horizontal error against ground truth (median) |
 | --- | --- | --- | --- | --- | --- |
 | 2012-02-18 → 06-15 | 129 | 11 → 0 | 0% | `adopt` | 0.28 m |
-| 2012-01-15 → 06-15 | 105 | 28 → 0 | 0% | `review` (one place now WARN) | 0.29 m |
-| 2012-05-11 → 05-26 | 131 | 2 → 0 | 2% | `review` (three places now WARN) | 0.59 m |
+| 2012-01-15 → 06-15 | 105 | 28 → 0 | 0% | `adopt` (one place now WARN) | 0.29 m |
+| 2012-05-11 → 05-26 | 131 | 2 → 0 | 2% | `adopt` (three places now WARN) | 0.59 m |
 | 2012-11-16 → 11-17 | 79 | 32 → 2 | 27% | `review` | 0.55 m |
 | 2012-01-15 → 11-16 | 155 | 90 → 3 | 35% | `review` | 1.13 m |
 | 2012-11-04 → 11-16 | 128 | 80 → 2 | 54% | `reject` | 1.62 m |
@@ -165,27 +173,39 @@ includes that of the stored session (0.3-0.5 m). The thresholds (a fifth, a half
 set on these six pairs.
 
 On lidar_slam's 20-session NCLT lifelong store (sessions from 2012-01-22 to 2013-02-23
-added in turn to the store built from 2012-01-15, with ground; `--check-anyway` for the
-sessions `store assess` keeps), against the ground truth offset of each session from
-the sessions before it (share of its path over 0.5 m off):
+added in turn to the store built from 2012-01-15, with ground), every session checked
+as if it were an update (`--check-anyway`, `--history`), against the ground truth: at
+each place, how far the session is off the mean of the earlier sessions there, and how
+far those are apart (their spread), the median over the places:
 
-| Session | `store assess` | Off the map before it | FAIL before → with the session | Verdict | Ground truth: share over 0.5 m |
+| Session | `store assess` | Off the map before it | Beyond the earlier sessions | Verdict as an update | Ground truth: off / spread |
 | --- | --- | --- | --- | --- | --- |
-| 2012-01-22 | `update` | 36% | 77 → 2 | `review` | 37% |
-| 2012-02-02 | `update` | 16% | 43 → 5 | `review` (one place that warned now fails; 38 that failed do not) | 15% |
-| 2012-02-18 | `update` | 26% | 36 → 2 | `review` | 45% |
-| 2012-03-31 | `inspect` (height) | 69% | 69 → 30 | `reject` | 51%, and 0.51 m in height (p90) |
-| 2012-05-11 | `update` | 11% | 19 → 3 | `review` (one place now WARN) | 30% |
-| 2013-02-23 | `update` | 34% | 35 → 1 | `review` | 69% |
-| 13 others | `keep` | 0-48% (median 20%) | | `keep` | 17-67% |
+| 2012-01-22 | `update` | 36% | 36% (none checked yet) | `review` | 0.40 / 0 m (one session before) |
+| 2012-02-02 | `update` | 16% | 16% | `review` (one place that warned now fails; 38 that failed do not) | 0.19 / 0.14 m |
+| 2012-02-05 | `keep` | 13% | 13% | `adopt` | 0.28 / 0.11 m |
+| 2012-02-18 | `update` | 26% | 23% | `review` | 0.39 / 0.16 m |
+| 2012-03-17 | `keep` | 45% | 29% | `review` | 0.47 / 0.23 m |
+| 2012-03-25 | `keep` | 20% | 14% | `adopt` | 0.35 / 0.26 m |
+| 2012-03-31 | `inspect` (height) | 69% | 44% | `reject` | 0.76 / 0.34 m |
+| 2012-05-11 | `update` | 11% | 1% | `adopt` | 0.28 / 0.30 m |
+| 2012-05-26 | `keep` | 41% | 4% | `adopt` | 0.44 / 0.35 m |
+| 2012-11-16 | `keep` | 48% | 36% | `review` | 0.52 / 0.29 m |
+| 2012-11-17 | `keep` | 36% | 12% | `adopt` | 0.56 / 0.50 m |
+| 2012-12-01 | `keep` | 36% | 35% | `review` | 0.15 / 0.32 m; 35% of its places over 0.5 m |
+| 2013-02-23 | `update` | 34% | 16% | `adopt` | 0.60 / 0.49 m |
+| 6 others (2012-06-15 to 11-04) | `keep` | 0-19% | 0-1% | `adopt` | 0.15-0.30 / 0.25-0.31 m |
 
-No session is rejected but 2012-03-31, which went into the store 6 m off before
-lidar_slam compared ground with stored ground only, and is still the worst in height;
-it is off the map before it at the most places, above the reject share on its own.
-None is adopted either: the sessions of a lifelong store disagree among themselves
-by 0.3-0.5 m (ground truth), about the check's 0.5 m offset, so a fifth of the places
-off is common and `review` asks for a look rather than a verdict. Before the rule for
-places that warned, 2012-02-02 was rejected for the one place that came to fail.
+Only 2012-03-31 is rejected: still the worst in height (lidar_slam let it in 6 m off
+before it compared ground with stored ground only), it is off the map before it at
+the most places, above the reject share on its own. The others the check calls
+`review` are off the earlier sessions by more than those are apart (0.15-0.4 m more),
+except 2012-02-05 (0.17 m more; `adopt`) and 2012-12-01, off at a third of its places
+though not at most. Without `--history`, all the sessions off at a fifth of the places
+or more were `review`, and so were those with one to six places that got worse, none
+to FAIL: every update but none adopted. The check's offsets follow the ground truth
+place by place (correlation 0.83 in x and in y). The baseline's settings (75th
+percentile, 0.3 m, 10 m, two sessions) and the 5% for places that got worse are set on
+this store.
 
 ## Limits
 
