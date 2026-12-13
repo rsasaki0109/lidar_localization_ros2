@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- New opt-in `map_odom_tf_lead_s` (default 0, at most 1 s): with `map_odom_tf_timer_only`,
+  the pose timer stamps `map -> odom` this far ahead of `now()`, so a TF lookup at the
+  newest odom stamp is answered at once instead of waiting for the next tick
+  (docs/frame_contract.md). Without timer-only mode it has no effect.
 - New `check_map_update.py` checks an update of a lidar_slam map store for localization
   (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
   the map check on the map before the session and with it, along the session's route

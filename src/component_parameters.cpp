@@ -180,6 +180,13 @@ void PCLLocalization::initializeParameters()
   get_parameter("odom_discontinuity_min_jump_m", odom_discontinuity_params_.min_jump_m);
   get_parameter("odom_discontinuity_max_speed_mps", odom_discontinuity_params_.max_speed_mps);
   get_parameter("map_odom_tf_timer_only", map_odom_tf_timer_only_);
+  get_parameter("map_odom_tf_lead_s", map_odom_tf_lead_s_);
+  if (!(map_odom_tf_lead_s_ >= 0.0 && map_odom_tf_lead_s_ <= 1.0)) {
+    RCLCPP_WARN(
+      get_logger(), "map_odom_tf_lead_s must be in [0, 1] s; using 0 (got %f)",
+      map_odom_tf_lead_s_);
+    map_odom_tf_lead_s_ = 0.0;
+  }
   get_parameter("publish_bridge_pose_when_lost", publish_bridge_pose_when_lost_);
   get_parameter("registration_method", registration_method_);
   get_parameter("score_threshold", measurement_gate_config_.score_threshold);
@@ -647,6 +654,7 @@ void PCLLocalization::initializeParameters()
     get_logger(), "odom_discontinuity: min_jump_m=%lf max_speed_mps=%lf",
     odom_discontinuity_params_.min_jump_m, odom_discontinuity_params_.max_speed_mps);
   RCLCPP_INFO(get_logger(), "map_odom_tf_timer_only: %d", map_odom_tf_timer_only_);
+  RCLCPP_INFO(get_logger(), "map_odom_tf_lead_s: %f", map_odom_tf_lead_s_);
   RCLCPP_INFO(
     get_logger(),"publish_bridge_pose_when_lost: %d", publish_bridge_pose_when_lost_);
   RCLCPP_INFO(get_logger(),"registration_method: %s", registration_method_.c_str());

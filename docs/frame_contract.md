@@ -33,6 +33,14 @@ This document answers common frame-tree confusion reported in issues
   Without it the timer composes the last scan's pose with odom at `now()`, so
   `map -> base_link` stands still between scans, and the scan callbacks write the same
   edge with older stamps
+- in timer-only mode, `map_odom_tf_lead_s` (default 0) stamps the timer's `map -> odom`
+  that far ahead of `now()`. Nav2 looks the robot pose up at the newest `odom -> base_link`
+  stamp, and tf2 does not extrapolate: with no lead, each lookup that falls after the last
+  tick waits for the next one, which re-stamps the same edge. A lead of at least one timer
+  period (`1 / pose_publish_frequency`) answers it at once, as AMCL's
+  `transform_tolerance` and slam_toolbox's `transform_timeout` do. The cost: a new
+  correction reaches TF users up to the lead later, and if the localizer stops, the edge
+  goes stale the lead later. Only this edge is led; `/pcl_pose` and the path keep `now()`
 
 ### Mode C: no TF from the localizer
 
@@ -118,6 +126,7 @@ enable_map_odom_tf: false
 use_odom: false
 enable_timer_publishing: false
 map_odom_tf_timer_only: false   # true with the timer in Mode B
+map_odom_tf_lead_s: 0.0         # e.g. 0.1 with timer-only at 20 Hz
 ```
 
 For Nav2 urban preset defaults, see `param/nav2_ndt_urban.yaml`.

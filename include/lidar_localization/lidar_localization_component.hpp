@@ -553,6 +553,8 @@ public:
   // With enable_timer_publishing, the pose timer is the only writer of
   // map -> odom on /tf (see timerOwnsMapToOdomTf).
   bool map_odom_tf_timer_only_{false};
+  // Lead of the timer's map -> odom stamp in timer-only mode (see leadStamp).
+  double map_odom_tf_lead_s_{0.0};
 
   lidar_localization::ScanTimeRangeStatus latest_scan_time_status_{
     lidar_localization::ScanTimeRangeStatus::kNoTimeField};

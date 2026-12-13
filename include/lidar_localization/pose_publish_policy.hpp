@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -105,6 +106,21 @@ inline geometry_msgs::msg::PoseStamped makePoseStamped(
   pose_stamped.header.frame_id = frame_id;
   pose_stamped.pose = pose;
   return pose_stamped;
+}
+
+// The pose timer's map -> odom stamp: stamp + lead_s (lead_s >= 0). Nav2 looks the edge up at
+// the newest odom stamp and tf2 does not extrapolate, so with no lead each lookup waits for the
+// timer's next re-stamp of the same held edge. A lead of at least one timer period answers it at
+// once, as AMCL's transform_tolerance does; a new correction then takes effect up to lead_s later.
+inline builtin_interfaces::msg::Time leadStamp(
+  const builtin_interfaces::msg::Time & stamp, double lead_s)
+{
+  const int64_t ns = static_cast<int64_t>(stamp.sec) * 1000000000LL +
+    static_cast<int64_t>(stamp.nanosec) + static_cast<int64_t>(std::llround(lead_s * 1e9));
+  builtin_interfaces::msg::Time out;
+  out.sec = static_cast<int32_t>(ns / 1000000000LL);
+  out.nanosec = static_cast<uint32_t>(ns % 1000000000LL);
+  return out;
 }
 
 inline geometry_msgs::msg::PoseWithCovarianceStamped stampPoseWithCovariance(
