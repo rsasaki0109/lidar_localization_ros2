@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `/alignment_status` adds `correction_along_m`, `correction_across_m` and
+  `correction_yaw_signed_deg` (#411): the registration's correction from the seed, signed
+  and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
+  keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
+  corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

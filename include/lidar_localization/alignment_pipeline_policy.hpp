@@ -36,6 +36,9 @@ struct AlignmentAttempt
   Eigen::Matrix4f final_transformation{Eigen::Matrix4f::Identity()};
   double correction_translation_m{std::numeric_limits<double>::quiet_NaN()};
   double correction_yaw_deg{std::numeric_limits<double>::quiet_NaN()};
+  double correction_along_m{std::numeric_limits<double>::quiet_NaN()};
+  double correction_across_m{std::numeric_limits<double>::quiet_NaN()};
+  double correction_yaw_signed_deg{std::numeric_limits<double>::quiet_NaN()};
   double seed_translation_since_accept_m{std::numeric_limits<double>::quiet_NaN()};
   double seed_yaw_since_accept_deg{std::numeric_limits<double>::quiet_NaN()};
   double accepted_gap_sec{std::numeric_limits<double>::quiet_NaN()};

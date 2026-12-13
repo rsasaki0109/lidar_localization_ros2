@@ -120,6 +120,10 @@ struct AlignmentDiagnosticValuesInput
   // fitness_score is what the gate read.
   double registration_fitness_score{NAN};
   double inlier_ratio{NAN};
+  // Signed correction (seed -> registered) in the seed's base frame; NaN without a registration.
+  double correction_along_m{NAN};
+  double correction_across_m{NAN};
+  double correction_yaw_signed_deg{NAN};
   // The map-distance prefilter of the attempt (map_distance_filter.hpp): its status,
   // distance and the share of the points within it (NaN when not run).
   std::string map_distance_filter_status{"disabled"};
@@ -170,7 +174,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   const AlignmentDiagnosticValuesInput & input)
 {
   std::vector<DiagnosticKeyValue> values;
-  values.reserve(115);
+  values.reserve(118);
   auto append = [&values](const std::string & key, const std::string & value) {
       values.emplace_back(key, value);
     };
@@ -351,6 +355,9 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   append(
     "dynamic_objects_excluded_points", std::to_string(input.dynamic_objects_excluded_points));
   append("dynamic_objects_age_sec", std::to_string(input.dynamic_objects_age_sec));
+  append("correction_along_m", std::to_string(input.correction_along_m));
+  append("correction_across_m", std::to_string(input.correction_across_m));
+  append("correction_yaw_signed_deg", std::to_string(input.correction_yaw_signed_deg));
   return values;
 }
 
