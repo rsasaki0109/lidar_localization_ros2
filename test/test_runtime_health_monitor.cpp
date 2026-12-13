@@ -489,6 +489,60 @@ void test_start_clears_counters_but_keeps_configuration()
 
 }  // namespace
 
+// Scans that arrive but never match, as after a kidnap or a wrong reset.
+void feedRejected(ll::RuntimeHealthMonitor & monitor, double from, double to)
+{
+  for (double t = from; t < to - 1e-9; t += 0.1) {
+    monitor.noteCloudReceived(t, 0.05);
+    monitor.noteAlignmentStatus(t + 0.03, 1, "fitness_score_over_threshold_rejected");
+  }
+}
+
+void test_a_pose_set_while_lost_holds_the_error_until_a_scan_matches()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  feedRejected(monitor, 1.0, 7.0);
+  auto reports = monitor.evaluate(7.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kError);
+
+  // A reset (an operator's or the recovery's) that no scan has matched yet.
+  monitor.noteInitialPose(7.0);
+  feedRejected(monitor, 7.0, 8.0);
+  reports = monitor.evaluate(8.0);
+  const auto & lost = find(reports, "localization");
+  assert(lost.level == ll::HealthLevel::kError);
+  assert(contains(lost.message, "a pose was set since"));
+  assert(value(lost, "reset_while_lost") == "true");
+
+  // The first accepted scan ends it.
+  feedTracking(monitor, 8.0, 9.0);
+  reports = monitor.evaluate(9.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  assert(value(find(reports, "localization"), "reset_while_lost") == "false");
+}
+
+void test_a_pose_set_while_tracking_restarts_the_clock()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  feedRejected(monitor, 1.0, 4.0);
+  auto reports = monitor.evaluate(4.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  // Not lost yet: the reset restarts the time without an accepted scan.
+  monitor.noteInitialPose(4.0);
+  feedRejected(monitor, 4.0, 8.0);
+  reports = monitor.evaluate(8.0);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  assert(value(find(reports, "localization"), "reset_while_lost") == "false");
+}
+
 int main()
 {
   test_cloud_never_received_is_an_error_after_the_timeout();
@@ -511,5 +565,7 @@ int main()
   test_peek_without_a_new_window_keeps_the_window();
   test_a_short_dropout_is_an_error_a_fast_check_catches();
   test_window_free_errors_leave_out_odom_tf();
+  test_a_pose_set_while_lost_holds_the_error_until_a_scan_matches();
+  test_a_pose_set_while_tracking_restarts_the_clock();
   return 0;
 }

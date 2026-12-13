@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+- The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
+  of its scan when `use_twist_prediction` is on, instead of the motion tracked since
+  the reset (zero at first), and the localizer keeps about 80 s of twist (8192
+  samples, 1024 before). On the Istanbul bag at 18 m/s, a supervisor reset 27 s old
+  was tracked 414 m through 124 scans and the kidnap recovered (0.61 m RMSE after
+  it, with `twist_prediction_use_angular_velocity: true`); before, the replay lost
+  track in 6 scans.
+- Watchdog: a pose set while `localization` is ERROR for no accepted scan no longer
+  ends the ERROR; it holds (`reset_while_lost: true`) until a scan matches. Each
+  reset used to read OK, then WARN, for 5 s, and the safety gate let commands through
+  while the pose was still a guess (9.2 s after three failed resets on the Istanbul
+  bag).
+- `istanbul_dropout_replay.py --kidnap AT:DX:DY:DYAW --recovery GRID_YAML`: a wrong
+  `/initialpose` with G2 and the reinitialization supervisor running. On the Istanbul
+  bag at 18 m/s the gate stopped 5.1 s after the kidnap, but the supervisor's reset,
+  correct at its scan, was 338 m stale after the 19.6 s search, and with the
+  experimental GTSAM smoother backend the kidnap was never detected
+  (docs/runtime.md, "A kidnap on a public dataset").
 - Field operations runbook (docs/field_operations.md): for each fault (LiDAR stopped
   or dropping out, tracking lost, localizer hung or dead, gate dead, clock jump, other
   inputs stopped, slow startup), what the watchdog, the safety gate and the
