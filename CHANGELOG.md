@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `check_map_update.py --live`: adds the bag to the lidar_slam store (`python -m lidarslam
+  live --assess-update`, `--live-args`) and checks the session in one command. Without
+  `--out`, the check is kept in `STORE/localization_checks/ID` (the live run in its `run/`),
+  the earlier checks there are its `--history`, and the exported maps and scans are deleted
+  after it (`--keep-maps`). `--run` is no longer required with `--live`; `--live-bag` names
+  the bag for live when the check reads `--scans-dir`.
 - The "Input cloud does not contain intensity" warning is logged once (and again
   only after the field came and went) instead of every 5 s: on a LiDAR without an
   intensity field it was more than half of the localizer's log in a 1 h 50 min

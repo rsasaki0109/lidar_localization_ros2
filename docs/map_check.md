@@ -150,6 +150,27 @@ percentile of what the earlier sessions still in the map were off within 10 m (w
 at least two of them were checked; elsewhere every offset place counts). `reject` still
 counts every place off.
 
+### In one go, with the checks kept in the store
+
+```bash
+ros2 run lidar_localization_ros2 check_map_update.py \
+  --store STORE --bag mapping_bag --topic /points_raw --live \
+  --live-args "--odometry-params ODOM.yaml --backend-params BACKEND.yaml" \
+  --params param/localization.yaml --sensor-pose 0 0 0.2 0 0 0 1 \
+  --rollback-on-reject
+```
+
+`--live` adds the bag to the store first (`python -m lidarslam live BAG --store STORE
+--assess-update` and the `--live-args`), then checks the session. Without `--out`, the
+check is kept in the store, in `STORE/localization_checks/ID` with the live run in its
+`run/`: the checks of the earlier sessions there are its `--history` (`--no-history`
+leaves them out), and the exported maps and scans are deleted after it, which leaves
+about 2 MB of check per session besides the run (`--keep-maps` keeps them). lidar_slam ignores the directory, and a session
+taken off the store (rolled back, by this script or by `store rollback`) drops out of the
+history. `--live-bag` names the bag for `live` when the check reads `--scans-dir`. Sessions
+`store assess` keeps are not checked unless `--check-anyway`, so they add nothing to the
+history.
+
 On six NCLT pairs from lidar_slam's store benchmark (an update session 1 day to 10
 months after the stored one; `--every-m 5`, the node's default NDT parameters, scans
 not deskewed):
