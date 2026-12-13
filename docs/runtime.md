@@ -111,6 +111,27 @@ ros2 launch lidar_localization_ros2 localization_safety_gate.launch.py \
   cmd_vel_in:=/cmd_vel_nav cmd_vel_out:=/cmd_vel
 ```
 
+To start the localizer and the gate together, use the stack launch. It takes every
+argument of `lidar_localization.launch.py` and of the gate launch; with
+`auto_reinit:=true` it starts `global_localization_recovery.launch.py` (the
+localizer, G2 and the reinitialization supervisor, which needs `occupancy_yaml`)
+instead of the plain localizer:
+
+```bash
+ros2 launch lidar_localization_ros2 localization_safety_stack.launch.py \
+  localization_param_dir:=/path/to/localization.yaml \
+  cmd_vel_in:=/cmd_vel_nav cmd_vel_out:=/cmd_vel
+# with automatic reinitialization
+ros2 launch lidar_localization_ros2 localization_safety_stack.launch.py \
+  auto_reinit:=true occupancy_yaml:=/path/to/occupancy.yaml
+```
+
+`start_gate:=false` leaves the gate out. On the synthetic E2E map (not a benchmark),
+the stack started the localizer and the gate. Commands passed 0.6 s after the first
+scans, stopped 1.6 s after the LiDAR did (the 1 s cloud timeout plus up to one
+watchdog period), and passed again 2.4 s after it came back (2 s of it the resume
+hold).
+
 With Nav2, remap the last stage of its velocity chain (the controller, velocity
 smoother or collision monitor) to publish on `cmd_vel_in`, and keep the base on
 `cmd_vel_out`. Set `stamped:=true` with Nav2's `enable_stamped_cmd_vel`.
