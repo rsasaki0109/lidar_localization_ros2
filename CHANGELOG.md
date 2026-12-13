@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
+  store, a place counts toward `review` only where the session is off the map before it
+  by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts
+  every place off. Places that got worse, none to FAIL, ask for `review` only at 5% of
+  the places or more than got better. On lidar_slam's 20-session NCLT lifelong store,
+  the sessions as off as those already there (ground truth) are now `adopt` instead of
+  `review` (docs/map_check.md#check-a-map-store-update).
 - New `check_map_update.py` checks an update of a lidar_slam map store for localization
   (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
   the map check on the map before the session and with it, along the session's route

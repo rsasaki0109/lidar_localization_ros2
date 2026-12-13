@@ -23,8 +23,10 @@ The verdict:
           map before it, the session is off (more than 0.5 m or 3 deg) at half the
           places where that map holds its scans (misplaced or drifted); or a place
           that did not fail on the map before fails on the map with the session
-  review  places got worse, none to FAIL; or the session is off the map before it
-          at a fifth of those places
+  review  places got worse, none to FAIL (5% of the places, or more than got
+          better); or the session is off the map before it at a fifth of those
+          places (with --history DIR, the earlier sessions' checks: only places
+          where it is off beyond what they were there count)
   adopt   otherwise
 A place is compared on how the map holds the scan: its unconstrained_* warnings
 (how the surfaces there pin the pose) are listed, not counted.
@@ -55,6 +57,19 @@ EXIT = {"adopt": 0, "keep": 0, "review": 0, "reject": 1}
 REVIEW_OFF_SHARE = 0.2
 REJECT_OFF_SHARE = 0.5
 MIN_ON_MAP = 10
+# Places that got worse, none to FAIL, ask for review when they are this share of the
+# places compared, or more than those that got better: a few places of a long route
+# flip between PASS and WARN from one map to the next.
+WORSE_REVIEW_SHARE = 0.05
+# With --history: the sessions in a store disagree among themselves, and a new one is
+# off the map before it as much as they were when they came in. A place counts toward
+# review only if the session is off there by more than BASELINE_MARGIN_M beyond the
+# BASELINE_PERCENTILE of the offsets the earlier sessions had within BASELINE_RADIUS_M
+# (at least BASELINE_MIN_SESSIONS of them); elsewhere every offset place counts.
+BASELINE_RADIUS_M = 10.0
+BASELINE_MIN_SESSIONS = 2
+BASELINE_PERCENTILE = 75.0
+BASELINE_MARGIN_M = 0.3
 
 
 # --- comparing the two checks ---
@@ -121,19 +136,58 @@ def compare(before: list[dict], after: list[dict]) -> dict:
     return {"places": places, "unmatched": unmatched}
 
 
-def off_old_map(before: list[dict], thresholds=None) -> dict:
-    """How the session's trajectory sits on the map before it: the places where that
-    map holds the scan, and those of them where the alignment moved the pose by more
-    than the check's FAIL offset. The map with the session holds its scans along its
-    own trajectory whatever its placement; the map before it does not."""
+def on_old_map(before: list[dict], thresholds=None) -> list[dict]:
+    """The places where the map before the session holds the scan."""
     thresholds = thresholds or check.Thresholds()
-    on_map = [
+    return [
         row
         for row in before
         if row["converged"] == "1"
         and math.isfinite(float(row["inlier_ratio"] or "nan"))
         and float(row["inlier_ratio"]) >= thresholds.warn_inlier_ratio
     ]
+
+
+def percentile(values: list[float], q: float) -> float:
+    """The q-th percentile, interpolated between the closest ranks."""
+    values = sorted(values)
+    rank = (len(values) - 1) * q / 100.0
+    low = math.floor(rank)
+    high = min(low + 1, len(values) - 1)
+    return values[low] + (values[high] - values[low]) * (rank - low)
+
+
+def baseline_offset(x: float, y: float, history: list[list[dict]]) -> float | None:
+    """What the earlier sessions were off the map before them near (x, y): the
+    BASELINE_PERCENTILE of each one's offset at its nearest place within
+    BASELINE_RADIUS_M, or None with fewer than BASELINE_MIN_SESSIONS of them."""
+    nearest = []
+    for places in history:
+        best = None
+        for place in places:
+            d = math.hypot(place["x"] - x, place["y"] - y)
+            if d < BASELINE_RADIUS_M and (best is None or d < best[0]):
+                best = (d, place["offset_m"])
+        if best is not None:
+            nearest.append(best[1])
+    if len(nearest) < BASELINE_MIN_SESSIONS:
+        return None
+    return percentile(nearest, BASELINE_PERCENTILE)
+
+
+def off_old_map(
+    before: list[dict], thresholds=None, history: list[list[dict]] | None = None
+) -> dict:
+    """How the session's trajectory sits on the map before it: the places where that
+    map holds the scan, and those of them where the alignment moved the pose by more
+    than the check's FAIL offset. The map with the session holds its scans along its
+    own trajectory whatever its placement; the map before it does not.
+
+    With `history` (the on-map places of the earlier sessions' checks, read_history),
+    also those of the offset places where the session is off beyond what the earlier
+    sessions were there (baseline_offset): `beyond` and `beyond_share`."""
+    thresholds = thresholds or check.Thresholds()
+    on_map = on_old_map(before, thresholds)
     off = [
         row
         for row in on_map
@@ -141,22 +195,79 @@ def off_old_map(before: list[dict], thresholds=None) -> dict:
         or float(row["offset_deg"]) > thresholds.fail_offset_deg
     ]
     offsets = sorted(float(row["offset_m"]) for row in on_map)
-    return {
+    places = []
+    for r in off:
+        place = {
+            "distance_m": float(r["distance_m"]),
+            "x": float(r["x"]),
+            "y": float(r["y"]),
+            "offset_m": float(r["offset_m"]),
+            "offset_deg": float(r["offset_deg"]),
+        }
+        if history is not None:
+            base = baseline_offset(place["x"], place["y"], history)
+            place["baseline_m"] = base
+            place["beyond"] = (
+                base is None
+                or place["offset_deg"] > thresholds.fail_offset_deg
+                or place["offset_m"] > base + BASELINE_MARGIN_M
+            )
+        places.append(place)
+    result = {
         "on_map": len(on_map),
         "off": len(off),
         "share": len(off) / len(on_map) if on_map else math.nan,
         "median_offset_m": offsets[len(offsets) // 2] if offsets else math.nan,
-        "places": [
-            {
-                "distance_m": float(r["distance_m"]),
-                "x": float(r["x"]),
-                "y": float(r["y"]),
-                "offset_m": float(r["offset_m"]),
-                "offset_deg": float(r["offset_deg"]),
-            }
-            for r in off
-        ],
+        "places": places,
     }
+    if history is not None:
+        beyond = sum(1 for p in places if p["beyond"])
+        result["history_sessions"] = len(history)
+        result["beyond"] = beyond
+        result["beyond_share"] = beyond / len(on_map) if on_map else math.nan
+    return result
+
+
+def read_history(
+    directory: Path, session: str, order: list[str] | None = None
+) -> list[list[dict]]:
+    """The on-map places (x, y, offset_m) of the earlier sessions' update checks: every
+    DIRECTORY/*/ that holds this script's summary.json and before/places.csv, of a
+    session before `session` (in `order`, the store's, or else by ID) that is still in
+    the map (not rejected, not rolled back)."""
+    rank = {sid: i for i, sid in enumerate(order)} if order else None
+    history = []
+    for path in sorted(directory.glob("*/summary.json")):
+        try:
+            summary = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        other = summary.get("session")
+        places_csv = path.parent / "before" / "places.csv"
+        if (
+            not other
+            or other == session
+            or summary.get("verdict") == "reject"
+            or summary.get("rolled_back")
+            or not places_csv.is_file()
+        ):
+            continue
+        if rank is not None:
+            if other not in rank or session not in rank or rank[other] > rank[session]:
+                continue
+        elif other > session:
+            continue
+        history.append(
+            [
+                {
+                    "x": float(r["x"]),
+                    "y": float(r["y"]),
+                    "offset_m": float(r["offset_m"]),
+                }
+                for r in on_old_map(read_places(places_csv))
+            ]
+        )
+    return history
 
 
 def decide(
@@ -174,16 +285,27 @@ def decide(
     places = comparison["places"]
     counts = {k: len(v) for k, v in places.items()}
     reasons = []
-    off_share = None
+    review_share = None
     if off is not None and off["on_map"] >= MIN_ON_MAP:
         off_share = off["share"]
-        if off_share >= REVIEW_OFF_SHARE:
-            reasons.append(
-                f"the session is off the map before it at {off['off']} of the "
-                f"{off['on_map']} places where that map holds its scans ({off_share:.0%}; "
-                f"median offset {off['median_offset_m']:.2f} m): misplaced or drifted, so "
-                "adding it doubles the surfaces there"
+        review_share = off.get("beyond_share", off_share)
+        where = (
+            f"the session is off the map before it at {off['off']} of the "
+            f"{off['on_map']} places where that map holds its scans ({off_share:.0%}; "
+            f"median offset {off['median_offset_m']:.2f} m)"
+        )
+        if "beyond" in off:
+            where += (
+                f", at {off['beyond']} ({review_share:.0%}) beyond what the "
+                f"{off['history_sessions']} earlier checked sessions were off there"
             )
+        if off_share >= REJECT_OFF_SHARE or review_share >= REVIEW_OFF_SHARE:
+            reasons.append(
+                where
+                + ": misplaced or drifted, so adding it doubles the surfaces there"
+            )
+        elif off_share >= REVIEW_OFF_SHARE:
+            reasons.append(where + ": as off as the sessions already in the store")
         if off_share >= REJECT_OFF_SHARE:
             return "reject", reasons
     # A place that passed and now fails is a break the update brings. One that only
@@ -205,12 +327,26 @@ def decide(
         )
         verdict = "review"
     elif counts["worse"]:
-        reasons.append(f"{counts['worse']} places got worse, none to FAIL")
-        verdict = "review"
+        compared = sum(
+            counts[k]
+            for k in ("worse_to_fail", "worse", "better", "still_fail", "same")
+        )
+        if (
+            counts["worse"] >= WORSE_REVIEW_SHARE * compared
+            or counts["worse"] > counts["better"]
+        ):
+            reasons.append(f"{counts['worse']} places got worse, none to FAIL")
+            verdict = "review"
+        else:
+            reasons.append(
+                f"{counts['worse']} of the {compared} places got worse, none to FAIL "
+                f"(fewer than {WORSE_REVIEW_SHARE:.0%}, and fewer than got better)"
+            )
+            verdict = "adopt"
     else:
         reasons.append("no place got worse")
         verdict = "adopt"
-    if off_share is not None and off_share >= REVIEW_OFF_SHARE:
+    if review_share is not None and review_share >= REVIEW_OFF_SHARE:
         verdict = "review"
     if counts["better"]:
         reasons.append(f"{counts['better']} places got better")
@@ -313,6 +449,15 @@ def write_report(path: Path, summary: dict) -> None:
                 f"its scans ({off['share']:.0%}; median offset "
                 f"{off['median_offset_m']:.2f} m).",
             ]
+            if "beyond" in off:
+                lines[-1] += (
+                    f" At {off['beyond']} of them ({off['beyond_share']:.0%}) it is off "
+                    f"by more than {BASELINE_MARGIN_M} m beyond the "
+                    f"{BASELINE_PERCENTILE:.0f}th percentile of what the "
+                    f"{off['history_sessions']} earlier checked sessions were off within "
+                    f"{BASELINE_RADIUS_M:.0f} m (or where fewer than "
+                    f"{BASELINE_MIN_SESSIONS} of them were checked)."
+                )
         lines += [
             "",
             f"Reports: [before]({checks['before']['report']}), "
@@ -402,6 +547,13 @@ def parse_args(argv):
         "latest): python -m lidarslam store rollback",
     )
     parser.add_argument("--strict", action="store_true", help="exit 1 on review too")
+    parser.add_argument(
+        "--history",
+        type=Path,
+        help="a directory of earlier sessions' update checks (each its --out, e.g. "
+        "--out HISTORY/ID): a place counts toward review only where the session is off "
+        "beyond what they were there",
+    )
     # Passed to check_map_for_localization.py.
     parser.add_argument("--params", type=Path)
     parser.add_argument(
@@ -510,8 +662,15 @@ def main(argv=None) -> int:
         }
         summary["places"] = comparison["places"]
         summary["unmatched_places"] = comparison["unmatched"]
+        history = None
+        if args.history:
+            try:
+                order = store_sessions(args.store)
+            except (OSError, ValueError, KeyError):
+                order = None
+            history = read_history(args.history, session, order)
         summary["off_old_map"] = off_old_map(
-            read_places(args.out / "before" / "places.csv")
+            read_places(args.out / "before" / "places.csv"), history=history
         )
     if recommendation in ("update", "remap"):
         verdict, reasons = decide(recommendation, comparison, summary["off_old_map"])
