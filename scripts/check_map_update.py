@@ -17,6 +17,17 @@ holds update_assessment/summary.json and trajectory_committed.tum. The maps are
 exported with `python -m lidarslam store export` (--lidarslam-python), or given
 with --map-before and --map-after.
 
+In one go, keeping the checks in the store:
+
+  check_map_update.py --store STORE --bag BAG --topic /points --live \
+      --live-args "--odometry-params ODOM.yaml --backend-params BACKEND.yaml" \
+      [--rollback-on-reject] [--params ...] [--sensor-pose ...]
+
+--live runs `python -m lidarslam live BAG --store STORE --assess-update` first. Without
+--out, the check goes to STORE/localization_checks/ID (the live run to its run/), the
+earlier sessions' checks there are its --history, and the exported maps and scans are
+deleted after it (--keep-maps keeps them).
+
 The verdict:
   keep    the assessment says the session changes nothing the map needs: no check
   reject  the assessment says inspect (the session does not fit the map); or on the
@@ -41,8 +52,11 @@ import argparse
 import csv
 import json
 import math
+import shlex
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -57,6 +71,8 @@ EXIT = {"adopt": 0, "keep": 0, "review": 0, "reject": 1}
 REVIEW_OFF_SHARE = 0.2
 REJECT_OFF_SHARE = 0.5
 MIN_ON_MAP = 10
+# Without --out, the checks are kept in the store: STORE/CHECKS_DIR/ID.
+CHECKS_DIR = "localization_checks"
 # Places that got worse, none to FAIL, ask for review when they are this share of the
 # places compared, or more than those that got better: a few places of a long route
 # flip between PASS and WARN from one map to the next.
@@ -506,16 +522,36 @@ def parse_args(argv):
     )
     parser.add_argument(
         "--run",
-        required=True,
         type=Path,
         help="the live --out of the session (update_assessment/, "
-        "trajectory_committed.tum)",
+        "trajectory_committed.tum); with --live, where live writes it",
+    )
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="add --bag to the store first: python -m lidarslam live BAG --store STORE "
+        "--assess-update",
+    )
+    parser.add_argument(
+        "--live-bag",
+        type=Path,
+        help="the bag live reads (default: --bag; give it with --scans-dir)",
+    )
+    parser.add_argument(
+        "--live-args",
+        default="",
+        help="more arguments for live, as one string (odometry and backend params)",
     )
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--bag", type=Path)
     source.add_argument("--scans-dir", type=Path)
     parser.add_argument("--topic", default="/points_raw")
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        help=f"default: STORE/{CHECKS_DIR}/ID, with the earlier checks there as "
+        "--history",
+    )
     parser.add_argument("--session", help="the session (default: the assessment's)")
     parser.add_argument(
         "--assessment",
@@ -553,6 +589,16 @@ def parse_args(argv):
         help="a directory of earlier sessions' update checks (each its --out, e.g. "
         "--out HISTORY/ID): a place counts toward review only where the session is off "
         "beyond what they were there",
+    )
+    parser.add_argument(
+        "--no-history",
+        action="store_true",
+        help=f"without --out, do not judge against STORE/{CHECKS_DIR}",
+    )
+    parser.add_argument(
+        "--keep-maps",
+        action="store_true",
+        help="without --out, keep the exported maps and scans in the check's directory",
     )
     # Passed to check_map_for_localization.py.
     parser.add_argument("--params", type=Path)
@@ -600,8 +646,45 @@ def run_check(
     return summary
 
 
+def run_live(args, run: Path) -> int:
+    """Adds the bag to the store: python -m lidarslam live BAG --store STORE --out RUN
+    --assess-update, and the --live-args."""
+    command = [
+        args.lidarslam_python,
+        "-m",
+        "lidarslam",
+        "live",
+        str(args.live_bag or args.bag),
+        "--store",
+        str(args.store),
+        "--out",
+        str(run),
+        "--assess-update",
+        *shlex.split(args.live_args),
+    ]
+    print("running: " + " ".join(shlex.quote(c) for c in command), flush=True)
+    return subprocess.call(command)
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
+    in_store = args.out is None
+    moved_run = False
+    if args.live:
+        if args.bag is None and args.live_bag is None:
+            print("error: --live needs --bag or --live-bag", file=sys.stderr)
+            return 2
+        if args.run is None:
+            stamp = time.strftime("%Y%m%dT%H%M%S")
+            args.run = args.store / CHECKS_DIR / f"live_{stamp}"
+            moved_run = in_store
+        args.run.parent.mkdir(parents=True, exist_ok=True)
+        if run_live(args, args.run) != 0:
+            print("error: lidarslam live failed (see above)", file=sys.stderr)
+            return 2
+    elif args.run is None:
+        print("error: give --run (a live --out) or --live", file=sys.stderr)
+        return 2
     assessment_path = args.assessment or args.run / "update_assessment" / "summary.json"
     trajectory = args.trajectory or args.run / "trajectory_committed.tum"
     try:
@@ -615,7 +698,20 @@ def main(argv=None) -> int:
         return 2
     session = args.session or assessment["session"]
     recommendation = assessment["recommendation"]
+    if in_store:
+        args.out = args.store / CHECKS_DIR / session
+        if args.history is None and not args.no_history:
+            args.history = args.store / CHECKS_DIR
     args.out.mkdir(parents=True, exist_ok=True)
+    if moved_run:
+        # The live run of this session next to its check.
+        run = args.out / "run"
+        shutil.rmtree(run, ignore_errors=True)
+        shutil.move(str(args.run), str(run))
+        args.run = run
+        assessment_path = run / "update_assessment" / "summary.json"
+        if args.trajectory is None:
+            trajectory = run / "trajectory_committed.tum"
     summary = {
         "session": session,
         "recommendation": recommendation,
@@ -708,8 +804,12 @@ def main(argv=None) -> int:
             reasons.append(f"session {session} taken off the store")
         else:
             reasons.append("store rollback failed")
+    summary["assessment"] = str(assessment_path)
     (args.out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     write_report(args.out / "report.md", summary)
+    if in_store and not args.keep_maps:
+        for name in ("map_before", "map_after", "before/scans", "after/scans"):
+            shutil.rmtree(args.out / name, ignore_errors=True)
     print(
         f"{verdict.upper()}: session {session} ({recommendation}); "
         + "; ".join(reasons)
