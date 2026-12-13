@@ -161,6 +161,15 @@ void test_path_append_bound_larger_than_history_keeps_all()
   assert(path.poses.front().header.stamp.sec == 0);
 }
 
+void test_lead_stamp()
+{
+  const auto same = ll::leadStamp(stamp(5, 950000000), 0.0);
+  assert(same.sec == 5 && same.nanosec == 950000000);
+  // The lead carries into the seconds.
+  const auto led = ll::leadStamp(stamp(5, 950000000), 0.1);
+  assert(led.sec == 6 && led.nanosec == 50000000);
+}
+
 void test_stamp_pose_with_covariance()
 {
   geometry_msgs::msg::PoseWithCovarianceStamped pose;
@@ -337,6 +346,7 @@ int main()
   test_path_append_bound_larger_than_history_keeps_all();
   test_normalize_path_max_poses();
   test_stamp_pose_with_covariance();
+  test_lead_stamp();
   test_map_to_base_transform();
   test_compose_map_to_odom_transform();
   test_level_map_to_odom_keeps_only_yaw();

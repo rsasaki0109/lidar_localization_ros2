@@ -26,13 +26,16 @@ void drain(const rclcpp::Node::SharedPtr & listener)
   }
 }
 
-void exercise(bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & listener)
+void exercise(
+  bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & listener,
+  double lead_s = 0.0)
 {
   rclcpp::NodeOptions options;
   options.parameter_overrides({rclcpp::Parameter("enable_map_odom_tf", true),
     rclcpp::Parameter("use_odom_tf_prediction", true),
     rclcpp::Parameter("enable_timer_publishing", timer_on),
     rclcpp::Parameter("map_odom_tf_timer_only", timer_only),
+    rclcpp::Parameter("map_odom_tf_lead_s", lead_s),
     rclcpp::Parameter("global_frame_id", kMap),
     rclcpp::Parameter("odom_frame_id", kOdom)});
   PCLLocalization node(options);
@@ -103,10 +106,16 @@ void exercise(bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & li
     assert(node.tfbuffer_.setTransform(map_to_odom_sample, "fixture", false));
     const rclcpp::Time before = node.now();
     node.timerPublishPose();
+    const rclcpp::Time after = node.now();
     drain(listener);
     assert(g_received.size() == 1u);
     const auto & edge = g_received.front();
-    assert(rclcpp::Time(edge.header.stamp, RCL_ROS_TIME).nanoseconds() >= before.nanoseconds());
+    // Timer-only mode stamps the edge lead_s ahead; otherwise the scan path writes the
+    // same edge with scan stamps, so the timer must not lead it.
+    const int64_t lead_ns = timer_only ? static_cast<int64_t>(lead_s * 1e9) : 0;
+    const int64_t stamp_ns = rclcpp::Time(edge.header.stamp, RCL_ROS_TIME).nanoseconds();
+    assert(stamp_ns >= before.nanoseconds() + lead_ns);
+    assert(stamp_ns <= after.nanoseconds() + lead_ns);
     if (timer_only) {
       // The accepted map -> odom, re-stamped: map -> base_link = 1 + 5 follows the odometry.
       assert(std::abs(edge.transform.translation.x - 1.0) < 1e-6);
@@ -146,6 +155,8 @@ int main(int argc, char ** argv)
   exercise(false, true, listener);    // default: the timer composes, documents why the flag exists
   exercise(true, true, listener);     // timer-only
   exercise(true, false, listener);    // no timer: the scan path must keep writing, or nothing would
+  exercise(true, true, listener, 0.1);   // timer-only with a lead: the timer's stamp leads now()
+  exercise(false, true, listener, 0.1);  // lead without timer-only: ignored, stamps stay now()
   rclcpp::shutdown();
   return 0;
 }

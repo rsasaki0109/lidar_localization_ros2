@@ -610,6 +610,8 @@ What to take from it:
   If you keep it on with `enable_map_odom_tf` (Nav2 wants `map -> odom` at a steady
   rate), set `map_odom_tf_timer_only: true` so the timer is the edge's only writer
   ([frame_contract.md](frame_contract.md#mode-b-map---odom-with-external-odom---base_link)).
+  If Nav2's controller then waits on the `map -> odom` lookup each cycle (missed control
+  rates while the pose barely changes), add `map_odom_tf_lead_s` of one timer period.
 - **Check the IMU unit** (`imu_accel_scale`) before judging any of this:
   `livox_ros_driver2` publishes the acceleration in g (`9.80665`), most other drivers
   in m/s^2 (`1.0`). A wrong value costs more than any knob saves
