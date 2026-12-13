@@ -25,6 +25,10 @@
   `global_localization_recovery.launch.py` (localizer, G2, reinitialization
   supervisor) instead of the plain localizer, `start_gate:=false` leaves the gate
   out. See docs/runtime.md, "Stopping the robot when localization fails".
+- docs/troubleshooting.md: a user's 80-minute replay of a planar-odometry robot with
+  `level_map_to_odom_tf_only` (#385): on scans registered more than 3 deg tilted, the
+  seed tilt error p50 fell from 3.93 to 0.01 deg and the alignment p50 from 43.6 to
+  11.8 ms.
 - New opt-in `bbs3d_min_scan_points` (default 0, off) for the bbs3d G2 engine: when fewer
   scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
   returns no candidates and `search_error: too few scan points ...` instead of the

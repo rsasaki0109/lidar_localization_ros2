@@ -846,12 +846,30 @@ settings, which have no gravity alignment, it raised `outdoor_hard_02b` from 0.3
 
 With a planar odometry (a 2D EKF on wheels and IMU yaw, roll = pitch = 0 in
 `odom -> base_link`), the levelled `map -> odom` seeds every scan level, even on a ramp.
-A user reported seed pitch errors of 6-11 deg on ramps and twice the alignment time
-there (#385). Set `level_map_to_odom_tf_only: true` together with `level_map_to_odom:
-true`: only the `map -> odom` sent to `/tf` is levelled; the anchor used for the odometry
-seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
+Set `level_map_to_odom_tf_only: true` together with `level_map_to_odom: true`: only the
+`map -> odom` sent to `/tf` is levelled; the anchor used for the odometry seed,
+`odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
 registered roll/pitch. Without `level_map_to_odom` it has no effect. For such an odometry
 also leave `seed_correction_guard_tilt_deg` at 0 (see `seed_correction_tilt_guard_rejected`).
+
+A user replayed an 80-minute outdoor drive of their robot (real lidar, IMU and wheel
+odometry, a planar `robot_localization` EKF; NDT_OMP, `use_odom_tf_prediction`, a
+20 Hz timer with `map_odom_tf_timer_only`) twice on main, each scan classed by the
+tilt of its registered pose (kerbs, cross-slopes and short grades up to 9-11 deg). The
+seed tilt error is the roll/pitch difference between the seed and the registered pose
+(#385; a private recording, one replay per setting):
+
+| registered tilt | setting | scans | rejected | seed tilt error p50 / p90 / max | alignment p50 / p99 | iterations p50 / p90 |
+| --- | --- | --- | --- | --- | --- | --- |
+| < 1 deg | `level_map_to_odom` | 31451 | 30 | 0.56 / 0.90 / 1.00 deg | 13.6 / 45.6 ms | 2 / 4 |
+| < 1 deg | + `level_map_to_odom_tf_only` | 24882 | 0 | 0.00 / 0.01 / 1.56 deg | 11.3 / 34.3 ms | 2 / 2 |
+| > 3 deg | `level_map_to_odom` | 928 | 4 | 3.93 / 7.54 / 11.22 deg | 43.6 / 188.3 ms | 9 / 23 |
+| > 3 deg | + `level_map_to_odom_tf_only` | 1365 | 0 | 0.01 / 0.08 / 2.99 deg | 11.8 / 136.7 ms | 2 / 6 |
+
+With the full levelling the seed carries the terrain's tilt into registration, which
+then needs about 4x the iterations and time on tilted ground; with `tf_only` tilted
+scans cost about what flat ones do, although the p99 on tilted ground stays higher. The
+class sizes differ because each run is classed by its own registered poses.
 
 ### The pose stays wrong after the odometry front end restarted
 
