@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The "Input cloud does not contain intensity" warning is logged once (and again
+  only after the field came and went) instead of every 5 s: on a LiDAR without an
+  intensity field it was more than half of the localizer's log in a 1 h 50 min
+  soak (1001 of 1853 lines).
 - New `launch/localization_safety_stack.launch.py`: the localizer and the safety gate
   in one launch, with every argument of both; `auto_reinit:=true` starts
   `global_localization_recovery.launch.py` (localizer, G2, reinitialization

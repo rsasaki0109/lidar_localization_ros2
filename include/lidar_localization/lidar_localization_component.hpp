@@ -557,6 +557,8 @@ public:
   lidar_localization::ScanTimeRangeStatus latest_scan_time_status_{
     lidar_localization::ScanTimeRangeStatus::kNoTimeField};
   std::string latest_scan_time_field_{"none"};
+  // The missing-intensity warning is logged when it starts, not on every scan.
+  bool input_cloud_intensity_missing_logged_{false};
   double latest_scan_time_duration_sec_{std::numeric_limits<double>::quiet_NaN()};
   std::size_t latest_scan_time_valid_point_count_{0};
   std::size_t latest_scan_time_invalid_point_count_{0};

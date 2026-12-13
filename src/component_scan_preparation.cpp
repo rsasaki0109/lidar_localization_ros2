@@ -125,11 +125,15 @@ PCLLocalization::PreparedScanCloud PCLLocalization::prepareScanForRegistration(
   latest_continuous_time_deskew_pose_history_coverage_ratio_ = 0.0;
 
   const bool cloud_has_intensity = lidar_localization::hasPointField(msg->fields, "intensity");
-  if (!cloud_has_intensity) {
-    RCLCPP_WARN_THROTTLE(
-      get_logger(), *get_clock(), 5000,
-      "Input cloud does not contain intensity. Falling back to xyz with zero intensity.");
+  // A sensor without an intensity field never gets one: say so once (and again only
+  // after the field came and went), not every few seconds for the whole run.
+  if (!cloud_has_intensity && !input_cloud_intensity_missing_logged_) {
+    RCLCPP_WARN(
+      get_logger(),
+      "Input cloud does not contain intensity. Falling back to xyz with zero intensity "
+      "(logged once until the field appears).");
   }
+  input_cloud_intensity_missing_logged_ = !cloud_has_intensity;
   const lidar_localization::PointRelativeTimes point_relative_times =
     lidar_localization::extractPointRelativeTimesSeconds(*msg, use_continuous_time_deskew_, point_timestamp_unit_);
   prepared_scan.point_time_reference_sec = point_relative_times.reference_time_sec;
