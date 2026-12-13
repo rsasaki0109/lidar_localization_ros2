@@ -190,20 +190,18 @@ bool PCLLocalization::advanceStaleResetReplay(
       std::lock_guard<std::mutex> history_lock(twist_history_mutex_);
       replay_twist = twist_history_.atOrBefore(replay_stamp_sec);
     }
-    const auto twist_predicted = [&]() {
-        return applyTwistPrediction(
-          replay.track.predicted_pose_matrix,
-          lidar_localization::clampPredictionDt(
-            replay_stamp_sec, replay.track.predicted_pose_time_sec,
-            max_twist_prediction_dt_),
-          *replay_twist);
-      };
-    const Eigen::Matrix4f seed = replay_twist ?
-      twist_predicted() :
-      Eigen::Matrix4f(
-      replay.track.predicted_pose_matrix *
-      lidar_localization::previousDeltaMotionAt(
-        replay.track, replay_stamp_sec, previous_delta_max_extrapolation_sec_));
+    Eigen::Matrix4f seed;
+    if (replay_twist) {
+      seed = applyTwistPrediction(
+        replay.track.predicted_pose_matrix,
+        lidar_localization::clampPredictionDt(
+          replay_stamp_sec, replay.track.predicted_pose_time_sec, max_twist_prediction_dt_),
+        *replay_twist);
+    } else {
+      seed = replay.track.predicted_pose_matrix *
+        lidar_localization::previousDeltaMotionAt(
+        replay.track, replay_stamp_sec, previous_delta_max_extrapolation_sec_);
+    }
     setRegistrationSourceCloud(replay_cloud);
     const auto attempt =
       runAlignmentAttempt(seed, seed, replay_stamp_sec, state_lock, seed_generation);
