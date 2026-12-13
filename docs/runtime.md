@@ -51,13 +51,20 @@ second it reports these tasks, named `<node name>: <task>`:
 | `odom tf` (with `use_odom_tf_prediction`) | every scan of the last second had an `odom -> base` TF | some scans had none, or none ever had | the TF existed before and no scan of the last second had it |
 | `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
 | `time` | | out-of-order or duplicate scans were dropped (10 s) | the ROS clock or the scan stamps jumped back (10 s): a restarted or looped bag, a rebooted sensor |
-| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN | no map; no accepted scan for `health_localization_error_sec`; the latest alignment status is ERROR |
+| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec`; alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
 
 Each task carries its numbers (rates, ages, counts, processing mean/max) as
 key/values. The node logs one line per level change of a task
 (`health [imu input]: IMU message stopped: none for 1.2 s`, then `recovered`), and the
 quickstart status line prints the same for the inputs, odometry TF, processing and
 time tasks.
+
+A single failed scan is not a lost localization: one `filtered_scan_empty` among
+accepted scans is a WARN (`alignment: filtered_scan_empty`). Alignment statuses that
+stay at ERROR for `health_alignment_error_sec` (1 s) make it an ERROR
+(`alignment: filtered_scan_empty (every scan for 1.1 s)`), and scans that keep being
+rejected reach it through `health_localization_error_sec` too.
+`alignment_error_run_sec` gives the length of the current run of ERROR statuses.
 
 The time without an accepted scan counts from the first scan, so a pose set before the
 LiDAR starts does not read as lost (`cloud input` reports the missing scans then).
@@ -75,6 +82,7 @@ paused `/clock` does not hide a dead sensor.
 | `health_processing_stuck_sec` | 5.0 | a running scan callback this long is stuck; 0 = off |
 | `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
+| `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
 
 The watchdog only reports: it never changes what the localizer accepts.
@@ -143,6 +151,22 @@ It stops the robot:
 | before the localizer's first watchdog status (the localizer is not up or not active) | `waiting for the localizer's health on /diagnostics` |
 | no watchdog status for `health_timeout_sec` (3 s): the localizer died or hangs as a whole, or its watchdog is off | `no localizer health for 3.1 s` |
 | a task of `stop_tasks` at `stop_level` (ERROR) or worse: `localization` (lost: no accepted scan for 5 s, no map), `cloud input` (LiDAR stopped), `processing` (a stuck scan callback), `time` (clock or stamps jumped back) | `cloud input ERROR: point cloud stopped: none for 1.0 s` |
+
+A single failed scan does not stop it: `localization` reports one empty or sparse
+scan as a WARN and turns ERROR only after `health_alignment_error_sec` (1 s) of them
+in a row (with `warn_speed_scale` below 1 the commands slow down for that report).
+
+It also holds through a long stretch where scans are rejected, for example off the
+map, even while external odometry carries the pose: `localization` is ERROR after
+`health_localization_error_sec` (5 s) without an accepted scan and stays ERROR until
+scans are accepted again. On Koide outdoor_hard_02b, which leaves the map for about
+70 s (181-250 s), the gate held the robot stopped for those ~70 s. That is the
+watchdog reporting correctly that localization against the map is degraded. Where
+the odometry is trusted to bridge such stretches, either raise
+`health_localization_error_sec` on the localizer (it still reports the WARN after
+`health_localization_warn_sec`), or leave `localization` out of the gate's tasks and
+stop only on input faults, e.g. `stop_tasks:="cloud input, processing, time"`, or
+creep on WARN with `warn_speed_scale`.
 
 It resumes once every stop task stayed below `stop_level` for `resume_hold_sec` (2 s),
 or with `latch:=true` only after `ros2 service call /localization_safety_gate/reset

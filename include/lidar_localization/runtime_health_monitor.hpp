@@ -71,6 +71,11 @@ struct RuntimeHealthParams
   // No accepted scan (or initial pose) for this long while scans arrive.
   double localization_warn_sec{2.0};
   double localization_error_sec{5.0};
+  // An alignment status at ERROR (the scan could not be prepared or registered)
+  // turns localization ERROR only once consecutive ERROR statuses have lasted
+  // this long; a shorter run is a WARN, so one empty or sparse scan does not
+  // stop the robot. 0 = every ERROR status at once.
+  double alignment_error_sec{1.0};
   // Mean (node clock - scan header stamp) above this, or below its negative, is a
   // WARN: use_sim_time off with a bag, an unsynchronized sensor clock, or scans
   // queued behind slow processing. 0 turns the check off.
@@ -293,6 +298,11 @@ public:
     s_.last_alignment_sec_ = now_sec;
     s_.last_alignment_level_ = level;
     s_.last_alignment_message_ = message;
+    if (level < 2) {
+      s_.alignment_error_since_sec_ = std::numeric_limits<double>::quiet_NaN();
+    } else if (!std::isfinite(s_.alignment_error_since_sec_)) {
+      s_.alignment_error_since_sec_ = now_sec;
+    }
   }
 
   // Scan stamps: an out-of-order or duplicate scan was dropped, or the scan time
@@ -423,6 +433,9 @@ private:
     double last_alignment_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint8_t last_alignment_level_{0};
     std::string last_alignment_message_;
+    // First of the current run of consecutive ERROR alignment statuses (NaN
+    // when the latest status is not an ERROR).
+    double alignment_error_since_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint64_t out_of_order_total_{0};
     double last_out_of_order_sec_{std::numeric_limits<double>::quiet_NaN()};
     double last_out_of_order_behind_sec_{std::numeric_limits<double>::quiet_NaN()};
@@ -638,6 +651,11 @@ private:
     report.values.emplace_back(
       "alignment_level", std::to_string(static_cast<int>(s_.last_alignment_level_)));
     report.values.emplace_back("alignment_message", s_.last_alignment_message_);
+    // How long the latest alignment statuses have been ERROR in a row.
+    const double alignment_error_run_sec = std::isfinite(s_.alignment_error_since_sec_) ?
+      s_.last_alignment_sec_ - s_.alignment_error_since_sec_ : 0.0;
+    report.values.emplace_back(
+      "alignment_error_run_sec", formatHealthNumber(alignment_error_run_sec));
     if (!s_.map_loaded_) {
       report.level = since_start >= s_.params_.cloud_timeout_sec ?
         HealthLevel::kError : HealthLevel::kOk;
@@ -677,8 +695,22 @@ private:
       }
     }
     if (std::isfinite(since_alignment) && s_.last_alignment_level_ > 0) {
-      report.level = s_.last_alignment_level_ >= 2 ? HealthLevel::kError : HealthLevel::kWarn;
+      report.level = HealthLevel::kWarn;
       report.message = "alignment: " + s_.last_alignment_message_;
+      // One failed scan (an empty or sparse scan after filtering, a registration
+      // that did not converge) is a WARN; it is an ERROR once the failures have
+      // lasted alignment_error_sec. Scans that keep being rejected also reach the
+      // ERROR through localization_error_sec.
+      if (
+        s_.last_alignment_level_ >= 2 &&
+        alignment_error_run_sec >= s_.params_.alignment_error_sec)
+      {
+        report.level = HealthLevel::kError;
+        if (s_.params_.alignment_error_sec > 0.0) {
+          report.message += " (every scan for " +
+            formatHealthNumber(alignment_error_run_sec, 1) + " s)";
+        }
+      }
       return report;
     }
     report.message = "ok";

@@ -300,6 +300,124 @@ void test_odom_tf_seeding()
   assert(contains(find(reports, "odom tf").message, "stopped"));
 }
 
+// Tracking at 10 Hz, then scans that fail alignment at ERROR (not accepted).
+void feedAlignmentErrors(
+  ll::RuntimeHealthMonitor & monitor, double from, double to,
+  const std::string & message = "filtered_scan_empty")
+{
+  for (double t = from; t < to - 1e-9; t += 0.1) {
+    monitor.noteCloudReceived(t, 0.05);
+    monitor.noteScanProcessingStarted(t);
+    monitor.noteScanProcessingFinished(t + 0.03);
+    monitor.noteAlignmentStatus(t + 0.03, 2, message);
+  }
+}
+
+ll::RuntimeHealthMonitor & trackingMonitor(
+  ll::RuntimeHealthMonitor & monitor, const ll::RuntimeHealthParams & params = {})
+{
+  setup(monitor, {}, params);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 3.0);
+  return monitor;
+}
+
+void test_single_alignment_error_is_a_warning()
+{
+  // One empty scan among accepted ones (the Koide outdoor_hard_02b case): the 1 Hz
+  // report must not turn localization ERROR because it sampled that scan.
+  ll::RuntimeHealthMonitor monitor;
+  trackingMonitor(monitor);
+  feedAlignmentErrors(monitor, 3.0, 3.1);
+  auto reports = monitor.evaluate(3.15);
+  auto localization = find(reports, "localization");
+  assert(localization.level == ll::HealthLevel::kWarn);
+  assert(localization.message == "alignment: filtered_scan_empty");
+  assert(value(localization, "alignment_level") == "2");
+  assert(value(localization, "alignment_error_run_sec") == "0.000");
+
+  // The next scan is fine again: back to OK.
+  feedTracking(monitor, 3.2, 3.3);
+  reports = monitor.evaluate(3.4);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+}
+
+void test_short_run_of_alignment_errors_stays_a_warning()
+{
+  ll::RuntimeHealthMonitor monitor;
+  trackingMonitor(monitor);
+  feedAlignmentErrors(monitor, 3.0, 3.8);  // 8 scans, 0.7 s
+  auto reports = monitor.evaluate(3.85);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+
+  // An accepted scan between two short runs restarts the run.
+  feedTracking(monitor, 3.8, 3.9);
+  feedAlignmentErrors(monitor, 3.9, 4.7);
+  reports = monitor.evaluate(4.75);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+  // A WARN status (rejected scan) ends a run of ERROR statuses as well.
+  monitor.noteCloudReceived(4.7, 0.05);
+  monitor.noteAlignmentStatus(4.73, 1, "fitness_score_over_threshold_rejected");
+  feedAlignmentErrors(monitor, 4.8, 5.5);
+  reports = monitor.evaluate(5.55);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+}
+
+void test_persistent_alignment_errors_escalate_to_error()
+{
+  ll::RuntimeHealthMonitor monitor;
+  trackingMonitor(monitor);
+  feedAlignmentErrors(monitor, 3.0, 4.2);  // 1.1 s of ERROR statuses
+  auto reports = monitor.evaluate(4.25);
+  auto localization = find(reports, "localization");
+  assert(localization.level == ll::HealthLevel::kError);
+  assert(contains(localization.message, "alignment: filtered_scan_empty (every scan for 1.1 s)"));
+  assert(value(localization, "alignment_error_run_sec") == "1.100");
+
+  // Recovery: one good scan clears it.
+  feedTracking(monitor, 4.2, 4.3);
+  reports = monitor.evaluate(4.4);
+  assert(find(reports, "localization").level == ll::HealthLevel::kOk);
+  assert(value(find(reports, "localization"), "alignment_error_run_sec") == "0.000");
+}
+
+void test_alignment_error_sec_parameter()
+{
+  // 0: every ERROR status at once (the behaviour before the debounce).
+  ll::RuntimeHealthParams immediate;
+  immediate.alignment_error_sec = 0.0;
+  ll::RuntimeHealthMonitor monitor;
+  trackingMonitor(monitor, immediate);
+  feedAlignmentErrors(monitor, 3.0, 3.1);
+  auto reports = monitor.evaluate(3.15);
+  assert(find(reports, "localization").level == ll::HealthLevel::kError);
+  assert(find(reports, "localization").message == "alignment: filtered_scan_empty");
+
+  // A longer window holds the WARN longer.
+  ll::RuntimeHealthParams slow;
+  slow.alignment_error_sec = 3.0;
+  ll::RuntimeHealthMonitor slow_monitor;
+  trackingMonitor(slow_monitor, slow);
+  feedAlignmentErrors(slow_monitor, 3.0, 4.5);
+  reports = slow_monitor.evaluate(4.55);
+  assert(find(reports, "localization").level == ll::HealthLevel::kWarn);
+}
+
+void test_rejected_scans_still_reach_error_through_the_acceptance_timeout()
+{
+  // The no-accepted-scan clock is independent of the alignment debounce: scans
+  // that keep failing are ERROR after localization_error_sec whatever their level.
+  ll::RuntimeHealthParams params;
+  params.alignment_error_sec = 100.0;
+  ll::RuntimeHealthMonitor monitor;
+  trackingMonitor(monitor, params);
+  feedAlignmentErrors(monitor, 3.0, 8.5);
+  const auto reports = monitor.evaluate(8.5);
+  assert(find(reports, "localization").level == ll::HealthLevel::kError);
+  assert(contains(find(reports, "localization").message, "no scan accepted"));
+}
+
 void test_start_clears_counters_but_keeps_configuration()
 {
   ll::RuntimeHealthExpectations expect;
@@ -330,6 +448,11 @@ int main()
   test_localization_summary_states();
   test_localization_waits_for_the_first_scan();
   test_odom_tf_seeding();
+  test_single_alignment_error_is_a_warning();
+  test_short_run_of_alignment_errors_stays_a_warning();
+  test_persistent_alignment_errors_escalate_to_error();
+  test_alignment_error_sec_parameter();
+  test_rejected_scans_still_reach_error_through_the_acceptance_timeout();
   test_start_clears_counters_but_keeps_configuration();
   return 0;
 }

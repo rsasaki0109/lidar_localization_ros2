@@ -12,6 +12,7 @@ void PCLLocalization::declareHealthParameters()
   declare_parameter("health_processing_stuck_sec", 5.0);
   declare_parameter("health_localization_warn_sec", 2.0);
   declare_parameter("health_localization_error_sec", 5.0);
+  declare_parameter("health_alignment_error_sec", 1.0);
   declare_parameter("health_max_scan_latency_sec", 1.0);
   declare_parameter("scan_stamp_rewind_reset_sec", 1.0);
 }
@@ -26,6 +27,7 @@ void PCLLocalization::loadHealthParameters()
   get_parameter("health_processing_stuck_sec", health_params_.processing_stuck_sec);
   get_parameter("health_localization_warn_sec", health_params_.localization_warn_sec);
   get_parameter("health_localization_error_sec", health_params_.localization_error_sec);
+  get_parameter("health_alignment_error_sec", health_params_.alignment_error_sec);
   get_parameter("health_max_scan_latency_sec", health_params_.max_scan_latency_sec);
   get_parameter("scan_stamp_rewind_reset_sec", scan_stamp_rewind_reset_sec_);
   health_params_.scan_period_sec = scan_period_;
@@ -46,6 +48,7 @@ void PCLLocalization::loadHealthParameters()
   non_negative(health_params_.processing_stuck_sec);
   non_negative(health_params_.localization_warn_sec);
   non_negative(health_params_.localization_error_sec);
+  non_negative(health_params_.alignment_error_sec);
   non_negative(health_params_.max_scan_latency_sec);
   if (!std::isfinite(health_diagnostics_period_sec_) || health_diagnostics_period_sec_ < 0.0) {
     health_diagnostics_period_sec_ = 0.0;
@@ -70,11 +73,11 @@ void PCLLocalization::loadHealthParameters()
   RCLCPP_INFO(
     get_logger(),
     "health timeouts: cloud %.2f s, imu %.2f s, odom %.2f s, stuck %.2f s, "
-    "localization warn/error %.2f/%.2f s, max scan latency %.2f s",
+    "localization warn/error %.2f/%.2f s, alignment error %.2f s, max scan latency %.2f s",
     health_params_.cloud_timeout_sec, health_params_.imu_timeout_sec,
     health_params_.odom_timeout_sec, health_params_.processing_stuck_sec,
     health_params_.localization_warn_sec, health_params_.localization_error_sec,
-    health_params_.max_scan_latency_sec);
+    health_params_.alignment_error_sec, health_params_.max_scan_latency_sec);
   RCLCPP_INFO(get_logger(), "scan_stamp_rewind_reset_sec: %lf", scan_stamp_rewind_reset_sec_);
 }
 

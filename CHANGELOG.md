@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- Changed default: the runtime watchdog's `localization` task no longer turns ERROR on
+  a single alignment status at ERROR. One scan that is empty or too sparse after
+  filtering (`filtered_scan_empty`), or whose registration failed, is now a WARN;
+  `localization` is ERROR once alignment statuses have been ERROR in a row for the new
+  `health_alignment_error_sec` (default 1.0 s; 0 restores the earlier immediate
+  ERROR). Before, the latest alignment level passed straight through, so one empty scan
+  made `localization` ERROR whenever the 1 Hz report sampled it, and with its default
+  `stop_tasks` the safety gate stopped the robot for about 3 s once per Koide
+  outdoor_hard_02b replay. Scans that keep being rejected still reach ERROR through
+  `health_localization_error_sec` (5 s), so the gate still holds through long
+  off-map stretches (about 70 s on outdoor_hard_02b); docs/runtime.md, "Stopping the
+  robot when localization fails", says how to tune that. The report carries the
+  current run as `alignment_error_run_sec`.
 - The "Input cloud does not contain intensity" warning is logged once (and again
   only after the field came and went) instead of every 5 s: on a LiDAR without an
   intensity field it was more than half of the localizer's log in a 1 h 50 min
