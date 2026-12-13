@@ -458,13 +458,18 @@ def analyze_kidnap(out, kidnap, ref, t_start, duration, near_m=2.0, hold_sec=10.
         est[:, 1] - np.interp(est[:, 0], ref[:, 0], ref[:, 1]),
         est[:, 2] - np.interp(est[:, 0], ref[:, 0], ref[:, 2]),
     )
-    # The first pose from which every pose stays within NEAR_M for HOLD_SEC (or to
-    # the end of the window, if that is shorter).
+    # The first pose from which the poses stay within NEAR_M for HOLD_SEC (or to the
+    # end of the window, if that is shorter), with no gap over a second between them:
+    # a reset is published as a pose at its own stamp, and the next pose may come
+    # much later.
     recovered = None
+    window_end = t_start + duration
     for i in range(len(est)):
-        horizon = est[:, 0] <= est[i, 0] + hold_sec
-        span = dh[i:][horizon[i:]]
-        if dh[i] <= near_m and np.all(span <= near_m):
+        until = min(est[i, 0] + hold_sec, window_end)
+        stamps = est[i:, 0][est[i:, 0] <= until]
+        span = dh[i:][est[i:, 0] <= until]
+        edges = np.concatenate((stamps, [until]))
+        if np.all(span <= near_m) and np.max(np.diff(edges), initial=0.0) <= 1.0:
             recovered = i
             break
     kidnap_stamp = t_start + mark["rel"]

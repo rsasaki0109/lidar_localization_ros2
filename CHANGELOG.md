@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
+  of its scan when `use_twist_prediction` is on, instead of the motion tracked since
+  the reset (zero at first), and the localizer keeps about 80 s of twist (8192
+  samples, 1024 before). On the Istanbul bag at 18 m/s, a supervisor reset 27 s old
+  was tracked 414 m through 124 scans and the kidnap recovered (0.61 m RMSE after
+  it, with `twist_prediction_use_angular_velocity: true`); before, the replay lost
+  track in 6 scans.
 - Watchdog: a pose set while `localization` is ERROR for no accepted scan no longer
   ends the ERROR; it holds (`reset_while_lost: true`) until a scan matches. Each
   reset used to read OK, then WARN, for 5 s, and the safety gate let commands through

@@ -275,6 +275,28 @@ TF (`use_odom_tf_prediction`). With the twist alone, on a vehicle that moves whi
 searches (19.6 s here), the reset is stale. The supervisor did not recover this
 kidnap; the gate kept the vehicle stopped throughout.
 
+The stale-reset replay (`enable_stale_reset_replay`, docs/global_localization.md)
+tracks such a reset through the kept scans up to the present. It now seeds each
+step with the twist of its scan when `use_twist_prediction` is on; before, it seeded
+from the motion tracked since the reset, zero at first, 1.8 m per scan behind at
+18 m/s. The same kidnap, with the production-like settings above plus the replay:
+
+| | replay (seeded by motion tracked so far) | replay seeded by twist | and `twist_prediction_use_angular_velocity: true` |
+| --- | --- | --- | --- |
+| replay of the 0.36 m reset | lost track (2 of 6 scans) | 118 of 118 scans, 398 m in 4.7 s | 124 of 124 scans, 414 m in 5.3 s |
+| after it | no match | tracked at 0.2-1.3 m, but heading drifted 6-24 deg off in 3 s on a curve, and lost | **tracked to the end of the window: 0.61 m horizontal RMSE (p95 0.97 m), 2.1 deg yaw RMSE (the GNSS heading is about 2 deg off), 10 poses/s** |
+| resets published | 3 | 3 | 1 |
+| within 2 m for 10 s | never | never | 48.7 s after the kidnap |
+| gate passed while the pose was wrong | 0 s | 5.5 s (the scans it accepted at fitness under 6 while the heading drifted) | 0 s |
+
+`stale_reset_replay_max_age_sec` was 30 s (default 20 s): the reset was 25-27 s
+older than the scan it was applied to, the G2 search plus the settling of the
+supervisor. A second kidnap, 49.5 m and -30 deg off at 15 s, was not recovered: G2
+answered twice (15 and 39 s) with no distinct candidate (registration fitness 8.7
+against 8.8 elsewhere), the supervisor withheld both as aliased, and no reset was
+published; the gate stayed stopped. These are two runs of one window, not a
+recovery rate.
+
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).
 

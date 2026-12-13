@@ -627,7 +627,11 @@ before the scan it is applied to is tracked through the kept scans from its stam
 as in normal tracking:
 
 - The first three scans, then one per 0.2 s, each seeded from the one before with
-  the motion tracked so far, and kept only under `score_threshold`.
+  the twist of its scan when `use_twist_prediction` is on (the localizer keeps about
+  80 s of a 100 Hz twist), else with the motion tracked so far, and kept only under
+  `score_threshold`. On the Istanbul bag at 18 m/s the motion tracked so far, zero
+  at the reset, lost track in 6 scans; seeded by twist, a reset 27 s old was tracked
+  414 m through 124 scans (docs/runtime.md, "A kidnap on a public dataset").
 - Each scan callback replays for about 0.2 s and keeps its own scan, so the replay
   catches up with the newest scan. The reset then moves there, with the tracked motion
   as the next seed and the tracked velocity in the IMU smoother. That next scan goes

@@ -181,9 +181,29 @@ bool PCLLocalization::advanceStaleResetReplay(
     }
     const auto & [replay_stamp_sec, replay_cloud] =
       stale_reset_scans_[static_cast<std::size_t>(next)];
-    const Eigen::Matrix4f seed = replay.track.predicted_pose_matrix *
+    // With twist prediction, each step is seeded with the twist of its own scan, as
+    // in tracking. The motion tracked so far starts at zero after the reset, so at
+    // 18 m/s on the Istanbul bag the first steps were seeded 1.8 m per scan behind
+    // and the replay lost track.
+    std::optional<lidar_localization::TimestampedTwist> replay_twist;
+    if (use_twist_prediction_) {
+      std::lock_guard<std::mutex> history_lock(twist_history_mutex_);
+      replay_twist = twist_history_.atOrBefore(replay_stamp_sec);
+    }
+    const auto twist_predicted = [&]() {
+        return applyTwistPrediction(
+          replay.track.predicted_pose_matrix,
+          lidar_localization::clampPredictionDt(
+            replay_stamp_sec, replay.track.predicted_pose_time_sec,
+            max_twist_prediction_dt_),
+          *replay_twist);
+      };
+    const Eigen::Matrix4f seed = replay_twist ?
+      twist_predicted() :
+      Eigen::Matrix4f(
+      replay.track.predicted_pose_matrix *
       lidar_localization::previousDeltaMotionAt(
-      replay.track, replay_stamp_sec, previous_delta_max_extrapolation_sec_);
+        replay.track, replay_stamp_sec, previous_delta_max_extrapolation_sec_));
     setRegistrationSourceCloud(replay_cloud);
     const auto attempt =
       runAlignmentAttempt(seed, seed, replay_stamp_sec, state_lock, seed_generation);
@@ -200,6 +220,10 @@ bool PCLLocalization::advanceStaleResetReplay(
     if (accepted) {
       replay.track = lidar_localization::updatePredictionStateFromAcceptedMeasurement(
         replay.track, attempt.final_transformation, replay_stamp_sec, false);
+    } else if (replay_twist) {
+      replay.track = lidar_localization::advancePredictionWithoutMeasurement(
+        replay.track, replay_stamp_sec, lidar_localization::PredictionAdvanceMode::kTwistPrediction,
+        seed);
     } else {
       replay.track = lidar_localization::advancePredictionWithoutMeasurement(
         replay.track, replay_stamp_sec, lidar_localization::PredictionAdvanceMode::kPreviousDelta,

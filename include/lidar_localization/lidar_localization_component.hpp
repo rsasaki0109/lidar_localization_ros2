@@ -598,7 +598,9 @@ public:
   // Lock order: localization state (when needed), then short twist history lock.
   std::mutex twist_history_mutex_;
   std::uint64_t twist_subscription_generation_{0};
-  lidar_localization::CausalTwistHistory twist_history_;
+  // About 80 s of a 100 Hz twist: a stale reset is replayed with the twist of each
+  // kept scan (enable_stale_reset_replay, up to stale_reset_replay_max_age_sec).
+  lidar_localization::CausalTwistHistory twist_history_{8192};
   // Captured under the state lock for every admitted cloud callback.
   std::optional<lidar_localization::TimestampedTwist> scan_twist_;
   // Read by the dedicated IMU callback without taking the callback-state lock.
@@ -765,6 +767,9 @@ public:
 
   Eigen::Matrix4f currentPoseMatrix() const;
   Eigen::Matrix4f applyTwistPrediction(const Eigen::Matrix4f & pose_matrix, double dt_sec) const;
+  Eigen::Matrix4f applyTwistPrediction(
+    const Eigen::Matrix4f & pose_matrix, double dt_sec,
+    const lidar_localization::TimestampedTwist & twist) const;
   void resetPredictionState(const Eigen::Matrix4f & pose_matrix, double stamp_sec);
   void updatePredictionState(const Eigen::Matrix4f & accepted_pose_matrix, double stamp_sec);
   void advancePredictionWithoutMeasurement(double stamp_sec);

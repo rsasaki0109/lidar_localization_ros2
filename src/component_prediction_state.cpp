@@ -15,11 +15,21 @@ Eigen::Matrix4f PCLLocalization::applyTwistPrediction(
   const Eigen::Matrix4f & pose_matrix,
   double dt_sec) const
 {
-  if (!scan_twist_ || dt_sec <= 0.0) {
+  if (!scan_twist_) {
+    return pose_matrix;
+  }
+  return applyTwistPrediction(pose_matrix, dt_sec, *scan_twist_);
+}
+
+Eigen::Matrix4f PCLLocalization::applyTwistPrediction(
+  const Eigen::Matrix4f & pose_matrix,
+  double dt_sec,
+  const lidar_localization::TimestampedTwist & twist) const
+{
+  if (dt_sec <= 0.0) {
     return pose_matrix;
   }
 
-  const auto & twist = *scan_twist_;
   Eigen::Affine3f affine(pose_matrix);
   Eigen::Vector3f linear_velocity(
     static_cast<float>(twist.linear.x()),
