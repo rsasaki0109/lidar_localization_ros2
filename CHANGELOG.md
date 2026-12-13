@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `reinitialization_supervisor_node.py` holds through a localizer input fault: while
+  the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
+  silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle
+  clock (reason `inputs_unhealthy_hold`). Before, a LiDAR dropout ran out
+  `settle_timeout_sec`, spent `max_attempts` and gave up while the LiDAR was simply
+  off, and queried a stale scan meanwhile. New parameters `health_topic`
+  (`/diagnostics`, `""` turns it off), `health_localizer_name`, `health_hold_tasks`,
+  `health_timeout_sec`; without watchdog statuses the supervisor behaves as before.
+  See docs/global_localization.md, "Holding through an input fault".
 - Docs: `docs/benchmark.md` records a negative result for the crowd drift after accepted
   swing corrections (tilt steps of 2-8 degrees pass the guards): a per-correction
   rotation limit and the release agreement of #379 did not beat
