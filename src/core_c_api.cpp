@@ -312,6 +312,28 @@ int lidarloc_align(
   }
 }
 
+int lidarloc_last_horizontal_constraint(lidarloc_core * core, double information[4])
+{
+  if (!core || !information || !core->map_set) {
+    return 1;
+  }
+  try {
+    const auto constraint =
+      core->engine.horizontalConstraint(core->config.inlier_ratio_distance_m);
+    if (!constraint.valid) {
+      return 1;
+    }
+    for (int k = 0; k < 4; ++k) {
+      information[k] = constraint.information(k / 2, k % 2);
+    }
+    return 0;
+  } catch (const std::exception & e) {
+    std::lock_guard<std::mutex> lock(core->log_mutex);
+    core->last_log = e.what();
+    return 2;
+  }
+}
+
 lidarloc_tracking lidarloc_default_tracking(void)
 {
   const lidar_localization::MeasurementGateParams g;

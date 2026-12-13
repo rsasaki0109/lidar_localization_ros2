@@ -2,6 +2,32 @@
 
 ## Unreleased
 
+- New `check_map_update.py` checks an update of a lidar_slam map store for localization
+  (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
+  the map check on the map before the session and with it, along the session's route
+  with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
+  does). A session off the map before it at half the places where that map holds its
+  scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
+  that `store assess` then passed, and flagged the one 1.1 m off for review (lidar_slam's
+  `store assess` now calls both `inspect`). A place that only warned before and fails
+  with the session rejects it only when more places come to fail than stop failing
+  (otherwise `review`); on lidar_slam's 20-session NCLT lifelong store this rejects only
+  the session lidar_slam also calls `inspect`.
+- `check_map_for_localization.py`: the guesses off the pose come back to the alignment
+  with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
+  from the pose stopped short of it, instead of failing them all.
+- New `check_map_for_localization.py` checks whether a point cloud map, such as one a
+  SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
+  metres it aligns a scan to the map with the node's registration, from the
+  trajectory's pose and from six guesses 0.5 m / 5 degrees off it, and reports where the
+  alignment leaves the pose, where the scan is off the map, where the node's
+  `score_threshold` would reject it, where the guesses do not come back and where the
+  surfaces do not pin the pose (corridors, open ground). It writes a PASS / WARN / FAIL
+  verdict, the stretches that need attention, and a coloured PLY of the checked places,
+  and names a frame mismatch between map and trajectory as such. It runs on a new
+  executable, `lidarloc_align_batch` (built in the ROS 2 and the core-only builds), and
+  a new C API call, `lidarloc_last_horizontal_constraint`. Thresholds are set on
+  synthetic maps only so far.
 - `reinitialization_supervisor_node.py` holds through a localizer input fault: while
   the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
   silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle

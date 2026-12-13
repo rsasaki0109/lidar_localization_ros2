@@ -45,6 +45,10 @@ and scans but no ROS graph. It is the same code the node runs, not a copy.
   lidarloc_destroy(core);
   ```
 
+  After an alignment, `lidarloc_last_horizontal_constraint` gives how the map's surfaces
+  under the scan pin it horizontally (both directions near 0 on open ground, one along a
+  corridor), as `degeneracy_remapping_min_horizontal_constraint` reads it.
+
   `lidarloc_align` does what the node does for one scan:
   1. Voxel-filters the scan, as `enable_scan_voxel_filter` does in the node.
   2. Refines the guess with the NDT initializer while that is still running.
@@ -185,7 +189,9 @@ ctest --test-dir build-core          # test/test_core_c_api.c
 cmake --install build-core --prefix /opt/lidar_localization_core
 ```
 
-This builds a static, position-independent `liblidar_localization_core.a`. Link it with PCL
+This builds a static, position-independent `liblidar_localization_core.a`, and
+`lidarloc_align_batch`, which aligns many (scan, guess) pairs to one map for
+[the map check](map_check.md). Link it with PCL
 (common, filters, kdtree, search, registration), OpenMP and the C++ standard library.
 
 In the ROS 2 build (`colcon build`) the same library is built and linked into
