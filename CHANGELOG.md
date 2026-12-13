@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The runtime watchdog publishes at once when a task reaches or leaves ERROR, checked
+  every `health_error_check_period_sec` (new, default 0.1 s; 0 = off) between its
+  1 s reports and without cutting their rate window (`odom tf`, which judges the
+  window, keeps to the period). A LiDAR stop is now reported 1.0 s after the last
+  scan instead of 1.0-2.0 s, and dropouts of 1.1-1.9 s are no longer missed (35 of 35
+  reported, 7 of 20 before, on the synthetic E2E map). The safety gate stops 1.0 s
+  after the LiDAR instead of up to 2 s. The first report still comes one period after
+  activation, so an all-"waiting" report never reads as healthy.
 - The "Input cloud does not contain intensity" warning is logged once (and again
   only after the field came and went) instead of every 5 s: on a LiDAR without an
   intensity field it was more than half of the localizer's log in a 1 h 50 min

@@ -65,9 +65,26 @@ A stream that never arrived is a configuration question (WARN for an odometry in
 you turned on, OK for the IMU); one that arrived and stopped is a fault (ERROR). The ages use the steady clock, so a
 paused `/clock` does not hide a dead sensor.
 
+The report goes out every `health_diagnostics_period_sec`, and also at once when a
+task reaches or leaves ERROR in between: the watchdog looks every
+`health_error_check_period_sec` (0.1 s) without starting a new rate window. Without
+that check a LiDAR stop was reported 1.0-2.0 s after the last scan and a dropout under
+about 2 s could fall between two reports. On the synthetic E2E map (not a benchmark),
+with 20 Hz scans, the real localizer, and its `/diagnostics` read by a client:
+
+| | 1 s reports only | with the 0.1 s check |
+| --- | --- | --- |
+| dropouts of 1.1-1.9 s reported | 7 of 20 (none under 1.4 s) | 35 of 35 |
+| 3 s stop: ERROR after the last scan | 1.07-1.94 s, mean 1.49 s | 0.95-1.05 s, mean 1.00 s |
+
+`odom tf` judges its whole window and keeps to the period. The first report still
+comes one period after activation: before it every task is "waiting", which a
+consumer such as the safety gate must not read as healthy.
+
 | Parameter | Default | Meaning |
 | --- | --- | --- |
 | `health_diagnostics_period_sec` | 1.0 | evaluation and publish period; 0 turns the watchdog off |
+| `health_error_check_period_sec` | 0.1 | between two reports, how often to look for an ERROR that appeared or cleared and publish at once; 0 (or not below the period) = only every period |
 | `health_diagnostics_topic` | `/diagnostics` | output topic |
 | `health_cloud_timeout_sec` | 1.0 | cloud silence that is an ERROR |
 | `health_imu_timeout_sec` | 0.5 | IMU silence that is an ERROR |
@@ -128,9 +145,9 @@ ros2 launch lidar_localization_ros2 localization_safety_stack.launch.py \
 
 `start_gate:=false` leaves the gate out. On the synthetic E2E map (not a benchmark),
 the stack started the localizer and the gate. Commands passed 0.6 s after the first
-scans, stopped 1.6 s after the LiDAR did (the 1 s cloud timeout plus up to one
-watchdog period), and passed again 2.4 s after it came back (2 s of it the resume
-hold).
+scans, stopped 1.0 s after the LiDAR did (the 1 s cloud timeout; the watchdog
+reports a new ERROR within 0.1 s), and passed again 2.1 s after it came back (2 s of
+it the resume hold).
 
 With Nav2, remap the last stage of its velocity chain (the controller, velocity
 smoother or collision monitor) to publish on `cmd_vel_in`, and keep the base on
@@ -165,7 +182,7 @@ Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 H
 | node inactive (3 s) | zero throughout |
 | configured and active, tracking | zero until the first watchdog status (1.0 s), then 0.5 |
 | LiDAR stopped | 0.5 for 1.0 s (the cloud timeout), then zero |
-| LiDAR back | zero for 2.9 s (the first status plus the 2 s hold), then 0.5 |
+| LiDAR back | zero for 2.1 s (the 2 s hold; the cleared ERROR is published at once), then 0.5 |
 | localizer killed (`kill -9`) | zero after 3.0 s without a status |
 
 The gate is a process of its own: if it dies, nothing reaches the base, so keep the
