@@ -418,6 +418,60 @@ void test_rejected_scans_still_reach_error_through_the_acceptance_timeout()
   assert(contains(find(reports, "localization").message, "no scan accepted"));
 }
 
+void test_peek_without_a_new_window_keeps_the_window()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  monitor.evaluate(1.0);
+  feedTracking(monitor, 1.0, 1.5);
+  // A fast check halfway reads the window so far and leaves it running.
+  auto reports = monitor.evaluate(1.5, false);
+  assert(value(find(reports, "processing"), "window_scans") == "5");
+  feedTracking(monitor, 1.5, 2.0);
+  reports = monitor.evaluate(2.0);
+  assert(value(find(reports, "processing"), "window_scans") == "10");
+  const double rate = std::stod(value(find(reports, "cloud input"), "rate_hz"));
+  assert(rate > 9.0 && rate < 11.0);
+  reports = monitor.evaluate(2.05, false);
+  assert(value(find(reports, "processing"), "window_scans") == "0");
+}
+
+void test_a_short_dropout_is_an_error_a_fast_check_catches()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 0.95);  // the last scan at 0.9 s
+  auto reports = monitor.evaluate(1.0);
+  assert(ll::RuntimeHealthMonitor::windowFreeErrors(reports).empty());
+  // The last scan came at 0.9 s. If scans resume at 1.96 s, the 1.06 s dropout
+  // lies between the publications at 1.0 and 2.0 s and neither sees it; a 0.1 s
+  // check at 1.95 s does, without starting a new window.
+  reports = monitor.evaluate(1.95, false);
+  const auto errors = ll::RuntimeHealthMonitor::windowFreeErrors(reports);
+  assert(errors.size() == 1 && errors.front() == "cloud input");
+}
+
+void test_window_free_errors_leave_out_odom_tf()
+{
+  ll::RuntimeHealthExpectations expect;
+  expect.odom_tf = true;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, expect);
+  monitor.noteOdomTfSeedAttempt(true);
+  monitor.evaluate(1.0);
+  monitor.noteOdomTfSeedAttempt(false);
+  const auto reports = monitor.evaluate(2.0);
+  assert(find(reports, "odom tf").level == ll::HealthLevel::kError);
+  for (const auto & name : ll::RuntimeHealthMonitor::windowFreeErrors(reports)) {
+    assert(name != "odom tf");
+  }
+}
+
 void test_start_clears_counters_but_keeps_configuration()
 {
   ll::RuntimeHealthExpectations expect;
@@ -454,5 +508,8 @@ int main()
   test_alignment_error_sec_parameter();
   test_rejected_scans_still_reach_error_through_the_acceptance_timeout();
   test_start_clears_counters_but_keeps_configuration();
+  test_peek_without_a_new_window_keeps_the_window();
+  test_a_short_dropout_is_an_error_a_fast_check_catches();
+  test_window_free_errors_leave_out_odom_tf();
   return 0;
 }

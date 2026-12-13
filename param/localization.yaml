@@ -74,6 +74,8 @@
       point_timestamp_unit: auto
       # Runtime health watchdog on /diagnostics (docs/runtime.md); 0 period = off.
       health_diagnostics_period_sec: 1.0
+      # Between reports, publish at once when an ERROR appears or clears; 0 = off.
+      health_error_check_period_sec: 0.1
       health_cloud_timeout_sec: 1.0
       health_imu_timeout_sec: 0.5
       health_odom_timeout_sec: 1.0

@@ -635,6 +635,11 @@ public:
   lidar_localization::RuntimeHealthParams health_params_;
   // The level each task last reported, to log its transitions once (timer only).
   std::vector<lidar_localization::HealthLevel> health_logged_levels_;
+  // Between publications the timer looks for a new or cleared window-free ERROR
+  // every health_error_check_period_sec and publishes at once on a change.
+  double health_error_check_period_sec_{0.1};
+  double health_next_publish_sec_{0.0};
+  std::vector<std::string> health_published_errors_;
   // Scan stamp ordering (scan_admission_policy.hpp): NaN until a scan is admitted.
   double last_admitted_scan_stamp_sec_{std::numeric_limits<double>::quiet_NaN()};
   double scan_stamp_rewind_reset_sec_{1.0};
@@ -644,6 +649,7 @@ public:
   void startRuntimeHealthMonitor();
   void stopRuntimeHealthMonitor();
   void publishRuntimeHealth();
+  void onRuntimeHealthTimer();
   static double steadyNowSec();
 
   // --- Per-scan admission and alignment pipeline ---

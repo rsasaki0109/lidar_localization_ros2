@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- The runtime watchdog publishes at once when a task reaches or leaves ERROR, checked
+  every `health_error_check_period_sec` (new, default 0.1 s; 0 = off) between its
+  1 s reports and without cutting their rate window (`odom tf`, which judges the
+  window, keeps to the period). A LiDAR stop is now reported 1.0 s after the last
+  scan instead of 1.0-2.0 s, and dropouts of 1.1-1.9 s are no longer missed (35 of 35
+  reported, 7 of 20 before, on the synthetic E2E map). The safety gate stops 1.0 s
+  after the LiDAR instead of up to 2 s. The first report still comes one period after
+  activation, so an all-"waiting" report never reads as healthy.
 - `check_map_update.py --live`: adds the bag to the lidar_slam store (`python -m lidarslam
   live --assess-update`, `--live-args`) and checks the session in one command. Without
   `--out`, the check is kept in `STORE/localization_checks/ID` (the live run in its `run/`),
@@ -191,6 +199,17 @@
   the motion since that scan (`map -> base_link` stands still between scans), and scan
   callbacks write the same edge with the scan stamp, so its stamps can run backwards.
   New test `map_odom_tf_timer_only`.
+- Fix: `reinitialization_supervisor_node.py` no longer gives up after the localizer
+  has already recovered. When the request cleared during the last attempt's G2
+  query or the cooldown after it, the cooldown checked the attempt ceiling before
+  the request and logged `reinitialization gave up (attempts_exhausted) ...
+  operator intervention needed` on a localizer that was tracking again (9 of 12
+  crowd replays of outdoor_hard_02b). The cooldown now checks the request first and
+  returns to idle (`request_cleared`), and a G2 reply that arrives after the
+  request cleared is neither published over the tracking localizer nor charged to
+  `max_attempts` (`request_cleared`, or `request_cleared_during_query` and the
+  usual self-clear cross-check when a reset of the episode is still unconfirmed).
+  A request that stays raised gives up as before.
 
 ## 1.15.0 - 2026-12-12
 
