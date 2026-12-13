@@ -6,6 +6,11 @@
   scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
   returns no candidates and `search_error: too few scan points ...` instead of the
   search's answers (docs/global_localization.md).
+- New opt-in `verification_min_inlier_ratio` (`--verification-min-inlier-ratio`,
+  default 0, off) for the startup verification: a sample also needs `inlier_ratio` in
+  `/alignment_status` at least this high, besides the fitness threshold. The same check
+  decides when the pose is saved (docs/quickstart.md).
+
 - `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
   store, a place counts toward `review` only where the session is off the map before it
   by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts

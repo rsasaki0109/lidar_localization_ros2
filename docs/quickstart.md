@@ -296,6 +296,14 @@ A candidate is published only when:
   `ambiguous_registration_retry` below);
 - the localizer subsequently reports acceptable fitness and stable tracking for
   `--verification-samples` fresh diagnostic messages.
+  With `--verification-min-inlier-ratio` above 0 (default 0, off), each of those
+  messages also needs `inlier_ratio` in `/alignment_status` at least this high. A wrong
+  pose can still reach a low fitness score; the field report in
+  [docs/dev/g3_live_closed_loop.md](dev/g3_live_closed_loop.md) needed fitness and the
+  inlier ratio together to refuse most wrong seeds. With the localizer's
+  `min_inlier_ratio` on, the fitness score is already the inlier ratio on the fitness
+  scale, so this adds little there. Set it from the `inlier_ratio` of good tracking on
+  your own sensor and map; the ratio's distance is `inlier_ratio_distance_m`.
 
 Failed saved poses fall through to global search. Weak, ambiguous, stale, inconsistent,
 timed-out, or unverified global candidates consume a bounded query attempt; after
