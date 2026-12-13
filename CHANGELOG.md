@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- New `launch/localization_safety_stack.launch.py`: the localizer and the safety gate
+  in one launch, with every argument of both; `auto_reinit:=true` starts
+  `global_localization_recovery.launch.py` (localizer, G2, reinitialization
+  supervisor) instead of the plain localizer, `start_gate:=false` leaves the gate
+  out. See docs/runtime.md, "Stopping the robot when localization fails".
 - `reinitialization_supervisor_node.py` holds through a localizer input fault: while
   the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
   silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle

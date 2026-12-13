@@ -131,6 +131,37 @@ class TestPackageInstallContract(unittest.TestCase):
             (REPO_ROOT / "launch" / "localization_safety_gate.launch.py").is_file()
         )
 
+    def test_safety_stack_launch_includes_its_parts_without_argument_clashes(self):
+        launch_dir = REPO_ROOT / "launch"
+        stack = (launch_dir / "localization_safety_stack.launch.py").read_text(
+            encoding="utf-8"
+        )
+        for part in (
+            "lidar_localization.launch.py",
+            "global_localization_recovery.launch.py",
+            "localization_safety_gate.launch.py",
+        ):
+            self.assertIn(f"'{part}'", stack)
+            self.assertTrue((launch_dir / part).is_file())
+
+        # The included files share one launch configuration: a gate argument that
+        # a localizer launch also declares takes whichever default came first.
+        def declared(name):
+            text = (launch_dir / name).read_text(encoding="utf-8")
+            names = set(re.findall(r"DeclareLaunchArgument\(\s*['\"]([^'\"]+)", text))
+            names.update(re.findall(r"^    \('([a-z_]+)',", text, re.M))
+            return names
+
+        gate = declared("localization_safety_gate.launch.py")
+        self.assertIn("cmd_vel_in", gate)
+        localizer = declared("lidar_localization.launch.py") | declared(
+            "global_localization_recovery.launch.py"
+        )
+        self.assertEqual(gate & localizer, {"use_sim_time"})
+        self.assertFalse(
+            declared("localization_safety_stack.launch.py") & (gate | localizer)
+        )
+
     def test_map_diff_object_detector_is_installed_with_its_launch_file(self):
         cmake_text = (REPO_ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         relative_path = "tools/perception/map_diff_object_detector.py"
