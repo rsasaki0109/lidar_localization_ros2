@@ -80,7 +80,9 @@ paused `/clock` does not hide a dead sensor.
 The watchdog only reports: it never changes what the localizer accepts.
 `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read it and
 fail on an ERROR task (docs/troubleshooting.md, the bringup check), and
-`localization_safety_gate.py` stops the robot on it (below).
+`localization_safety_gate.py` stops the robot on it (below). The reinitialization
+supervisor holds its queries while `cloud input` or `processing` is ERROR
+(docs/global_localization.md, "Holding through an input fault").
 
 ### Scan stamp ordering
 

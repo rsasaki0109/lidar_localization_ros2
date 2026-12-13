@@ -445,6 +445,35 @@ candidate is allowed to be published repeatedly (the Phase 3 lesson). They are:
 | `odometry_dropout_max_speed_mps` | After an odom TF gap over `odometry_max_gap_sec` (2 s) in the last `odometry_confirmation_window_sec`, one answer may reset without a second one only if the gaps can explain its distance: from the bridged pose before the first gap, at most this speed (default 5 m/s) over each gap plus the bridged motion since, plus 2 m. A farther answer waits for a second one that agrees after odometry. 0 = no bound (the waiver before 2026-11-30). With the odom bridge pose at the answer's scan, seed motion compensation is skipped: the localizer anchors the reset at that stamp and the odometry carries it. |
 | `seed_motion_wall_fallback` | Wall-clock seed motion compensation (pose-delta / trusted-velocity paths) produced wrong seeds three distinct ways (kidnapped-history velocity, corner extrapolation, drift-onset velocity) and is **off by default**; only the sim-clock fix-to-fix path (two consecutive G2 fixes on bag-stamped scan times) compensates. Launch arg `supervisor_seed_motion_wall_fallback` (default `false`). |
 
+#### Holding through an input fault
+
+A LiDAR dropout used to spend the attempt budget. With no scans, a reset can
+neither recover nor fail, so `settle_timeout_sec` ran out, the next candidate or
+query was charged to the dropout, and after `max_attempts` the supervisor gave up
+while the LiDAR was simply off. Its queries during the dropout located a stale
+scan. The supervisor now reads the localizer's
+[runtime watchdog](runtime.md#runtime-health-watchdog-diagnostics) on
+`/diagnostics`. While a task of `health_hold_tasks` is at ERROR, or the watchdog
+has been silent for `health_timeout_sec`, the supervisor holds (reason
+`inputs_unhealthy_hold`): it issues no query and starts no re-query from
+cooldown, and a settle in progress stops its clock and gets the held time back
+once the inputs return. It logs one warning when the hold starts and one line
+when it ends.
+
+| Parameter | Default | Meaning |
+| --- | --- | --- |
+| `health_topic` | `/diagnostics` | Where the watchdog publishes; `""` turns the hold off. |
+| `health_localizer_name` | `lidar_localization` | Only this node's `<node>: <task>` statuses count. |
+| `health_hold_tasks` | `cloud input,processing` | Watchdog tasks whose ERROR holds the supervisor. `time` is left out on purpose: after a clock or scan-stamp rewind scans keep coming and a reset is what helps. |
+| `health_timeout_sec` | `3.0` | No watchdog status for this long holds too (the localizer died or hangs). |
+
+Before the first watchdog status (an external front end, or the watchdog turned
+off with `health_diagnostics_period_sec: 0`) the supervisor behaves as before.
+With the real localizer on a synthetic map (not a benchmark), a forced request and
+a stub query service, on 2026-12-12: 4 queries in 10 s of tracking, **none during
+a 12 s LiDAR stop**, and 4 in the 10 s after it came back. With
+`health_topic:=""` the same run sent 5 queries during the stop.
+
 Two related localizer-side guards (component params, not supervisor):
 `imu_prediction_correction_guard_warmup_accepts` (default `5`) stands the IMU
 prediction-correction guard down until N corrections are accepted after an

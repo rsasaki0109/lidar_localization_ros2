@@ -204,6 +204,9 @@ class SupervisorState:
     # _standdown_confirmed).
     odom_bridge_attempts: int = 0
     odom_bridge_exhausted: bool = False
+    # When the current input-fault hold began (see
+    # SupervisorObservation.inputs_healthy); None while not holding.
+    input_hold_since_sec: float | None = None
 
 
 @dataclass(frozen=True)
@@ -248,6 +251,13 @@ class SupervisorObservation:
     # settle or check is no longer the localizer's pose, and an answer on a scan
     # from before it says nothing about the localizer after it.
     external_reset: bool = False
+    # The localizer's runtime watchdog on its inputs: False while it reports a
+    # fault that makes a reset unverifiable (LiDAR stopped, a stuck scan callback,
+    # or its health went silent), None when no health is available (behave as
+    # before). While False the supervisor holds: it issues no query
+    # (the scan G2 would use is stale) and freezes the settle clock (a reset cannot
+    # show recovery without scans), so a dropout cannot spend the attempt budget.
+    inputs_healthy: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -279,6 +289,7 @@ _EPISODE_RESET_FIELDS = {
     "active_source": "bbs",
     "odom_bridge_attempts": 0,
     "odom_bridge_exhausted": False,
+    "input_hold_since_sec": None,
 }
 
 
@@ -330,6 +341,24 @@ def _cooldown(
             last_recovery_fitness_observed_sec=None,
         ),
     )
+
+
+def _input_hold(state: SupervisorState, now_sec: float) -> SupervisorDecision:
+    since = state.input_hold_since_sec
+    return SupervisorDecision(
+        ACTION_NONE,
+        "inputs_unhealthy_hold",
+        replace(state, input_hold_since_sec=now_sec if since is None else since),
+    )
+
+
+def _end_input_hold(state: SupervisorState, now_sec: float) -> SupervisorState:
+    """The inputs are back: give a held settle the time it lost."""
+    held = max(0.0, now_sec - state.input_hold_since_sec)
+    last_reset_sec = state.last_reset_sec
+    if state.name == STATE_SETTLING and last_reset_sec is not None:
+        last_reset_sec += held
+    return replace(state, input_hold_since_sec=None, last_reset_sec=last_reset_sec)
 
 
 def _resolve_candidate_scores(
@@ -390,6 +419,10 @@ def decide(
             ),
         )
 
+    inputs_unhealthy = obs.inputs_healthy is False
+    if not inputs_unhealthy and state.input_hold_since_sec is not None:
+        state = _end_input_hold(state, now)
+
     if name == STATE_IDLE:
         if not requested:
             return SupervisorDecision(ACTION_NONE, "tracking", state)
@@ -405,6 +438,10 @@ def decide(
             return SupervisorDecision(
                 ACTION_NONE, "request_cleared", _reset_to_idle(state)
             )
+        if inputs_unhealthy:
+            # A query now would localize a stale scan (or none); wait for the
+            # inputs without spending an attempt.
+            return _input_hold(state, now)
         # Respect spacing relative to the previous reset, if any -- applies to
         # the odom bridge too, so neither source can republish back-to-back.
         if (
@@ -503,6 +540,10 @@ def decide(
         return SupervisorDecision(ACTION_NONE, "awaiting_candidates", state)
 
     if name == STATE_SETTLING:
+        if inputs_unhealthy:
+            # Without scans the reset can neither recover nor fail: stop the
+            # settle clock instead of charging the dropout to this candidate.
+            return _input_hold(state, now)
         recovery_confirmation_samples = max(
             1, int(params.recovery_confirmation_samples)
         )
@@ -693,6 +734,9 @@ def decide(
             and now - state.cooldown_since_sec < params.min_seconds_between_attempts
         ):
             return SupervisorDecision(ACTION_NONE, "cooldown", state)
+        if inputs_unhealthy:
+            # Every way out of here queries or re-arms a query; wait for inputs.
+            return _input_hold(state, now)
         if state.attempts >= params.max_attempts:
             return SupervisorDecision(
                 ACTION_GIVE_UP, "attempts_exhausted", _to_exhausted(state)

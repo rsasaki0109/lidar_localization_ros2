@@ -33,6 +33,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+import localization_safety_gate_policy as gate_policy
+import localization_status_model
 import quickstart_model
 import rclpy
 import reinitialization_supervisor_policy as rsp
@@ -188,6 +190,12 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("seed_motion_wall_fallback", False)
         self.declare_parameter("seed_motion_skip_registration_fitness_threshold", 1.0)
         self.declare_parameter("event_log_csv", "")
+        # Hold (no query, settle clock frozen) while the localizer's runtime
+        # watchdog reports an input fault; "" turns the hold off.
+        self.declare_parameter("health_topic", "/diagnostics")
+        self.declare_parameter("health_localizer_name", "lidar_localization")
+        self.declare_parameter("health_hold_tasks", "cloud input,processing")
+        self.declare_parameter("health_timeout_sec", 3.0)
 
         self.params = rsp.SupervisorParams(
             request_debounce_sec=float(
@@ -398,6 +406,25 @@ class ReinitializationSupervisorNode(Node):
         # /initialpose; one the localizer would admit ends the episode.
         self._own_initialposes = deque(maxlen=32)
         self._external_reset_pending = False
+        self._input_health = None
+        self._input_holding = False
+        health_topic = str(self.get_parameter("health_topic").value).strip()
+        if health_topic:
+            self._input_health = gate_policy.SafetyGatePolicy(
+                gate_policy.GateParams(
+                    stop_tasks=gate_policy.parse_stop_tasks(
+                        self.get_parameter("health_hold_tasks").value
+                    ),
+                    health_timeout_sec=float(
+                        self.get_parameter("health_timeout_sec").value
+                    ),
+                    resume_hold_sec=0.0,
+                    latch=False,
+                    localizer_name=str(
+                        self.get_parameter("health_localizer_name").value
+                    ),
+                )
+            )
 
         reliable = QoSProfile(depth=1)
         reliable.reliability = ReliabilityPolicy.RELIABLE
@@ -457,6 +484,8 @@ class ReinitializationSupervisorNode(Node):
         self.query_client = self.create_client(
             Trigger, self.get_parameter("query_service").value
         )
+        if self._input_health is not None:
+            self.create_subscription(DiagnosticArray, health_topic, self._on_health, 50)
 
         self.create_timer(
             float(self.get_parameter("tick_period_sec").value), self._tick
@@ -515,6 +544,33 @@ class ReinitializationSupervisorNode(Node):
         if requested and not self._requested:
             self._bbs_shadow_gate.reset()
         self._requested = requested
+
+    def _on_health(self, msg: DiagnosticArray) -> None:
+        now = time.monotonic()
+        for status in msg.status:
+            self._input_health.update(
+                now,
+                status.name,
+                localization_status_model.diagnostic_level(status.level),
+                status.message,
+            )
+
+    def _inputs_healthy(self):
+        """True/False from the localizer's watchdog; None before any health."""
+        health = self._input_health
+        if health is None or health.last_health_sec is None:
+            return None
+        decision = health.evaluate(time.monotonic())
+        # Log transitions only: the reason text carries a changing age.
+        if not decision.allowed and not self._input_holding:
+            self.get_logger().warning(
+                f"localizer input fault ({decision.reason}); holding "
+                "reinitialization until it clears"
+            )
+        elif decision.allowed and self._input_holding:
+            self.get_logger().info("localizer inputs healthy again")
+        self._input_holding = not decision.allowed
+        return decision.allowed
 
     def _wall_now_sec(self) -> float:
         """Wall clock for supervisor policy timing and G2 query latency."""
@@ -775,6 +831,7 @@ class ReinitializationSupervisorNode(Node):
             cross_check_mismatch_m=cross_check_mismatch_m,
             odom_bridge_available=odom_bridge_pose is not None,
             external_reset=self._external_reset_pending,
+            inputs_healthy=self._inputs_healthy(),
         )
         self._external_reset_pending = False
         decision = rsp.decide(self.params, self.state, obs)
@@ -849,6 +906,7 @@ class ReinitializationSupervisorNode(Node):
 
         if decision.reason not in (
             "tracking",
+            "inputs_unhealthy_hold",
             "settling",
             "cooldown",
             "standdown",
