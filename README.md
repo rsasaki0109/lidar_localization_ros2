@@ -40,6 +40,7 @@ you have them, and works standalone or as the localization source for Nav2.
 | Try it without a robot | [Run the public dataset](#try-it-without-a-robot) |
 | See how accurate it is | [Benchmark](#benchmark) |
 | Fix a bringup that does not work | [Troubleshooting](docs/troubleshooting.md) |
+| Operate it in the field: what each fault does and what to do | [Field operations runbook](docs/field_operations.md) |
 
 ## Install
 
@@ -283,6 +284,7 @@ Using it:
 - [Dynamic obstacles](docs/dynamic_obstacles.md): stress-test your localization with synthetic people and vehicles in your own bag
 - [Moving-object detection](docs/perception.md): detect moving objects by comparing scans with the map at the localizer's pose, and score it against the simulator's people
 - [Safety gate](docs/runtime.md#stopping-the-robot-when-localization-fails): forward velocity commands only while the localizer's health watchdog is good, zero velocity otherwise (lost, LiDAR stopped, localizer dead); `localization_safety_stack.launch.py` starts it with the localizer (and, with `auto_reinit:=true`, the automatic reinitialization)
+- [Field operations runbook](docs/field_operations.md): per fault (LiDAR stopped, tracking lost, localizer hung or dead, clock jump, ...), what the watchdog, the gate and the supervisor do and what the operator does
 - [Map change detection](docs/perception.md#where-the-map-no-longer-matches-map_change_detectorpy): find where structure was added to or removed from the place since the map was built, as regions, markers and a JSON report
 
 How it works:
