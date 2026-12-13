@@ -572,6 +572,7 @@ class TestQuickstartCli(unittest.TestCase):
             for extra in (
                 ["--global-search-engine", "bbs3d", "--bbs3d-timeout-sec", "0"],
                 ["--global-search-engine", "bbs3d", "--bbs3d-threads", "0"],
+                ["--global-search-engine", "bbs3d", "--no-global-registration-scoring"],
             ):
                 with contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(

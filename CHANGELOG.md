@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
+  (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
+  node logs an error at startup and every query answers no candidates and a
+  `search_error` naming both, instead of returning unrefined lattice poses (#401). The
+  node's default for `enable_registration_scoring` is false, so running the node
+  directly with bbs3d needs `-p enable_registration_scoring:=true`; the quickstart and
+  the launch files already turn it on, and quickstart refuses `--global-search-engine
+  bbs3d --no-global-registration-scoring` (docs/global_localization.md).
 - `lidar_localization_core` is installed and exported by the ROS 2 package as well:
   `find_package(lidar_localization_ros2)` and link
   `lidar_localization_ros2::lidar_localization_core` (headers under
