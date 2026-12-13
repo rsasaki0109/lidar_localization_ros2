@@ -342,6 +342,9 @@ void scoreAlignment(
       computeAlignmentCorrectionMetrics(attempt.init_guess, attempt.final_transformation);
     attempt.correction_translation_m = correction_metrics.translation_m;
     attempt.correction_yaw_deg = correction_metrics.yaw_deg;
+    attempt.correction_along_m = correction_metrics.along_m;
+    attempt.correction_across_m = correction_metrics.across_m;
+    attempt.correction_yaw_signed_deg = correction_metrics.yaw_signed_deg;
   }
 }
 
