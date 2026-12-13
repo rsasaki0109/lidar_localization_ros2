@@ -90,6 +90,7 @@ def run(
     query_latency=1,
     fitness=None,
     dt=1.0,
+    inputs_healthy=None,
 ):
     """Drive the policy like the node would and return the event stream.
 
@@ -97,6 +98,7 @@ def run(
     A query reply (``candidate_score``) is delivered exactly once, ``query_latency``
     ticks after each ACTION_QUERY, mimicking a single service response.
     ``fitness`` is a callable(now, last_reset_sec) or constant (lower is better).
+    ``inputs_healthy`` is a constant or callable(now): the watchdog's input health.
     """
     state = rsp.initial_state()
     events = []
@@ -117,7 +119,11 @@ def run(
         if fitness is not None:
             fit = fitness(now, last_reset_sec) if callable(fitness) else fitness
         obs = rsp.SupervisorObservation(
-            now, req, best_candidate_score=score, best_fitness=fit
+            now,
+            req,
+            best_candidate_score=score,
+            best_fitness=fit,
+            inputs_healthy=value(inputs_healthy, now),
         )
         dec = rsp.decide(params, state, obs)
         state = dec.state
@@ -1620,3 +1626,144 @@ def test_trusted_velocity_tracker_high_rate_stream_still_estimates():
     assert v.valid
     assert abs(v.vx - 1.0) < 1e-9
     assert abs(v.vy - 0.0) < 1e-9
+
+
+# --- Gate: an input fault (LiDAR dropout) never spends the attempt budget -----
+
+
+def _dropout_params(**overrides):
+    fields = {
+        "request_debounce_sec": 1.0,
+        "max_attempts": 1,
+        "settle_timeout_sec": 4.0,
+        "min_seconds_between_attempts": 1.0,
+        "enable_confirm_cross_check": False,
+    }
+    fields.update(overrides)
+    return rsp.SupervisorParams(**fields)
+
+
+def _dropout(start, end):
+    return lambda now: not (start <= now < end)
+
+
+def _fitness_after(start, end, good_after):
+    """Bad fitness, none during the dropout, good from ``good_after``."""
+
+    def fitness(now, _last_reset_sec):
+        if start <= now < end:
+            return None
+        return 0.4 if now >= good_after else 9.0
+
+    return fitness
+
+
+def test_dropout_while_settling_without_health_spends_the_budget():
+    # The failure being fixed: with no health input, the settle clock runs
+    # through a LiDAR dropout and the only attempt is charged to it.
+    # Timeline: armed at 1, query at 2, reset at 3, LiDAR gone 4..30.
+    events = run(
+        _dropout_params(),
+        40,
+        requested=True,
+        candidate_score=0.95,
+        fitness=_fitness_after(4, 30, 31),
+    )
+    reasons = [e[2] for e in events]
+    assert "recovery_failed_exhausted" in reasons
+    assert reasons.index("recovery_failed_exhausted") < 30
+
+
+def test_dropout_while_settling_holds_and_recovers_afterwards():
+    events = run(
+        _dropout_params(),
+        45,
+        requested=True,
+        candidate_score=0.95,
+        fitness=_fitness_after(4, 30, 31),
+        inputs_healthy=_dropout(4, 30),
+    )
+    reasons = [e[2] for e in events]
+    assert "recovery_failed_exhausted" not in reasons
+    assert rsp.ACTION_GIVE_UP not in actions(events)
+    assert all(r == "inputs_unhealthy_hold" for r in reasons[4:30])
+    assert "recovery_confirmed" in reasons
+    assert len(reset_times(events)) == 1
+
+
+def test_held_settle_gets_the_held_time_back():
+    # Reset at 3, settle 4 s: times out at 7 without a hold. Held 5..9 (4 s),
+    # so the unconfirmed reset is only given up at 11.
+    events = run(
+        _dropout_params(),
+        20,
+        requested=True,
+        candidate_score=0.95,
+        fitness=9.0,
+        inputs_healthy=_dropout(5, 9),
+    )
+    give_up = [e[0] for e in events if e[2] == "recovery_failed_exhausted"]
+    assert give_up == [11.0]
+
+
+def test_no_query_while_inputs_are_unhealthy():
+    events = run(
+        _dropout_params(max_attempts=3),
+        30,
+        requested=True,
+        candidate_score=0.95,
+        fitness=9.0,
+        inputs_healthy=lambda now: now >= 20,
+    )
+    queries = [e[0] for e in events if e[1] == rsp.ACTION_QUERY]
+    assert queries and queries[0] == 20.0
+    assert all(e[2] == "inputs_unhealthy_hold" for e in events[2:20])
+
+
+def test_request_clearing_during_a_hold_returns_to_idle():
+    events = run(
+        _dropout_params(),
+        10,
+        requested=lambda now: now < 5,
+        candidate_score=0.95,
+        inputs_healthy=False,
+    )
+    assert rsp.ACTION_QUERY not in actions(events)
+    assert events[-1][3] == rsp.STATE_IDLE
+
+
+def test_cooldown_does_not_requery_during_a_hold():
+    # A weak reply sends the episode to cooldown; the re-query waits for inputs.
+    events = run(
+        _dropout_params(max_attempts=3),
+        30,
+        requested=True,
+        candidate_score=0.1,
+        inputs_healthy=_dropout(4, 20),
+    )
+    queries = [e[0] for e in events if e[1] == rsp.ACTION_QUERY]
+    assert queries[0] == 2.0
+    assert all(t >= 20 for t in queries[1:])
+    assert len(queries) > 1
+
+
+def test_unknown_input_health_keeps_the_previous_behavior():
+    params = _dropout_params(max_attempts=2)
+    base = run(params, 30, requested=True, candidate_score=0.95, fitness=9.0)
+    unknown = run(
+        params,
+        30,
+        requested=True,
+        candidate_score=0.95,
+        fitness=9.0,
+        inputs_healthy=None,
+    )
+    healthy = run(
+        params,
+        30,
+        requested=True,
+        candidate_score=0.95,
+        fitness=9.0,
+        inputs_healthy=True,
+    )
+    assert base == unknown == healthy
