@@ -517,6 +517,7 @@ public:
   double status_correction_along_m_{std::numeric_limits<double>::quiet_NaN()};
   double status_correction_across_m_{std::numeric_limits<double>::quiet_NaN()};
   double status_correction_yaw_signed_deg_{std::numeric_limits<double>::quiet_NaN()};
+  double status_transform_probability_{std::numeric_limits<double>::quiet_NaN()};
   std::string status_map_distance_filter_status_{"disabled"};
   double status_map_distance_filter_m_{std::numeric_limits<double>::quiet_NaN()};
   double status_map_distance_filter_kept_ratio_{std::numeric_limits<double>::quiet_NaN()};

@@ -124,6 +124,8 @@ struct AlignmentDiagnosticValuesInput
   double correction_along_m{NAN};
   double correction_across_m{NAN};
   double correction_yaw_signed_deg{NAN};
+  // NDT_OMP's transform probability of the registration; NaN for the other backends.
+  double transform_probability{NAN};
   // The map-distance prefilter of the attempt (map_distance_filter.hpp): its status,
   // distance and the share of the points within it (NaN when not run).
   std::string map_distance_filter_status{"disabled"};
@@ -174,7 +176,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   const AlignmentDiagnosticValuesInput & input)
 {
   std::vector<DiagnosticKeyValue> values;
-  values.reserve(118);
+  values.reserve(119);
   auto append = [&values](const std::string & key, const std::string & value) {
       values.emplace_back(key, value);
     };
@@ -358,6 +360,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   append("correction_along_m", std::to_string(input.correction_along_m));
   append("correction_across_m", std::to_string(input.correction_across_m));
   append("correction_yaw_signed_deg", std::to_string(input.correction_yaw_signed_deg));
+  append("transform_probability", std::to_string(input.transform_probability));
   return values;
 }
 

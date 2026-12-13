@@ -154,9 +154,10 @@ void test_build_alignment_diagnostic_values_order_and_strings()
   input.dynamic_objects_excluded_points = 321;
   input.correction_along_m = -0.25;
   input.correction_across_m = 0.125;
+  input.transform_probability = 3.25;
 
   const auto values = ll::buildAlignmentDiagnosticValues(input);
-  assert(values.size() == 118);
+  assert(values.size() == 119);
   assert(values[0].first == "registration_method");
   assert(values[0].second == "NDT");
   assert(values[1].first == "has_converged");
@@ -308,6 +309,8 @@ void test_build_alignment_diagnostic_values_order_and_strings()
   assert(values[116].first == "correction_across_m");
   assert(values[116].second.find("0.125") == 0);
   assert(values[117].first == "correction_yaw_signed_deg" && values[117].second == "nan");
+  assert(values[118].first == "transform_probability");
+  assert(values[118].second.find("3.250") == 0);
 }
 
 int main()

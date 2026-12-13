@@ -18,6 +18,9 @@
   and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
   keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
   corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
+- `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
+  probability of the registration (its score divided by the number of source points),
+  NaN for the other backends.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

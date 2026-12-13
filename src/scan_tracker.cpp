@@ -303,6 +303,7 @@ void scoreAlignment(
   attempt.alignment_time_sec = aligned.alignment_time_sec;
   attempt.has_converged = aligned.has_converged;
   attempt.registration_iterations = aligned.iterations;
+  attempt.transform_probability = aligned.transform_probability;
   // The inlier ratio comes from the same nearest-neighbour searches as the fitness, so
   // it is reported whether or not the gate reads it.
   const auto fitness =
