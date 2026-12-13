@@ -11,6 +11,10 @@
 
 namespace
 {
+// Frame names no other test uses: tests that run in parallel (ctest -j) share /tf,
+// and their own map -> odom must not count here.
+const char kMap[] = "map_deactivated_node_quiet";
+const char kOdom[] = "odom_deactivated_node_quiet";
 int g_map_to_odom = 0;
 
 void drain(const rclcpp::Node::SharedPtr & listener)
@@ -42,14 +46,16 @@ int main(int argc, char ** argv)
     "/tf", tf2_ros::DynamicListenerQoS(),
     [](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) {
       for (const auto & t : msg->transforms) {
-        if (t.child_frame_id == "odom") {++g_map_to_odom;}
+        if (t.header.frame_id == kMap && t.child_frame_id == kOdom) {++g_map_to_odom;}
       }
     });
 
   rclcpp::NodeOptions options;
   options.parameter_overrides({rclcpp::Parameter("enable_map_odom_tf", true),
     rclcpp::Parameter("use_odom_tf_prediction", true),
-    rclcpp::Parameter("enable_timer_publishing", true)});
+    rclcpp::Parameter("enable_timer_publishing", true),
+    rclcpp::Parameter("global_frame_id", kMap),
+    rclcpp::Parameter("odom_frame_id", kOdom)});
   auto node = std::make_shared<PCLLocalization>(options);
   node->configure();
   node->activate();

@@ -11,6 +11,10 @@
 
 namespace
 {
+// Frame names no other test uses: tests that run in parallel (ctest -j) share /tf,
+// and their own map -> odom must not count here.
+const char kMap[] = "map_timer_only";
+const char kOdom[] = "odom_timer_only";
 std::vector<geometry_msgs::msg::TransformStamped> g_received;
 
 void drain(const rclcpp::Node::SharedPtr & listener)
@@ -28,7 +32,9 @@ void exercise(bool timer_only, bool timer_on, const rclcpp::Node::SharedPtr & li
   options.parameter_overrides({rclcpp::Parameter("enable_map_odom_tf", true),
     rclcpp::Parameter("use_odom_tf_prediction", true),
     rclcpp::Parameter("enable_timer_publishing", timer_on),
-    rclcpp::Parameter("map_odom_tf_timer_only", timer_only)});
+    rclcpp::Parameter("map_odom_tf_timer_only", timer_only),
+    rclcpp::Parameter("global_frame_id", kMap),
+    rclcpp::Parameter("odom_frame_id", kOdom)});
   PCLLocalization node(options);
   node.configure();
   node.pose_pub_->on_activate();
@@ -132,7 +138,7 @@ int main(int argc, char ** argv)
     "/tf", tf2_ros::DynamicListenerQoS(),
     [](tf2_msgs::msg::TFMessage::ConstSharedPtr msg) {
       for (const auto & t : msg->transforms) {
-        if (t.header.frame_id == "map" && t.child_frame_id == "odom") {
+        if (t.header.frame_id == kMap && t.child_frame_id == kOdom) {
           g_received.push_back(t);
         }
       }
