@@ -6,6 +6,9 @@
 # 8.9-10 Hz (10 Hz scans; median of three runs on 4 cores;
 # experiments/istanbul_ndt_tracking/README.md).
 
+# The GTSAM smoother takes alignments whatever their score and counts one it
+# rejects as accepted, so a kidnap is never reported as lost: not for use with
+# the safety gate or automatic reinitialization (docs/runtime.md).
 /**:
   ros__parameters:
     registration_method: NDT_OMP

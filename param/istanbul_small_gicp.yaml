@@ -8,6 +8,9 @@
 # ndt_omp (experiments/istanbul_ndt_tracking/README.md). SMALL_GICP failed the online
 # Koide outdoor_hard_02b check that NDT_OMP passes (experiments/koide_backend_comparison).
 
+# The GTSAM smoother takes alignments whatever their score and counts one it
+# rejects as accepted, so a kidnap is never reported as lost: not for use with
+# the safety gate or automatic reinitialization (docs/runtime.md).
 /**:
   ros__parameters:
     registration_method: SMALL_GICP

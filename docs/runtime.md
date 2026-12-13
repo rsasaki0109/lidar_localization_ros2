@@ -51,7 +51,7 @@ second it reports these tasks, named `<node name>: <task>`:
 | `odom tf` (with `use_odom_tf_prediction`) | every scan of the last second had an `odom -> base` TF | some scans had none, or none ever had | the TF existed before and no scan of the last second had it |
 | `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
 | `time` | | out-of-order or duplicate scans were dropped (10 s) | the ROS clock or the scan stamps jumped back (10 s): a restarted or looped bag, a rebooted sensor |
-| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec`; alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
+| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec` (and, once lost, until a scan matches a newly set pose); alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
 
 Each task carries its numbers (rates, ages, counts, processing mean/max) as
 key/values. The node logs one line per level change of a task
@@ -69,7 +69,13 @@ rejected reach it through `health_localization_error_sec` too.
 The time without an accepted scan counts from the first scan, so a pose set before the
 LiDAR starts does not read as lost (`cloud input` reports the missing scans then).
 A stream that never arrived is a configuration question (WARN for an odometry input
-you turned on, OK for the IMU); one that arrived and stopped is a fault (ERROR). The ages use the steady clock, so a
+you turned on, OK for the IMU); one that arrived and stopped is a fault (ERROR).
+A pose set while `localization` is ERROR for no accepted scan (an operator's or a
+recovery's) does not end the ERROR: it holds, with `reset_while_lost: true`, until
+the first accepted scan. Before, each reset restarted the clock, so the task read OK
+and WARN for 5 s and the safety gate let commands through while the pose was still
+an unconfirmed guess (9.2 s in total after three failed resets on the Istanbul bag,
+below). A pose set while tracking restarts the clock as before. The ages use the steady clock, so a
 paused `/clock` does not hide a dead sensor.
 
 The report goes out every `health_diagnostics_period_sec`, and also at once when a
@@ -242,6 +248,32 @@ python3 tools/benchmark/istanbul_dropout_replay.py --ws WS --fixture FIXTURE \
   --bag BAG --map pointcloud_map.pcd --start 2300 --duration 90 --out /tmp/drop \
   --dropout 20:3 --dropout 38:1.2 --dropout 50:1.5 --dropout 62:1.9 --dropout 75:5
 ```
+
+### A kidnap on a public dataset
+
+`istanbul_dropout_replay.py --kidnap AT:DX:DY:DYAW --recovery GRID_YAML` publishes a
+wrong `/initialpose` during the window and runs G2 and the reinitialization
+supervisor (with the launch defaults) next to the localizer and the gate. On window
+`C_climb_2300` (about 18 m/s), a pose 29.7 m and 20 deg off at 30 s, a G2 grid of the
+1.2 x 2 km around the window (`generate_occupancy_map_from_pcd --x-min 68700 --x-max
+69850 --y-min 49150 --y-max 51100`), 4 vCPUs, on 2026-12-13:
+
+| | `istanbul_gtsam_smoother.yaml` | the same, with `use_gtsam_smoother: false`, `use_twist_prediction: true`, `reject_above_score_threshold: true` |
+| --- | --- | --- |
+| `localization` after the kidnap | WARN (`gtsam_update_rejected`) for 80 s, then ERROR off the local map | ERROR after 5.1 s |
+| gate | **passed full speed for 80 s** while the pose drifted up to 365 m off | stopped after 5.1 s, and stayed stopped (it passed 9.2 s after the resets before the fix above) |
+| reinitialization requested | never | after 20.1 s (201 rejected scans) |
+| G2 answer | | after 19.6 s; the best candidate 0.36 m and 4.9 deg from GNSS **at its scan** |
+| reset | | stamped at that scan, published 42 s after the kidnap, when the car was 338 m further on: no scan matched it, nor the next two candidates, and the window ended unrecovered |
+
+Two limits show here. The experimental GTSAM smoother backend takes every alignment
+into the smoother whatever its score, and reports one the smoother rejects as an
+accepted scan with a warning, so neither the score gate, the watchdog nor the
+recovery sees a kidnap; do not run it with the safety gate. And a reset is stamped at
+the scan G2 located; the localizer carries it to the present only with an odometry
+TF (`use_odom_tf_prediction`). With the twist alone, on a vehicle that moves while G2
+searches (19.6 s here), the reset is stale. The supervisor did not recover this
+kidnap; the gate kept the vehicle stopped throughout.
 
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).

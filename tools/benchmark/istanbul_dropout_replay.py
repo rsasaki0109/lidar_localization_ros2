@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Replay a window of the Autoware Istanbul localization bag with LiDAR dropouts
-through the localizer and the safety gate, and report how each part reacts.
+(and optionally a kidnap) through the localizer and the safety gate, and report how
+each part reacts.
 
 usage: istanbul_dropout_replay.py --ws WS --fixture DIR --bag BAG --map PCD
                                   --start SEC --duration SEC --out DIR
-                                  [--dropout AT:LEN ...] [--preset FILE] [--set KEY=VALUE ...]
+                                  [--dropout AT:LEN ...] [--kidnap AT:DX:DY:DYAW]
+                                  [--recovery GRID_YAML] [--preset FILE]
+                                  [--set KEY=VALUE ...]
 
 A relay sits between the bag's cloud topic and the localizer and drops the scans
 of each dropout (AT seconds into the window, LEN seconds long, by header stamp).
@@ -14,7 +17,17 @@ when the watchdog's `cloud input` turned ERROR and when the gate's output went t
 zero, and, from the first scan after it, when the gate passed commands again, and
 the pose error against the bag's GNSS pose in the 10 s after it. FIXTURE is
 istanbul_prepare.py's output; the run directory gets istanbul_replay.py's files
-plus probe.jsonl (relay, diagnostics and gate events) and dropouts.json.
+plus probe.jsonl (relay, diagnostics, gate, reset and request events) and
+dropouts.json.
+
+--recovery also starts G2 (global_localization_node.py on GRID_YAML, an occupancy
+grid of the map, and the map for registration) and the reinitialization supervisor
+with the defaults of global_localization_recovery.launch.py, both on the bag clock.
+--kidnap publishes a wrong /initialpose AT seconds into the window: the GNSS pose
+then, moved by DX, DY metres in the map frame and turned by DYAW degrees. The report
+then gives when reinitialization was requested, each reset the supervisor published
+and how far it was from the GNSS pose, and when the pose came back within 2 m and
+stayed there for 10 s.
 """
 
 from __future__ import annotations
@@ -29,6 +42,7 @@ import sys
 import time
 from pathlib import Path
 
+import numpy as np
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -37,6 +51,31 @@ import istanbul_replay as ir
 RELAYED = "/cloud_after_dropouts"
 CMD_IN = "/dropout_probe/cmd_vel_in"
 CMD_OUT = "/dropout_probe/cmd_vel_out"
+# global_localization_recovery.launch.py's defaults for G2 and the supervisor.
+G2_PARAMS = {
+    "enable_registration_scoring": True,
+    "registration_score_gate": 6.0,
+    "use_cpp_backend": True,
+    "angular_resolution_deg": 10.0,
+    "max_scan_points": 256,
+    "pyramid_depth": 4,
+    "max_candidates": 16,
+    "nms_radius_m": 2.0,
+    "ndt_local_map_radius": 150.0,
+    # base_link is on the ground: seed each 2D candidate at the map's ground there.
+    "registration_sensor_height_m": 0.0,
+}
+SUPERVISOR_PARAMS = {
+    "min_candidate_score": 0.15,
+    "max_attempts": 5,
+    "query_timeout_sec": 45.0,
+    "settle_timeout_sec": 20.0,
+    "recovery_confirmation_samples": 3,
+    "recovery_fitness_threshold": 1.5,
+    "max_walk_candidates": 4,
+    "confirm_cross_check": True,
+    "cross_check_mismatch_m": 5.0,
+}
 
 
 def parse_dropouts(items):
@@ -47,14 +86,15 @@ def parse_dropouts(items):
     return sorted(dropouts)
 
 
-def probe(t_start, dropouts, out):
+def probe(t_start, dropouts, out, kidnap=None):
     """Relay the clouds minus the dropouts, drive the gate, log what happens."""
     import rclpy
     from diagnostic_msgs.msg import DiagnosticArray
-    from geometry_msgs.msg import Twist
+    from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import PointCloud2
+    from std_msgs.msg import Bool
 
     rclpy.init()
     node = Node("dropout_probe")
@@ -65,13 +105,40 @@ def probe(t_start, dropouts, out):
         log.flush()
 
     relay = node.create_publisher(PointCloud2, RELAYED, 10)
+    initialpose = node.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
+    kidnapped = []
 
     def on_cloud(msg):
         rel = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9 - t_start
         dropped = any(at <= rel < at + length for at, length in dropouts)
+        if kidnap is not None and not kidnapped and rel >= kidnap[0]:
+            _, x, y, z, yaw = kidnap
+            pose = PoseWithCovarianceStamped()
+            pose.header.stamp = msg.header.stamp
+            pose.header.frame_id = "map"
+            pose.pose.pose.position.x, pose.pose.pose.position.y = x, y
+            pose.pose.pose.position.z = z
+            pose.pose.pose.orientation.z = float(np.sin(yaw / 2.0))
+            pose.pose.pose.orientation.w = float(np.cos(yaw / 2.0))
+            initialpose.publish(pose)
+            kidnapped.append(rel)
+            event("kidnap", rel=round(rel, 3))
         if not dropped:
             relay.publish(msg)
         event("scan", rel=round(rel, 3), dropped=dropped)
+
+    def on_initialpose(msg):
+        stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+        p = msg.pose.pose.position
+        q = msg.pose.pose.orientation
+        event(
+            "initialpose",
+            rel=round(stamp - t_start, 3),
+            x=p.x,
+            y=p.y,
+            z=p.z,
+            yaw=ir.yaw_of(q.x, q.y, q.z, q.w),
+        )
 
     def on_diag(msg):
         for status in msg.status:
@@ -86,6 +153,15 @@ def probe(t_start, dropouts, out):
     node.create_subscription(PointCloud2, ir.CLOUD, on_cloud, qos_profile_sensor_data)
     node.create_subscription(DiagnosticArray, "/diagnostics", on_diag, 50)
     node.create_subscription(
+        PoseWithCovarianceStamped, "/initialpose", on_initialpose, 10
+    )
+    node.create_subscription(
+        Bool,
+        "/reinitialization_requested",
+        lambda m: event("request", value=bool(m.data)),
+        10,
+    )
+    node.create_subscription(
         Twist, CMD_OUT, lambda m: event("cmd", vx=round(m.linear.x, 3)), 50
     )
     cmd = node.create_publisher(Twist, CMD_IN, 10)
@@ -96,6 +172,20 @@ def probe(t_start, dropouts, out):
     with contextlib.suppress(Exception):  # the SIGINT shutdown
         rclpy.spin(node)
     log.close()
+
+
+def ref_pose(ref, stamp):
+    """GNSS x, y, z and yaw at STAMP."""
+    k = min(int(np.searchsorted(ref[:, 0], stamp)), len(ref) - 1)
+    xyz = [float(np.interp(stamp, ref[:, 0], ref[:, i])) for i in (1, 2, 3)]
+    return (*xyz, ir.yaw_of(*ref[k, 4:8]))
+
+
+def ros_args(params):
+    return " ".join(
+        f"-p {key}:={str(value).lower() if isinstance(value, bool) else value}"
+        for key, value in params.items()
+    )
 
 
 def start(ws, command, env, log_path):
@@ -131,6 +221,12 @@ def run(args):
     (out / "params.yaml").write_text(yaml.safe_dump(params))
     env = dict(os.environ, ROS_DOMAIN_ID=str(args.domain), RCUTILS_COLORIZED_OUTPUT="0")
     lib = f"{args.ws}/install/lidar_localization_ros2/lib/lidar_localization_ros2"
+    kidnap = [float(v) for v in args.kidnap.split(":")] if args.kidnap else None
+    kidnap_pose = None
+    if kidnap:
+        at, dx, dy, dyaw = kidnap
+        x, y, z, yaw = ref_pose(ref, t_start + at)
+        kidnap_pose = f"{at},{x + dx},{y + dy},{z},{yaw + np.radians(dyaw)}"
 
     node = start(
         args.ws,
@@ -163,6 +259,51 @@ def run(args):
                 if time.time() > deadline or node.poll() is not None:
                     raise RuntimeError(f"{transition} failed; see node.log")
                 time.sleep(2.0)
+        if args.recovery:
+            g2 = dict(
+                G2_PARAMS,
+                occupancy_yaml=args.recovery,
+                cloud_topic=RELAYED,
+                map_path=args.map,
+                use_sim_time=True,
+            )
+            procs.append(
+                start(
+                    args.ws,
+                    f"{ir.PYTHON} {lib}/global_localization_node.py --ros-args "
+                    + ros_args(g2),
+                    env,
+                    out / "g2.log",
+                )
+            )
+            supervisor = dict(
+                SUPERVISOR_PARAMS,
+                event_log_csv=str(out / "supervisor_events.csv"),
+                use_sim_time=True,
+            )
+            procs.append(
+                start(
+                    args.ws,
+                    f"{ir.PYTHON} {lib}/reinitialization_supervisor_node.py --ros-args "
+                    + ros_args(supervisor),
+                    env,
+                    out / "supervisor.log",
+                )
+            )
+            # G2 loads the grid and the map before it answers.
+            deadline = time.time() + 600
+            while (
+                "/global_localization_node/query"
+                not in subprocess.run(
+                    ["bash", "-c", ir.shell(args.ws, f"{ir.ROS2} service list")],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                ).stdout
+            ):
+                if time.time() > deadline:
+                    raise RuntimeError("G2 did not come up; see g2.log")
+                time.sleep(3.0)
         procs.append(
             start(
                 args.ws,
@@ -184,7 +325,9 @@ def run(args):
             start(
                 args.ws,
                 f"{ir.PYTHON} {Path(__file__).resolve()} --probe {t_start!r} "
-                f"--out {out} " + " ".join(f"--dropout {a}:{b}" for a, b in dropouts),
+                f"--out {out} "
+                + " ".join(f"--dropout {a}:{b}" for a, b in dropouts)
+                + (f" --kidnap-pose {kidnap_pose}" if kidnap_pose else ""),
                 env,
                 out / "probe.log",
             )
@@ -209,11 +352,18 @@ def run(args):
         stop(*reversed(procs))
 
     report = analyze(out, dropouts, ref, t_start, args.duration)
+    if kidnap:
+        report["kidnap"] = analyze_kidnap(out, kidnap, ref, t_start, args.duration)
     report["window"] = ir.evaluate(
         out / "est.tum", ref, t_start, t_start + args.duration
     )
     report.update(
-        {"start": args.start, "duration": args.duration, "preset": args.preset}
+        {
+            "start": args.start,
+            "duration": args.duration,
+            "preset": args.preset,
+            "recovery": bool(args.recovery),
+        }
     )
     (out / "dropouts.json").write_text(json.dumps(report, indent=1))
     print(json.dumps(report, indent=1))
@@ -277,6 +427,88 @@ def analyze(out, dropouts, ref, t_start, duration):
     return {"dropouts": results}
 
 
+def analyze_kidnap(out, kidnap, ref, t_start, duration, near_m=2.0, hold_sec=10.0):
+    events = [
+        json.loads(line) for line in (out / "probe.jsonl").read_text().splitlines()
+    ]
+    marks = [e for e in events if e["kind"] == "kidnap"]
+    if not marks:
+        return {"error": "the kidnap was not published"}
+    mark = marks[0]
+    after = [e for e in events if e["wall"] > mark["wall"]]
+    request = next((e for e in after if e["kind"] == "request" and e["value"]), None)
+    resets = []
+    for e in after:
+        # The probe hears its own kidnap pose too.
+        if e["kind"] != "initialpose" or e["rel"] == mark["rel"]:
+            continue
+        x, y, _, yaw = ref_pose(ref, t_start + e["rel"])
+        dyaw = (e["yaw"] - yaw + np.pi) % (2 * np.pi) - np.pi
+        resets.append(
+            {
+                "after_kidnap_sec": round(e["wall"] - mark["wall"], 1),
+                "scan_rel": e["rel"],
+                "horizontal_error_m": round(float(np.hypot(e["x"] - x, e["y"] - y)), 2),
+                "yaw_error_deg": round(float(np.degrees(abs(dyaw))), 1),
+            }
+        )
+    est = np.loadtxt(out / "est.tum", ndmin=2)
+    est = est[est[:, 0] >= t_start + mark["rel"]]
+    dh = np.hypot(
+        est[:, 1] - np.interp(est[:, 0], ref[:, 0], ref[:, 1]),
+        est[:, 2] - np.interp(est[:, 0], ref[:, 0], ref[:, 2]),
+    )
+    # The first pose from which every pose stays within NEAR_M for HOLD_SEC (or to
+    # the end of the window, if that is shorter).
+    recovered = None
+    for i in range(len(est)):
+        horizon = est[:, 0] <= est[i, 0] + hold_sec
+        span = dh[i:][horizon[i:]]
+        if dh[i] <= near_m and np.all(span <= near_m):
+            recovered = i
+            break
+    kidnap_stamp = t_start + mark["rel"]
+    # The gate from the kidnap to the recovery (or the end): when it first stopped
+    # the commands, and how long it let them through while the pose was wrong.
+    end_wall = after[-1]["wall"]
+    if recovered is not None:
+        rel = est[recovered, 0] - t_start
+        end_wall = next(
+            (e["wall"] for e in after if e["kind"] == "scan" and e["rel"] >= rel),
+            end_wall,
+        )
+    cmds = [e for e in after if e["kind"] == "cmd" and e["wall"] <= end_wall]
+    stop = next((e for e in cmds if e["vx"] == 0.0), None)
+    passed = sum(
+        later["wall"] - e["wall"]
+        for e, later in zip(cmds, cmds[1:])
+        if stop and e["wall"] > stop["wall"] and e["vx"] > 0.1
+    )
+    return {
+        "gate_zero_after_kidnap_sec": (
+            round(stop["wall"] - mark["wall"], 1) if stop else None
+        ),
+        "gate_passed_after_stopping_sec": round(passed, 1),
+        "at": kidnap[0],
+        "offset_m": round(float(np.hypot(kidnap[1], kidnap[2])), 1),
+        "offset_yaw_deg": kidnap[3],
+        "request_after_kidnap_sec": (
+            round(request["wall"] - mark["wall"], 1) if request else None
+        ),
+        "resets": resets,
+        f"within_{near_m:g}m_for_{hold_sec:g}s_after_kidnap_sec": (
+            round(float(est[recovered, 0] - kidnap_stamp), 1)
+            if recovered is not None
+            else None
+        ),
+        "after_recovery": (
+            ir.evaluate(out / "est.tum", ref, est[recovered, 0], t_start + duration)
+            if recovered is not None
+            else None
+        ),
+    }
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--probe", type=float, help=argparse.SUPPRESS)
@@ -293,12 +525,24 @@ if __name__ == "__main__":
         default=[],
         help="AT:LEN, seconds into the window and length (repeatable)",
     )
+    parser.add_argument(
+        "--kidnap", help="AT:DX:DY:DYAW, a wrong /initialpose AT seconds in"
+    )
+    parser.add_argument("--kidnap-pose", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--recovery", metavar="GRID_YAML", help="also run G2 and the supervisor"
+    )
     parser.add_argument("--preset", default="istanbul_gtsam_smoother.yaml")
     parser.add_argument("--domain", type=int, default=74)
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
     args = parser.parse_args()
     if args.probe is not None:
-        probe(args.probe, parse_dropouts(args.dropout), Path(args.out))
+        kidnap_pose = (
+            [float(v) for v in args.kidnap_pose.split(",")]
+            if args.kidnap_pose
+            else None
+        )
+        probe(args.probe, parse_dropouts(args.dropout), Path(args.out), kidnap_pose)
     else:
         for name in ("ws", "fixture", "bag", "map"):
             if not getattr(args, name):

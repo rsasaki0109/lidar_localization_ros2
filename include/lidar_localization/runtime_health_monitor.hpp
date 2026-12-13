@@ -273,10 +273,17 @@ public:
     s_.map_loaded_ = loaded;
   }
 
-  // An initial pose was accepted: localization restarts its "since accepted" clock.
+  // An initial pose was accepted: localization restarts its "since accepted" clock,
+  // unless it was lost (ERROR for no accepted scan): a pose set then, by an operator
+  // or a recovery, is only a guess until a scan matches it, so the ERROR holds until
+  // the next accepted scan.
   void noteInitialPose(double now_sec)
   {
     std::lock_guard<std::mutex> lock(mutex_);
+    if (lostLocked(now_sec)) {
+      s_.reset_while_lost_ = true;
+      return;
+    }
     s_.initial_pose_received_ = true;
     s_.last_localized_sec_ = now_sec;
   }
@@ -284,12 +291,14 @@ public:
   {
     std::lock_guard<std::mutex> lock(mutex_);
     s_.initial_pose_received_ = false;
+    s_.reset_while_lost_ = false;
     s_.last_localized_sec_ = std::numeric_limits<double>::quiet_NaN();
   }
   void noteScanAccepted(double now_sec)
   {
     std::lock_guard<std::mutex> lock(mutex_);
     s_.last_localized_sec_ = now_sec;
+    s_.reset_while_lost_ = false;
     ++s_.accepted_total_;
   }
   void noteAlignmentStatus(double now_sec, std::uint8_t level, const std::string & message)
@@ -447,6 +456,9 @@ private:
     std::uint64_t odom_tf_seeded_total_{0};
     bool map_loaded_{false};
     bool initial_pose_received_{false};
+    // An initial pose arrived while localization was lost and no scan has been
+    // accepted since.
+    bool reset_while_lost_{false};
     double last_localized_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint64_t accepted_total_{0};
     double last_alignment_sec_{std::numeric_limits<double>::quiet_NaN()};
@@ -647,23 +659,38 @@ private:
     return report;
   }
 
+  // Time without an accepted scan (or initial pose), counted from the later of that
+  // and the first scan: a pose set long before the LiDAR started is not "lost".
+  double sinceLocalizedLocked(double now_sec) const
+  {
+    const double localized_reference = std::isfinite(s_.cloud_.first_receive_sec) ?
+      std::max(s_.last_localized_sec_, s_.cloud_.first_receive_sec) : s_.last_localized_sec_;
+    return std::isfinite(s_.last_localized_sec_) ?
+           now_sec - localized_reference : std::numeric_limits<double>::quiet_NaN();
+  }
+
+  // The localization task's "no scan accepted" ERROR.
+  bool lostLocked(double now_sec) const
+  {
+    const double since_localized = sinceLocalizedLocked(now_sec);
+    return s_.map_loaded_ && s_.initial_pose_received_ && s_.cloud_.received_count > 0 &&
+           s_.params_.localization_error_sec > 0.0 && std::isfinite(since_localized) &&
+           since_localized >= s_.params_.localization_error_sec;
+  }
+
   HealthReport localizationReport(double now_sec, double since_start) const
   {
     using detail::formatHealthNumber;
     HealthReport report;
     report.name = "localization";
-    // Counted from the later of the last accepted scan (or initial pose) and the
-    // first scan: a pose set long before the LiDAR started is not "lost".
-    const double localized_reference = std::isfinite(s_.cloud_.first_receive_sec) ?
-      std::max(s_.last_localized_sec_, s_.cloud_.first_receive_sec) : s_.last_localized_sec_;
-    const double since_localized = std::isfinite(s_.last_localized_sec_) ?
-      now_sec - localized_reference : std::numeric_limits<double>::quiet_NaN();
+    const double since_localized = sinceLocalizedLocked(now_sec);
     const double since_alignment = std::isfinite(s_.last_alignment_sec_) ?
       now_sec - s_.last_alignment_sec_ : std::numeric_limits<double>::quiet_NaN();
     report.values.emplace_back("map_loaded", s_.map_loaded_ ? "true" : "false");
     report.values.emplace_back(
       "initial_pose_received", s_.initial_pose_received_ ? "true" : "false");
     report.values.emplace_back("accepted_scan_count", std::to_string(s_.accepted_total_));
+    report.values.emplace_back("reset_while_lost", s_.reset_while_lost_ ? "true" : "false");
     report.values.emplace_back("since_last_accepted_sec", formatHealthNumber(since_localized));
     report.values.emplace_back(
       "since_last_alignment_status_sec", formatHealthNumber(since_alignment));
@@ -701,7 +728,9 @@ private:
       {
         report.level = HealthLevel::kError;
         report.message = "no scan accepted for " + formatHealthNumber(since_localized, 1) +
-          " s: localization is lost or carried by odometry only";
+          (s_.reset_while_lost_ ?
+          " s: a pose was set since, and no scan has matched it yet" :
+          " s: localization is lost or carried by odometry only");
         return report;
       }
       if (

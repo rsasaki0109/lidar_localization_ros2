@@ -1098,7 +1098,9 @@ iterations.
 
 `istanbul_dropout_replay.py` runs a window with LiDAR dropouts through the localizer
 and the safety gate and reports detection, stop and resume times and the error after
-each dropout ([runtime.md](runtime.md#lidar-dropouts-on-a-public-dataset)).
+each dropout ([runtime.md](runtime.md#lidar-dropouts-on-a-public-dataset)); with
+`--kidnap` and `--recovery` it also runs G2 and the reinitialization supervisor
+([runtime.md](runtime.md#a-kidnap-on-a-public-dataset)).
 
 `param/istanbul_small_gicp.yaml` is the same preset with `registration_method:
 SMALL_GICP` (needs small_gicp, e.g. `ros-jazzy-small-gicp-vendor`; pass `--preset
