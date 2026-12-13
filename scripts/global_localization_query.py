@@ -162,6 +162,10 @@ class GlobalLocalizationConfig:
     # the best answer is found, the share of its score the others need.
     bbs3d_min_score_ratio: float = 0.0
     bbs3d_relative_score_floor: float = 0.9
+    # Refuse the search's answers when fewer scan points than this remain after
+    # the range crop and bbs3d_scan_leaf_m (0 = off). A scan of few points (facing
+    # a wall, open ground, mostly blocked) fits many places with a high score.
+    bbs3d_min_scan_points: int = 0
     # Hard limits of one search: wall time and open nodes (32 bytes each). A
     # search that hits one returns the answers found so far, possibly none.
     bbs3d_timeout_sec: float = 10.0
@@ -261,6 +265,8 @@ def validate_bbs3d_config(config) -> None:
         problems.append("bbs3d_relative_score_floor must be 0-1")
     if not (0.0 <= config.bbs3d_min_score_ratio <= 1.0):
         problems.append("bbs3d_min_score_ratio must be 0-1")
+    if config.bbs3d_min_scan_points < 0:
+        problems.append("bbs3d_min_scan_points must be >= 0")
     if not (config.bbs3d_timeout_sec > 0.0 and math.isfinite(config.bbs3d_timeout_sec)):
         problems.append("bbs3d_timeout_sec must be a finite time > 0")
     if config.bbs3d_max_queue_nodes < 1:
@@ -968,6 +974,17 @@ class GlobalLocalizationEngine:
                 if key in raw
             }
             search_info["answers"] = len(candidates)
+            scan_points = int(raw.get("scan_points", 0))
+            search_error = None
+            if (
+                config.bbs3d_min_scan_points > 0
+                and scan_points < config.bbs3d_min_scan_points
+            ):
+                candidates = []
+                search_error = (
+                    f"too few scan points: {scan_points} < "
+                    f"bbs3d_min_scan_points {config.bbs3d_min_scan_points}"
+                )
             # 3D-BBS poses lie on its voxel and angle lattice: always refine.
             if self.registration_scorer is not None and candidates:
                 if progress_callback is not None:
@@ -981,7 +998,8 @@ class GlobalLocalizationEngine:
             progress_callback("done", 1, 1)
         return GlobalLocalizationResult(
             candidates=candidates,
-            scan_point_count=int(raw.get("scan_points", 0)),
+            scan_point_count=scan_points,
             search_info=search_info,
+            search_error=search_error,
             **base_result,
         )

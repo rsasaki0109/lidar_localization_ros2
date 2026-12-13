@@ -61,6 +61,7 @@ BBS3D_PARAMETERS = (
     "bbs3d_min_separation_m",
     "bbs3d_min_score_ratio",
     "bbs3d_relative_score_floor",
+    "bbs3d_min_scan_points",
     "bbs3d_timeout_sec",
     "bbs3d_max_queue_nodes",
     "bbs3d_num_threads",

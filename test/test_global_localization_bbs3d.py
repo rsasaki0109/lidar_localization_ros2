@@ -5,6 +5,7 @@ Everything but the last test runs without the compiled bbs3d_cpp module (a fake
 one stands in); the last one uses the real module and skips when it is not built.
 """
 
+import dataclasses
 import json
 import math
 import sys
@@ -162,6 +163,7 @@ def test_invalid_bbs3d_settings_are_refused():
         ("bbs3d_timeout_sec", float("inf")),
         ("bbs3d_max_queue_nodes", 0),
         ("bbs3d_relative_score_floor", 1.5),
+        ("bbs3d_min_scan_points", -1),
         ("bbs3d_num_threads", 0),
         ("bbs3d_scan_max_range_m", 0.5),
     ):
@@ -292,6 +294,32 @@ def test_bbs3d_drops_a_query_while_a_search_runs():
         assert len(engine.query(np.ones((4, 3))).candidates) == 2
 
 
+def test_bbs3d_refuses_answers_from_too_few_scan_points():
+    with tempfile.TemporaryDirectory() as tmp, FakeModule(fake_module()):
+        config = glq.GlobalLocalizationConfig(
+            global_search_engine="bbs3d",
+            map_path="/maps/stairs.pcd",
+            bbs3d_min_scan_points=150,
+        )
+        engine = glq.GlobalLocalizationEngine(config, write_occupancy_map(Path(tmp)))
+        engine.registration_scorer = RefiningScorer([2.0, 0.5])
+        # The fake search reports 100 scan points: below the floor, no answer and
+        # no refinement, but the search's own numbers are kept.
+        result = engine.query(np.ones((4, 3)))
+        assert result.candidates == []
+        assert (
+            result.search_error
+            == "too few scan points: 100 < bbs3d_min_scan_points 150"
+        )
+        assert result.search_info["answers"] == 2
+        assert result.scan_point_count == 100
+        assert engine.registration_scorer.poses == []
+        # At the floor the answers pass as before.
+        engine.config = dataclasses.replace(engine.config, bbs3d_min_scan_points=100)
+        result = engine.query(np.ones((4, 3)))
+        assert len(result.candidates) == 2 and result.search_error is None
+
+
 def wall_map(z0):
     """Two rooms with different walls stacked 5 m apart (x, y, z rows)."""
     points = []
@@ -376,5 +404,6 @@ if __name__ == "__main__":
     test_bbs3d_candidates_conversion()
     test_bbs3d_answers_are_searched_once_per_map_and_refined()
     test_bbs3d_drops_a_query_while_a_search_runs()
+    test_bbs3d_refuses_answers_from_too_few_scan_points()
     test_bbs3d_cpp_finds_the_upper_floor()
     print("test_global_localization_bbs3d: all tests passed")
