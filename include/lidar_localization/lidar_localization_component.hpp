@@ -475,6 +475,7 @@ public:
   // external odometry restart), see checkOdomContinuity. Off by default.
   lidar_localization::OdomDiscontinuityParams odom_discontinuity_params_;
   std::optional<lidar_localization::OdomContinuitySample> odom_continuity_reference_;
+  std::optional<lidar_localization::OdomContinuitySample> odom_restart_reference_;
   // Set when the anchor was dropped: the seed correction guards warm up again at
   // the next odometry-seeded scan, as after an odometry seed gap.
   bool odom_discontinuity_warmup_pending_{false};
@@ -513,6 +514,10 @@ public:
   // The attempt whose status is being published, for /alignment_status.
   double status_registration_fitness_score_{std::numeric_limits<double>::quiet_NaN()};
   double status_inlier_ratio_{std::numeric_limits<double>::quiet_NaN()};
+  double status_correction_along_m_{std::numeric_limits<double>::quiet_NaN()};
+  double status_correction_across_m_{std::numeric_limits<double>::quiet_NaN()};
+  double status_correction_yaw_signed_deg_{std::numeric_limits<double>::quiet_NaN()};
+  double status_transform_probability_{std::numeric_limits<double>::quiet_NaN()};
   std::string status_map_distance_filter_status_{"disabled"};
   double status_map_distance_filter_m_{std::numeric_limits<double>::quiet_NaN()};
   double status_map_distance_filter_kept_ratio_{std::numeric_limits<double>::quiet_NaN()};
@@ -873,6 +878,9 @@ public:
   // reference, for a sample about to become the new anchor).
   bool observeOdomContinuity(
     const geometry_msgs::msg::TransformStamped & odom_to_base_link, bool drop_anchor = true);
+  // The near-identity restart trigger, on the newest odom -> base_link sample.
+  bool observeOdomRestartNearOrigin(bool drop_anchor);
+  void dropMapToOdomAnchorAfterOdomRestart();
   void publishBridgePoseAsRejectedOutput(const builtin_interfaces::msg::Time & stamp);
   void fillPoseCovariance(double fitness_score);
 

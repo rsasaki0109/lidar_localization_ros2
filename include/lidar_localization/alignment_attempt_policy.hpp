@@ -21,6 +21,10 @@ struct AlignmentCorrectionMetrics
 {
   double translation_m{std::numeric_limits<double>::quiet_NaN()};
   double yaw_deg{std::numeric_limits<double>::quiet_NaN()};
+  // Signed components in the seed's base frame: x forward, y left, yaw counter-clockwise.
+  double along_m{std::numeric_limits<double>::quiet_NaN()};
+  double across_m{std::numeric_limits<double>::quiet_NaN()};
+  double yaw_signed_deg{std::numeric_limits<double>::quiet_NaN()};
 };
 
 inline double poseDeltaTranslationNormM(const Eigen::Matrix4f & delta_matrix)
@@ -62,9 +66,15 @@ inline AlignmentCorrectionMetrics computeAlignmentCorrectionMetrics(
   const Eigen::Matrix4f & final_transformation)
 {
   const Eigen::Matrix4f correction_matrix = init_guess.inverse() * final_transformation;
+  constexpr double kRadiansToDegrees = 180.0 / 3.14159265358979323846;
   return {
     poseDeltaTranslationNormM(correction_matrix),
-    poseDeltaYawAbsDeg(correction_matrix)};
+    poseDeltaYawAbsDeg(correction_matrix),
+    static_cast<double>(correction_matrix(0, 3)),
+    static_cast<double>(correction_matrix(1, 3)),
+    std::atan2(
+      static_cast<double>(correction_matrix(1, 0)),
+      static_cast<double>(correction_matrix(0, 0))) * kRadiansToDegrees};
 }
 
 }  // namespace lidar_localization

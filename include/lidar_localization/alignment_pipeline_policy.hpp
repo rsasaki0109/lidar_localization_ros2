@@ -25,6 +25,7 @@ struct AlignmentAttempt
   double alignment_time_sec{0.0};
   // Final iteration count of the backend; -1 when it does not report one.
   int registration_iterations{-1};
+  double transform_probability{std::numeric_limits<double>::quiet_NaN()};
   // The score the gate, the covariance, the recovery and the EKF and GTSAM backends read.
   // It is the registration's fitness, or with min_inlier_ratio the inlier ratio on the
   // same scale.
@@ -36,6 +37,9 @@ struct AlignmentAttempt
   Eigen::Matrix4f final_transformation{Eigen::Matrix4f::Identity()};
   double correction_translation_m{std::numeric_limits<double>::quiet_NaN()};
   double correction_yaw_deg{std::numeric_limits<double>::quiet_NaN()};
+  double correction_along_m{std::numeric_limits<double>::quiet_NaN()};
+  double correction_across_m{std::numeric_limits<double>::quiet_NaN()};
+  double correction_yaw_signed_deg{std::numeric_limits<double>::quiet_NaN()};
   double seed_translation_since_accept_m{std::numeric_limits<double>::quiet_NaN()};
   double seed_yaw_since_accept_deg{std::numeric_limits<double>::quiet_NaN()};
   double accepted_gap_sec{std::numeric_limits<double>::quiet_NaN()};

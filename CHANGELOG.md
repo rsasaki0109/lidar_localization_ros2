@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+- New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
+  `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
+  `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
+  `odom_discontinuity_min_jump_m`, with the same action. It fires when `odom -> base_link`
+  comes back near the identity after a gap and far from its last sample, which catches a
+  restart whose new origin is close to the old one. It judges only the newest
+  `odom -> base_link` sample. Unit-tested (`checkOdomContinuity`); in node replays of
+  private recordings it detected 11 of 12 such restarts (the miss with a 10 deg yaw
+  tolerance, now 45) and never fired on 380 s indoor and 80 min outdoor without restarts.
+  See docs/troubleshooting.md, "The pose stays wrong after the odometry front end
+  restarted".
+- `/alignment_status` adds `correction_along_m`, `correction_across_m` and
+  `correction_yaw_signed_deg` (#411): the registration's correction from the seed, signed
+  and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
+  keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
+  corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
+- `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
+  probability of the registration (its score divided by the number of source points),
+  NaN for the other backends.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192
