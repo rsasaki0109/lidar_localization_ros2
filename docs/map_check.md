@@ -165,7 +165,9 @@ ros2 run lidar_localization_ros2 check_map_update.py \
 check is kept in the store, in `STORE/localization_checks/ID` with the live run in its
 `run/`: the checks of the earlier sessions there are its `--history` (`--no-history`
 leaves them out), and the exported maps and scans are deleted after it, which leaves
-about 2 MB of check per session besides the run (`--keep-maps` keeps them). lidar_slam ignores the directory, and a session
+2-3 MB of check per session besides the live run (43 MB for an NCLT session; `--keep-maps`
+keeps them). On NCLT, adding 2012-05-26 to the store of 2012-05-11 and checking it took
+6 minutes in one command (`adopt`, as checked step by step). lidar_slam ignores the directory, and a session
 taken off the store (rolled back, by this script or by `store rollback`) drops out of the
 history. `--live-bag` names the bag for `live` when the check reads `--scans-dir`. Sessions
 `store assess` keeps are not checked unless `--check-anyway`, so they add nothing to the
