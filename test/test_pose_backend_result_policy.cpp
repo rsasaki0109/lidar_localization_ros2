@@ -26,7 +26,7 @@ void test_pose_backend_result_carries_pose_and_status()
   assert(result.continue_to_pose_publish);
 }
 
-void test_backend_update_failure_overrides_status_only()
+void test_backend_update_failure_is_a_rejected_scan()
 {
   const auto result = ll::applyPoseBackendUpdateStatus(
     ll::makePoseBackendResult(pose_x(5.0f), 0, "ok"),
@@ -37,8 +37,12 @@ void test_backend_update_failure_overrides_status_only()
   assert(result.pose_matrix(0, 3) == 5.0f);
   assert(result.status_level == 1);
   assert(result.status_message == "backend_update_rejected");
-  assert(result.update_current_pose);
-  assert(result.update_prediction_state);
+  // Not an accepted scan: no pose update or publication, the prediction advances.
+  assert(!result.update_current_pose);
+  assert(!result.update_prediction_state);
+  assert(result.advance_prediction_without_measurement);
+  assert(!result.fill_pose_covariance);
+  assert(!result.continue_to_pose_publish);
 }
 
 void test_backend_update_success_preserves_existing_status()
@@ -143,7 +147,7 @@ void test_warning_status_does_not_revive_rejected_measurement()
 int main()
 {
   test_pose_backend_result_carries_pose_and_status();
-  test_backend_update_failure_overrides_status_only();
+  test_backend_update_failure_is_a_rejected_scan();
   test_backend_update_success_preserves_existing_status();
   test_warning_status_applies_only_when_requested();
   test_localization_accept_maps_to_pose_backend_result();

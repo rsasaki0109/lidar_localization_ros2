@@ -56,6 +56,12 @@ bool PCLLocalization::dispatchRegistrationPoseBackend(
 
 bool PCLLocalization::applyGtsamPoseBackend(const PoseBackendApplyContext & context)
 {
+  // An alignment the measurement gate rejects never reaches the smoother; it is
+  // handled as without a smoother. Before, the smoother took every alignment
+  // whatever its score.
+  if (context.gate_result.reject_measurement) {
+    return applyRawRegistrationPoseBackend(context);
+  }
   updateBackendRollPitch(context.observation);
   return applyPlanarSmootherPoseBackendUpdate(
     updateGtsamPoseBackend(context.observation, context.attempt, context.stamp_sec),
@@ -99,7 +105,7 @@ bool PCLLocalization::applyPlanarSmootherPoseBackendUpdate(
     update.updated,
     diagnostic_msgs::msg::DiagnosticStatus::WARN,
     update.rejected_status_message);
-  applyPoseBackendResult(
+  const bool publish_pose = applyPoseBackendResult(
     backend_result, context.stamp, context.stamp_sec, context.attempt.fitness_score);
   publishAlignmentStatusForAttempt(
     context.stamp,
@@ -109,7 +115,8 @@ bool PCLLocalization::applyPlanarSmootherPoseBackendUpdate(
     context.filtered_point_count,
     context.imu_prediction_ready,
     context.registration_seed_source);
-  return true;
+  // A scan the smoother refused is not published as a pose or counted as accepted.
+  return publish_pose;
 }
 
 bool PCLLocalization::applyImuPreintegrationPoseBackend(

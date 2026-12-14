@@ -266,10 +266,26 @@ supervisor (with the launch defaults) next to the localizer and the gate. On win
 | G2 answer | | after 19.6 s; the best candidate 0.36 m and 4.9 deg from GNSS **at its scan** |
 | reset | | stamped at that scan, published 42 s after the kidnap, when the car was 338 m further on: no scan matched it, nor the next two candidates, and the window ended unrecovered |
 
-Two limits show here. The experimental GTSAM smoother backend takes every alignment
-into the smoother whatever its score, and reports one the smoother rejects as an
+Two limits showed here. The experimental GTSAM smoother backend took every alignment
+into the smoother whatever its score, and reported one the smoother refused as an
 accepted scan with a warning, so neither the score gate, the watchdog nor the
-recovery sees a kidnap; do not run it with the safety gate. And a reset is stamped at
+recovery saw the kidnap. Now an alignment the measurement gate rejects never reaches
+the smoother, and one the smoother refuses is a rejected scan (not published, the
+prediction advances, `gtsam_update_rejected` counts toward the reinitialization
+request). Normal tracking does not change: the smoother refused none of the 899
+scans of the window without a kidnap (0.368 m horizontal RMSE against 0.366 m
+before). With the same kidnap:
+
+| `istanbul_gtsam_smoother.yaml` | before | now | now, with `reject_above_score_threshold: true` |
+| --- | --- | --- | --- |
+| gate stopped | after 81 s | after 5.2 s | after 5.1 s |
+| reinitialization requested | after 80 s (off the local map) | after 20.1 s | after 20.1 s |
+| gate passed after stopping, pose wrong | | **41 s**: after the stale resets the preset accepted 253 scans over `score_threshold` | 0 s |
+
+The preset turns `reject_above_score_threshold` off, so a scan over `score_threshold`
+is accepted with a warning and counts as localized: after a wrong reset the gate
+lets commands through. Set it to `true` with the safety gate; on this window it
+changed nothing without a kidnap (900 of 900 scans accepted, 0.368 m RMSE). And a reset is stamped at
 the scan G2 located; the localizer carries it to the present only with an odometry
 TF (`use_odom_tf_prediction`). With the twist alone, on a vehicle that moves while G2
 searches (19.6 s here), the reset is stale. The supervisor did not recover this

@@ -80,6 +80,14 @@ inline ReinitializationTriggerInput makeReinitializationTriggerInput(
     consecutive_rejected_updates};
 }
 
+// A planar smoother backend (use_gtsam_smoother) that refused the alignment as an
+// outlier: a rejected scan like one the measurement gate rejects.
+inline bool isSmootherRejectedStatus(const std::string & status_message)
+{
+  return status_message == "gtsam_update_rejected" ||
+         status_message == "smoother_update_rejected";
+}
+
 inline bool isRecoveryFailureStatus(const std::string & status_message)
 {
   return status_message == "local_map_crop_too_small" ||
@@ -92,12 +100,14 @@ inline bool isRecoveryFailureStatus(const std::string & status_message)
          status_message == "seed_correction_guard_rejected" ||
          status_message == "seed_correction_window_guard_rejected" ||
          status_message == "seed_correction_tilt_guard_rejected" ||
-         status_message == "seed_correction_guard_release_disagreed";
+         status_message == "seed_correction_guard_release_disagreed" ||
+         isSmootherRejectedStatus(status_message);
 }
 
 inline bool isRejectedMeasurementStatus(const std::string & status_message)
 {
   return status_message.rfind("fitness_score_over_", 0) == 0 ||
+         isSmootherRejectedStatus(status_message) ||
          status_message == "imu_prediction_correction_guard_rejected" ||
          status_message == "seed_correction_guard_rejected" ||
          status_message == "seed_correction_window_guard_rejected" ||

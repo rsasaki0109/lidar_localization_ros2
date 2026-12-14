@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
+  rejects no longer reaches the smoother, and one the smoother refuses is a rejected
+  scan (not published, prediction advanced, counted toward the reinitialization
+  request) instead of an accepted scan with a warning. After a kidnap on the
+  Istanbul bag the gate now stops after 5.2 s and reinitialization is requested after
+  20.1 s, instead of 81 s and 80 s; tracking without a kidnap is unchanged (0.368 m
+  against 0.366 m RMSE). The Istanbul presets now say to set
+  `reject_above_score_threshold: true` with the safety gate.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192
