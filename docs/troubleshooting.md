@@ -736,8 +736,8 @@ looks good; previous-delta prediction then extrapolates the jump.
   IMU or the previous motion) then carries the pose along it until the walls end.
   The trigger can also fire where the scan does pin that direction: the ratio mixes
   translation and rotation eigenvalues, so far points make it small. A user's replay of
-  Koide (#412) found it firing on 39 % of `indoor_hard_01`'s scans and 66 % of
-  `outdoor_hard_01a`'s, and most of those outdoor scans corrected a 0.3 m offset along
+  Koide (#412) found it firing on 39 % of `indoor_hard_01`'s scans (NDT 0.5 m) and 66 % of
+  `outdoor_hard_01a`'s (NDT 1.0 m; 32 % at 0.5 m), and most of those outdoor scans corrected a 0.3 m offset along
   the dropped direction. With an exact odometry seed this costs little, but an odometry
   that reads a few percent long then carries its error along the dropped direction: on
   `outdoor_hard_01a` (inlier gate 0.2 m / 0.6), 5 % long went from 2.93 to 8.69 m RMSE

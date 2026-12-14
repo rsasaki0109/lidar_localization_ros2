@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
+  whether NDT can correct a seed along the direction remapping drops, and score
+  detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
+  states the NDT resolution of the 39 % / 66 % trigger rates (66 % is at 1.0 m; 32 % at
+  0.5 m).
 - docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
   that pin the dropped direction (on Koide 39 % of `indoor_hard_01`'s scans and 66 % of
   `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it raised

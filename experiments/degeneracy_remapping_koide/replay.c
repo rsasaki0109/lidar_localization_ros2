@@ -16,6 +16,7 @@
  * With the environment variable PER_SCAN_OFFSET_M above 0, each scan is judged
  * on its own instead: tracking restarts at the previous scan's ground truth and
  * the seed is the scan's ground truth moved that far horizontally.
+ * NDT_RES sets the NDT resolution (0.5 m by default).
  *
  * Prints one line: scans, accepted, remapped, RMSE and max position error (m),
  * final error (m), and with PER_SCAN_OFFSET_M the scans left more than 5 cm
@@ -97,7 +98,7 @@ int main(int argc, char ** argv)
   const size_t gt_count = gt_size / (17 * sizeof(double));
 
   lidarloc_config config = lidarloc_default_config();
-  config.ndt_resolution = 0.5;
+  config.ndt_resolution = getenv("NDT_RES") ? atof(getenv("NDT_RES")) : 0.5;
   config.voxel_leaf_size = 0.1;
   config.filter_scan = 1;
   config.enable_local_map_crop = 0;
