@@ -7,7 +7,8 @@
   1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The
   candidates are identical at any thread count: the golden fixtures pass at 1 and 4
   threads, and so do four Istanbul scans. A query on the Istanbul grid (4 vCPUs) went
-  from 18-50 s to 5.4-13.2 s with 4 threads.
+  from 18-50 s to 5.4-13.2 s with 4 threads; in the Istanbul kidnap replay tracking was
+  back 33.1 s after the kidnap instead of 48.7 s.
   `tools/benchmark/istanbul_dropout_replay.py --g2-set KEY=VALUE` sets G2 parameters.
 - GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
   rejects no longer reaches the smoother, and one the smoother refuses is a rejected
