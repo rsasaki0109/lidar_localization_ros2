@@ -21,6 +21,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <limits>
 #include <mutex>
 #include <string>
@@ -86,6 +87,16 @@ struct RuntimeHealthParams
   double clock_rewind_tolerance_sec{0.05};
   // Nominal scan period; the mean processing time above it is an overload WARN.
   double scan_period_sec{0.1};
+  // Pose consistency (opt-in, reporting only): the corrections of the accepted
+  // scans (registered pose minus its seed, in the map frame) summed over this
+  // window. A healthy localizer's corrections are small and cancel; a slide along
+  // a corridor or a lock onto the wrong place adds up in one direction. A net
+  // translation above pose_consistency_warn_m or a net yaw above
+  // pose_consistency_warn_yaw_deg is a WARN, never an ERROR. The thresholds are
+  // site-specific. 0 turns the task off.
+  double pose_consistency_window_sec{0.0};
+  double pose_consistency_warn_m{1.0};
+  double pose_consistency_warn_yaw_deg{10.0};
 };
 
 // Which inputs the configuration uses. Unused ones are reported as OK "not used"
@@ -286,6 +297,8 @@ public:
     }
     s_.initial_pose_received_ = true;
     s_.last_localized_sec_ = now_sec;
+    // A pose set on purpose is not drift.
+    s_.corrections_.clear();
   }
   void clearInitialPose()
   {
@@ -294,12 +307,25 @@ public:
     s_.reset_while_lost_ = false;
     s_.last_localized_sec_ = std::numeric_limits<double>::quiet_NaN();
   }
-  void noteScanAccepted(double now_sec)
+  // correction_*: the accepted pose minus its seed in the map frame (x, y in m,
+  // yaw in rad), for the pose consistency task; NaN when unknown.
+  void noteScanAccepted(
+    double now_sec,
+    double correction_x_m = std::numeric_limits<double>::quiet_NaN(),
+    double correction_y_m = std::numeric_limits<double>::quiet_NaN(),
+    double correction_yaw_rad = std::numeric_limits<double>::quiet_NaN())
   {
     std::lock_guard<std::mutex> lock(mutex_);
     s_.last_localized_sec_ = now_sec;
     s_.reset_while_lost_ = false;
     ++s_.accepted_total_;
+    if (
+      s_.params_.pose_consistency_window_sec > 0.0 && std::isfinite(correction_x_m) &&
+      std::isfinite(correction_y_m) && std::isfinite(correction_yaw_rad))
+    {
+      s_.corrections_.push_back({now_sec, correction_x_m, correction_y_m, correction_yaw_rad});
+      pruneCorrectionsLocked(now_sec);
+    }
   }
   void noteAlignmentStatus(double now_sec, std::uint8_t level, const std::string & message)
   {
@@ -383,6 +409,7 @@ public:
     reports.push_back(processingReport(now_sec, window_sec));
     reports.push_back(timeReport(now_sec));
     reports.push_back(localizationReport(now_sec, since_start));
+    reports.push_back(poseConsistencyReport(now_sec));
     if (!new_window) {
       return reports;
     }
@@ -477,6 +504,14 @@ private:
     std::uint64_t clock_rewind_total_{0};
     double last_clock_rewind_sec_{std::numeric_limits<double>::quiet_NaN()};
     double last_clock_rewind_amount_sec_{std::numeric_limits<double>::quiet_NaN()};
+    struct Correction
+    {
+      double sec;
+      double x_m;
+      double y_m;
+      double yaw_rad;
+    };
+    std::deque<Correction> corrections_;
   };
 
   static void noteStream(HealthStreamState & stream, double now_sec)
@@ -759,6 +794,58 @@ private:
             formatHealthNumber(alignment_error_run_sec, 1) + " s)";
         }
       }
+      return report;
+    }
+    report.message = "ok";
+    return report;
+  }
+
+  void pruneCorrectionsLocked(double now_sec)
+  {
+    const double oldest = now_sec - s_.params_.pose_consistency_window_sec;
+    while (!s_.corrections_.empty() && s_.corrections_.front().sec < oldest) {
+      s_.corrections_.pop_front();
+    }
+  }
+
+  HealthReport poseConsistencyReport(double now_sec)
+  {
+    using detail::formatHealthNumber;
+    HealthReport report;
+    report.name = "pose consistency";
+    const auto & params = s_.params_;
+    if (!(params.pose_consistency_window_sec > 0.0)) {
+      report.message = "off (health_pose_consistency_window_sec is 0)";
+      return report;
+    }
+    pruneCorrectionsLocked(now_sec);
+    double x = 0.0, y = 0.0, yaw = 0.0;
+    for (const auto & correction : s_.corrections_) {
+      x += correction.x_m;
+      y += correction.y_m;
+      yaw += correction.yaw_rad;
+    }
+    const double drift_m = std::hypot(x, y);
+    const double drift_yaw_deg = std::abs(yaw) * 180.0 / M_PI;
+    report.values.emplace_back("window_sec", formatHealthNumber(params.pose_consistency_window_sec));
+    report.values.emplace_back("corrections_in_window", std::to_string(s_.corrections_.size()));
+    report.values.emplace_back("net_correction_x_m", formatHealthNumber(x));
+    report.values.emplace_back("net_correction_y_m", formatHealthNumber(y));
+    report.values.emplace_back("net_correction_m", formatHealthNumber(drift_m));
+    report.values.emplace_back("net_correction_yaw_deg", formatHealthNumber(yaw * 180.0 / M_PI));
+    report.values.emplace_back("warn_m", formatHealthNumber(params.pose_consistency_warn_m));
+    report.values.emplace_back(
+      "warn_yaw_deg", formatHealthNumber(params.pose_consistency_warn_yaw_deg));
+    const bool over_m = params.pose_consistency_warn_m > 0.0 &&
+      drift_m > params.pose_consistency_warn_m;
+    const bool over_yaw = params.pose_consistency_warn_yaw_deg > 0.0 &&
+      drift_yaw_deg > params.pose_consistency_warn_yaw_deg;
+    if (over_m || over_yaw) {
+      report.level = HealthLevel::kWarn;
+      report.message = "the corrections of the last " +
+        formatHealthNumber(params.pose_consistency_window_sec, 1) + " s add up to " +
+        formatHealthNumber(drift_m, 2) + " m and " + formatHealthNumber(drift_yaw_deg, 1) +
+        " deg: the pose may be sliding or locked onto the wrong place";
       return report;
     }
     report.message = "ok";

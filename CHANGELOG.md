@@ -5,6 +5,13 @@
 - docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
   now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
   the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).
+- New opt-in `pose consistency` task in the runtime health watchdog (#411):
+  `health_pose_consistency_window_sec` (default 0, off) sums the accepted scans'
+  corrections (registered pose minus its seed, in the map frame) over that window and
+  reports WARN when they add up to more than `health_pose_consistency_warn_m` (1.0) or
+  `health_pose_consistency_warn_yaw_deg` (10.0): a slide or a wrong lock that keeps a
+  good fitness. Reporting only (never ERROR, not in the safety gate's default
+  `stop_tasks`); the thresholds are site-specific.
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
   detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now

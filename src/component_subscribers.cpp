@@ -826,7 +826,18 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
     return;
   }
   finishLocalReacquisitionConfirmation(true);
-  health_monitor_.noteScanAccepted(steadyNowSec());
+  {
+    const auto & accepted = pipeline_result.selected_attempt;
+    const Eigen::Matrix3d seed_rotation = accepted.init_guess.block<3, 3>(0, 0).cast<double>();
+    const Eigen::Matrix3d final_rotation =
+      accepted.final_transformation.block<3, 3>(0, 0).cast<double>();
+    const Eigen::Matrix3d delta = final_rotation * seed_rotation.transpose();
+    health_monitor_.noteScanAccepted(
+      steadyNowSec(),
+      static_cast<double>(accepted.final_transformation(0, 3) - accepted.init_guess(0, 3)),
+      static_cast<double>(accepted.final_transformation(1, 3) - accepted.init_guess(1, 3)),
+      std::atan2(delta(1, 0), delta(0, 0)));
+  }
 
   printAlignmentDebugInfo(init_guess, pipeline_result.selected_attempt, filtered_point_count);
 }
