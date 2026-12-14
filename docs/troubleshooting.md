@@ -939,10 +939,25 @@ cannot make that registration right.
 The trigger judges only the newest `odom -> base_link` sample: a lookup at a scan stamp
 inside the gap interpolates between the old and the new origin and hides both.
 
-The false-positive side is tested only on these two drives. An odometry that stalls for
-longer than `odom_restart_min_gap_s` and then resumes near its own origin, more than
-`odom_restart_min_jump_m` or `odom_restart_min_jump_yaw_deg` away from where it stopped,
-would also fire and drop a good anchor.
+The false-positive case is an odometry that stalls for longer than
+`odom_restart_min_gap_s` and then resumes near its own origin, more than
+`odom_restart_min_jump_m` or `odom_restart_min_jump_yaw_deg` away from where it stopped:
+that fires too and drops a good anchor. A node replay of the indoor drive froze the EKF
+that owns `odom -> base_link` (SIGSTOP, then SIGCONT) at 91 s, as the robot left its
+odometry origin at about 0.1 m/s:
+
+| freeze | jump when it resumed | trigger |
+|---|---|---|
+| 3 s | 0.29 m | no fire |
+| 5 s | 0.48 m | no fire |
+| 8 s | 0.78 m | no fire |
+| 12 s | 1.14 m, 1.3 m from the origin | fired |
+
+The false fire cost one re-anchor. Against the same run with the trigger off, the pose
+was back within 0.3 m and 3 deg 0.2 s after the odometry resumed (largest difference
+0.93 m), and no sample was off by more than 1 m or 10 deg. A stall long enough to fire
+leaves the robot dead-reckoning on a frozen `odom -> base_link` for that long anyway,
+which the runtime health watchdog reports (`odom tf`, `odom input`).
 
 ### Pose jumps while the sensor is covered
 
