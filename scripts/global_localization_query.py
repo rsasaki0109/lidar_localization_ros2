@@ -91,6 +91,8 @@ class GlobalLocalizationConfig:
     # importable. Defaults to False so a stock checkout runs pure Python; if the
     # module is missing the engine logs once and silently falls back to Python.
     use_cpp_backend: bool = False
+    # Threads of the C++ BBS search (bbs_cpp); same candidates at any count.
+    bbs_num_threads: int = 1
     # Opt-in: re-rank BBS candidates by NDT registration fitness against map_path.
     enable_registration_scoring: bool = False
     # Opt-in: report the NDT-refined pose of a converged candidate instead of the raw
@@ -870,6 +872,9 @@ class GlobalLocalizationEngine:
 
         if progress_callback is not None:
             progress_callback("search", 0, 1)
+        search_kwargs = {}
+        if self._bbs_backend == "cpp" and config.bbs_num_threads > 1:
+            search_kwargs["num_threads"] = int(config.bbs_num_threads)
         grid_candidates = self._search(
             self.matching_grid,
             scan_xy,
@@ -878,6 +883,7 @@ class GlobalLocalizationEngine:
             config.pyramid_depth,
             max_candidates,
             nms_radius_cells=round(max(0.0, config.nms_radius_m) / resolution_m),
+            **search_kwargs,
         )
 
         candidates = []

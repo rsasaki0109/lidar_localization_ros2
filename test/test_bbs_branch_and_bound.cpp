@@ -33,11 +33,14 @@ bbs::Grid grid_from_string(int height, int width, const std::string & flat)
   return g;
 }
 
-void check_fixture(const GoldenFixture & gf)
+// num_threads > 1 takes the batched search (in parallel where OpenMP is on),
+// which must return the node-by-node search's candidates exactly.
+void check_fixture(const GoldenFixture & gf, int num_threads)
 {
   const bbs::Grid occ = grid_from_string(gf.height, gf.width, gf.occ);
   const auto got = bbs::branch_and_bound_candidates(
-    occ, gf.scan, gf.resolution_m, gf.ares_rad, gf.depth, gf.max_c, gf.nms);
+    occ, gf.scan, gf.resolution_m, gf.ares_rad, gf.depth, gf.max_c, gf.nms,
+    0.0, M_PI, num_threads);
 
   if (got.size() != gf.expected.size()) {
     std::fprintf(stderr, "[%s] candidate count %zu != expected %zu\n",
@@ -63,7 +66,7 @@ void check_fixture(const GoldenFixture & gf)
     assert(g.score == expect_score);
     assert(g.point_count == static_cast<int>(gf.scan.size()));
   }
-  std::printf("  [%s] %zu candidates match\n", gf.name, got.size());
+  std::printf("  [%s] %zu candidates match (%d threads)\n", gf.name, got.size(), num_threads);
 }
 
 // A couple of direct invariants on the helpers, independent of the golden.
@@ -127,7 +130,8 @@ int main()
   const auto fixtures = golden_fixtures();
   assert(!fixtures.empty());
   for (const auto & gf : fixtures) {
-    check_fixture(gf);
+    check_fixture(gf, 1);
+    check_fixture(gf, 4);
   }
   std::printf("all %zu golden fixtures bit-exact\n", fixtures.size());
   test_yaw_window_matches_filtered_full_search(fixtures.back());  // 12 yaws
