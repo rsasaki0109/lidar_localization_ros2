@@ -13,6 +13,12 @@
 // candidates (the FFT path was proven bit-exact to the direct gather) at a
 // fraction of the time.
 //
+// On a city-sized grid (Istanbul, 5750 x 9750 cells at 0.2 m) a query visits about
+// 16 million nodes. Two changes keep the pop order, and so the candidates, exactly:
+// a FIFO queue per hit count replaces the binary heap (14 million entries), and
+// with num_threads > 1 the hits of the top-level blocks and of each batch of
+// popped nodes are gathered in parallel and applied in pop order.
+//
 // This header is pure C++/STL (no ROS, no PCL, no FFT), so it compiles and is
 // bit-exactly verifiable against the Python fixtures standalone:
 //
@@ -24,7 +30,6 @@
 #include <cstdint>
 #include <limits>
 #include <map>
-#include <queue>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -167,22 +172,79 @@ namespace detail {
 
 struct HeapNode
 {
-  double neg_bound;
-  long seq;
   int level;
   int tx_cell;
   int ty_cell;
   int yaw_index;
 };
 
-// Pop order must match Python's heapq on (neg_bound, seq): smallest first.
-struct HeapCmp
+// Python pops heapq entries (-bound, seq) smallest first: the highest bound, and
+// among equal bounds the one pushed first. A bound is hit / n_points with an
+// integer hit in [0, n_points], so a queue per hit count, each first in first
+// out, pops in exactly that order: push and pop cost O(1) instead of O(log n) on
+// a heap that holds every top-level block of every yaw (millions on a city map).
+class HitBucketQueue
 {
-  bool operator()(const HeapNode & a, const HeapNode & b) const
+public:
+  explicit HitBucketQueue(int max_hit)
+  : buckets_(static_cast<size_t>(max_hit) + 1), heads_(buckets_.size(), 0) {}
+
+  void push(int hit, const HeapNode & node)
   {
-    if (a.neg_bound != b.neg_bound) return a.neg_bound > b.neg_bound;
-    return a.seq > b.seq;
+    buckets_[hit].push_back(node);
+    top_ = std::max(top_, hit);
+    ++size_;
   }
+
+  bool empty() const {return size_ == 0;}
+
+  // The hit count of the next node; the queue must not be empty.
+  int top_hit()
+  {
+    while (heads_[top_] == buckets_[top_].size()) {
+      buckets_[top_].clear();
+      buckets_[top_].shrink_to_fit();
+      heads_[top_] = 0;
+      --top_;
+    }
+    return top_;
+  }
+
+  HeapNode pop()
+  {
+    const int hit = top_hit();
+    --size_;
+    return buckets_[hit][heads_[hit]++];
+  }
+
+  // Pops up to max_count nodes of the top hit count (the next nodes in pop
+  // order while nothing is pushed above them); returns that hit count.
+  int pop_batch(size_t max_count, std::vector<HeapNode> & batch)
+  {
+    const int hit = top_hit();
+    auto & bucket = buckets_[hit];
+    const size_t count = std::min(max_count, bucket.size() - heads_[hit]);
+    batch.assign(
+      bucket.begin() + static_cast<std::ptrdiff_t>(heads_[hit]),
+      bucket.begin() + static_cast<std::ptrdiff_t>(heads_[hit] + count));
+    heads_[hit] += count;
+    size_ -= count;
+    return hit;
+  }
+
+  // Puts the last count nodes of a pop_batch of this hit count back in front.
+  void unpop(int hit, size_t count)
+  {
+    heads_[hit] -= count;
+    size_ += count;
+    top_ = std::max(top_, hit);
+  }
+
+private:
+  std::vector<std::vector<HeapNode>> buckets_;
+  std::vector<size_t> heads_;
+  int top_ = 0;
+  size_t size_ = 0;
 };
 
 inline bool candidate_less(const BbsGridCandidate & a, const BbsGridCandidate & b)
@@ -229,8 +291,10 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
   int max_candidates,
   int nms_radius_cells = 0,
   double yaw_center_rad = 0.0,
-  double yaw_half_window_rad = M_PI)
+  double yaw_half_window_rad = M_PI,
+  int num_threads = 1)
 {
+  const int threads = std::max(1, num_threads);
   if (max_candidates <= 0) return {};
   if (resolution_m <= 0.0) throw std::invalid_argument("resolution_m must be positive");
   if (angular_resolution_rad <= 0.0)
@@ -292,82 +356,144 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
 
   const int initial_step = 1 << start_level;
 
-  // Seed the heap: every top-level block of every yaw, sequence assigned in
-  // yaw-major, then ty, then tx order (to match the Python pop order exactly).
-  std::priority_queue<detail::HeapNode, std::vector<detail::HeapNode>, detail::HeapCmp> heap;
-  long sequence = 0;
+  // Seed the queue: every top-level block of every yaw, pushed in yaw-major,
+  // then ty, then tx order (the Python sequence order). The bounds are
+  // independent of each other, so they are gathered in parallel first.
+  const int seed_rows = (height + initial_step - 1) / initial_step;
+  const int seed_cols = (width + initial_step - 1) / initial_step;
+  const size_t seeds_per_yaw = static_cast<size_t>(seed_rows) * static_cast<size_t>(seed_cols);
+  std::vector<int> searched_yaws;
   for (int yi = 0; yi < n_yaws; ++yi) {
-    if (!searched[yi]) continue;
-    const auto & offs = offset_cache[yi][start_level];
-    for (int ty = 0; ty < height; ty += initial_step) {
-      for (int tx = 0; tx < width; tx += initial_step) {
-        const int hit = detail::gather_hits(ub[start_level], offs, start_level, tx, ty);
-        const double bound = static_cast<double>(hit) / static_cast<double>(n_points);
-        heap.push({-bound, sequence, start_level, tx, ty, yi});
-        ++sequence;
-      }
-    }
+    if (searched[yi]) searched_yaws.push_back(yi);
   }
+  std::vector<int> seed_hits(searched_yaws.size() * seeds_per_yaw);
+  const long seed_count = static_cast<long>(seed_hits.size());
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(threads) schedule(static) if (threads > 1)
+#endif
+  for (long i = 0; i < seed_count; ++i) {
+    const size_t index = static_cast<size_t>(i);
+    const int yi = searched_yaws[index / seeds_per_yaw];
+    const size_t cell = index % seeds_per_yaw;
+    const int ty = static_cast<int>(cell / static_cast<size_t>(seed_cols)) * initial_step;
+    const int tx = static_cast<int>(cell % static_cast<size_t>(seed_cols)) * initial_step;
+    seed_hits[index] =
+      detail::gather_hits(ub[start_level], offset_cache[yi][start_level], start_level, tx, ty);
+  }
+  detail::HitBucketQueue queue(n_points);
+  for (size_t index = 0; index < seed_hits.size(); ++index) {
+    const int yi = searched_yaws[index / seeds_per_yaw];
+    const size_t cell = index % seeds_per_yaw;
+    const int ty = static_cast<int>(cell / static_cast<size_t>(seed_cols)) * initial_step;
+    const int tx = static_cast<int>(cell % static_cast<size_t>(seed_cols)) * initial_step;
+    queue.push(seed_hits[index], {start_level, tx, ty, yi});
+  }
+  seed_hits.clear();
+  seed_hits.shrink_to_fit();
 
   std::vector<BbsGridCandidate> best;
   double kth_score = -std::numeric_limits<double>::infinity();
   const double eps = 1.0e-12;
 
-  while (!heap.empty()) {
-    const detail::HeapNode node = heap.top();
-    heap.pop();
-    const double bound = -node.neg_bound;
-    if (static_cast<int>(best.size()) >= max_candidates && bound <= kth_score + eps) break;
-
-    const int level = node.level;
-    const int yi = node.yaw_index;
-
-    if (level == 0) {
-      const int hit = detail::gather_hits(ub[0], offset_cache[yi][0], 0, node.tx_cell, node.ty_cell);
-      BbsGridCandidate cand;
-      cand.tx_cell = node.tx_cell;
-      cand.ty_cell = node.ty_cell;
-      cand.yaw_index = yi;
-      cand.yaw_rad = yaws[yi];
-      cand.score = static_cast<double>(hit) / static_cast<double>(n_points);
-      cand.hit_count = hit;
-      cand.point_count = n_points;
-
-      if (nms_radius_cells > 0) {
-        bool suppressed = false;
-        for (size_t i = 0; i < best.size(); ++i) {
-          if (std::abs(best[i].tx_cell - cand.tx_cell) <= nms_radius_cells &&
-              std::abs(best[i].ty_cell - cand.ty_cell) <= nms_radius_cells) {
-            if (cand.score > best[i].score) best[i] = cand;
-            suppressed = true;
-            break;
-          }
-        }
-        if (!suppressed) best.push_back(cand);
-      } else {
-        best.push_back(cand);
+  // The search pops nodes in batches of one hit count and gathers the hits of
+  // the batch (a level-0 node's own, the children of the others) in parallel,
+  // then applies them one node at a time in pop order, exactly as a node-by-node
+  // search would: a batch ends early, its rest put back, where a child is
+  // pushed above the batch's hit count and so would be popped next.
+  const size_t max_batch = threads > 1 ? 1024 : 1;
+  std::vector<detail::HeapNode> batch;
+  std::vector<std::array<int, 4>> batch_hits;
+  bool done = false;
+  while (!done && !queue.empty()) {
+    const int batch_hit = queue.pop_batch(max_batch, batch);
+    const long batch_size = static_cast<long>(batch.size());
+    batch_hits.resize(batch.size());
+#ifdef _OPENMP
+#pragma omp parallel for num_threads(threads) schedule(dynamic, 8) if (batch_size > 1)
+#endif
+    for (long b = 0; b < batch_size; ++b) {
+      const detail::HeapNode & node = batch[static_cast<size_t>(b)];
+      auto & hits = batch_hits[static_cast<size_t>(b)];
+      hits = {-1, -1, -1, -1};
+      if (node.level == 0) {
+        hits[0] = detail::gather_hits(
+          ub[0], offset_cache[node.yaw_index][0], 0, node.tx_cell, node.ty_cell);
+        continue;
       }
-      std::stable_sort(best.begin(), best.end(), detail::candidate_less);
-      if (static_cast<int>(best.size()) > max_candidates) best.resize(max_candidates);
-      if (static_cast<int>(best.size()) >= max_candidates) kth_score = best.back().score;
-      continue;
+      const int child_level = node.level - 1;
+      const int child_step = 1 << child_level;
+      int child = 0;
+      for (int dy = 0; dy <= child_step; dy += child_step) {
+        for (int dx = 0; dx <= child_step; dx += child_step, ++child) {
+          const int child_ty = node.ty_cell + dy;
+          const int child_tx = node.tx_cell + dx;
+          if (child_ty >= height || child_tx >= width) continue;
+          hits[child] = detail::gather_hits(
+            ub[child_level], offset_cache[node.yaw_index][child_level], child_level,
+            child_tx, child_ty);
+        }
+      }
     }
 
-    const int child_level = level - 1;
-    const int child_step = 1 << child_level;  // >= 1, so dy/dx iterate {0, child_step}
-    for (int dy = 0; dy <= child_step; dy += child_step) {
-      const int child_ty = node.ty_cell + dy;
-      if (child_ty >= height) continue;
-      for (int dx = 0; dx <= child_step; dx += child_step) {
-        const int child_tx = node.tx_cell + dx;
-        if (child_tx >= width) continue;
-        const int hit = detail::gather_hits(
-          ub[child_level], offset_cache[yi][child_level], child_level, child_tx, child_ty);
-        const double child_bound = static_cast<double>(hit) / static_cast<double>(n_points);
-        if (static_cast<int>(best.size()) >= max_candidates && child_bound < kth_score - eps)
-          continue;
-        heap.push({-child_bound, sequence, child_level, child_tx, child_ty, yi});
-        ++sequence;
+    const double bound = static_cast<double>(batch_hit) / static_cast<double>(n_points);
+    for (size_t b = 0; b < batch.size(); ++b) {
+      if (static_cast<int>(best.size()) >= max_candidates && bound <= kth_score + eps) {
+        done = true;
+        break;
+      }
+      const detail::HeapNode & node = batch[b];
+      const auto & hits = batch_hits[b];
+      const int yi = node.yaw_index;
+
+      if (node.level == 0) {
+        const int hit = hits[0];
+        BbsGridCandidate cand;
+        cand.tx_cell = node.tx_cell;
+        cand.ty_cell = node.ty_cell;
+        cand.yaw_index = yi;
+        cand.yaw_rad = yaws[yi];
+        cand.score = static_cast<double>(hit) / static_cast<double>(n_points);
+        cand.hit_count = hit;
+        cand.point_count = n_points;
+
+        if (nms_radius_cells > 0) {
+          bool suppressed = false;
+          for (size_t i = 0; i < best.size(); ++i) {
+            if (std::abs(best[i].tx_cell - cand.tx_cell) <= nms_radius_cells &&
+                std::abs(best[i].ty_cell - cand.ty_cell) <= nms_radius_cells) {
+              if (cand.score > best[i].score) best[i] = cand;
+              suppressed = true;
+              break;
+            }
+          }
+          if (!suppressed) best.push_back(cand);
+        } else {
+          best.push_back(cand);
+        }
+        std::stable_sort(best.begin(), best.end(), detail::candidate_less);
+        if (static_cast<int>(best.size()) > max_candidates) best.resize(max_candidates);
+        if (static_cast<int>(best.size()) >= max_candidates) kth_score = best.back().score;
+        continue;
+      }
+
+      const int child_level = node.level - 1;
+      const int child_step = 1 << child_level;  // >= 1, so dy/dx iterate {0, child_step}
+      bool pushed_above = false;
+      int child = 0;
+      for (int dy = 0; dy <= child_step; dy += child_step) {
+        for (int dx = 0; dx <= child_step; dx += child_step, ++child) {
+          const int hit = hits[child];
+          if (hit < 0) continue;
+          const double child_bound = static_cast<double>(hit) / static_cast<double>(n_points);
+          if (static_cast<int>(best.size()) >= max_candidates && child_bound < kth_score - eps)
+            continue;
+          queue.push(hit, {child_level, node.tx_cell + dx, node.ty_cell + dy, yi});
+          pushed_above = pushed_above || hit > batch_hit;
+        }
+      }
+      if (pushed_above) {
+        queue.unpop(batch_hit, batch.size() - b - 1);
+        break;
       }
     }
   }

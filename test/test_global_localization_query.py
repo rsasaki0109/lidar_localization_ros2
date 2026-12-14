@@ -124,6 +124,35 @@ def test_sparse_height_band_is_searched_again_from_the_sensor_plane():
         assert not query(scan, 20).sparse_band_search
 
 
+def test_threaded_cpp_search_returns_the_python_candidates():
+    try:
+        glq._append_module_dirs("bbs_cpp")
+        import bbs_cpp  # noqa: F401
+    except ImportError:
+        print("skipping: bbs_cpp is not built")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        scan = make_scan(yaml_path, -1.0, 7.0, math.radians(30.0))
+
+        def candidates(**overrides):
+            config = glq.GlobalLocalizationConfig(
+                angular_resolution_rad=math.radians(15.0),
+                max_candidates=8,
+                min_range_m=1.0,
+                **overrides,
+            )
+            engine = glq.GlobalLocalizationEngine(config, occupancy_yaml=yaml_path)
+            return [
+                (c.x_m, c.y_m, c.yaw_rad, c.hit_count)
+                for c in engine.query(scan).candidates
+            ]
+
+        expected = candidates()
+        assert expected
+        assert candidates(use_cpp_backend=True, bbs_num_threads=4) == expected
+
+
 def test_bbs_cpp_search_path_includes_installed_lib_dir():
     with tempfile.TemporaryDirectory() as tmp:
         prefix = Path(tmp) / "install"

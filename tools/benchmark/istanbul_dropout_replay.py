@@ -267,6 +267,9 @@ def run(args):
                 map_path=args.map,
                 use_sim_time=True,
             )
+            for item in args.g2_set:
+                key, _, value = item.partition("=")
+                g2[key] = value
             procs.append(
                 start(
                     args.ws,
@@ -540,6 +543,13 @@ if __name__ == "__main__":
     parser.add_argument("--preset", default="istanbul_gtsam_smoother.yaml")
     parser.add_argument("--domain", type=int, default=74)
     parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument(
+        "--g2-set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="a global_localization_node parameter (with --recovery)",
+    )
     args = parser.parse_args()
     if args.probe is not None:
         kidnap_pose = (

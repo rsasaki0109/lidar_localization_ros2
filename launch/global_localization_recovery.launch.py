@@ -354,6 +354,10 @@ def generate_launch_description():
                         'it takes the cores the odometry and the localizer leave idle; '
                         '0 runs it on the service thread at the node priority.'),
         DeclareLaunchArgument(
+            'g2_bbs_num_threads', default_value='1',
+            description='Threads of the G2 C++ BBS search (g2_use_cpp_backend); '
+                        'any count returns the same candidates.'),
+        DeclareLaunchArgument(
             'g2_ndt_num_threads', default_value='1',
             description='Threads of each G2 NDT scoring alignment and fitness score '
                         '(the KDTREE neighbour search always uses one).'),
@@ -502,6 +506,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_ndt_num_threads'), value_type=int),
             'search_nice': ParameterValue(
                 LaunchConfiguration('g2_search_nice'), value_type=int),
+            'bbs_num_threads': ParameterValue(
+                LaunchConfiguration('g2_bbs_num_threads'), value_type=int),
             'ndt_local_map_radius': ParameterValue(
                 LaunchConfiguration('g2_ndt_local_map_radius'), value_type=float),
             'ndt_scan_max_range': ParameterValue(

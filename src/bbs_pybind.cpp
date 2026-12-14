@@ -42,7 +42,8 @@ std::vector<bbs::BbsGridCandidate> branch_and_bound_candidates_py(
   double angular_resolution_rad,
   int pyramid_depth,
   int max_candidates,
-  int nms_radius_cells)
+  int nms_radius_cells,
+  int num_threads)
 {
   const auto occ_info = occupancy.request();
   if (occ_info.ndim != 2) {
@@ -74,7 +75,7 @@ std::vector<bbs::BbsGridCandidate> branch_and_bound_candidates_py(
     py::gil_scoped_release release;
     result = bbs::branch_and_bound_candidates(
       grid, scan, resolution_m, angular_resolution_rad, pyramid_depth,
-      max_candidates, nms_radius_cells);
+      max_candidates, nms_radius_cells, 0.0, M_PI, num_threads);
   }
   return result;
 }
@@ -107,6 +108,8 @@ PYBIND11_MODULE(bbs_cpp, m)
     py::arg("occupancy"), py::arg("scan_xy_m"), py::arg("resolution_m"),
     py::arg("angular_resolution_rad"), py::arg("pyramid_depth"),
     py::arg("max_candidates"), py::arg("nms_radius_cells") = 0,
+    py::arg("num_threads") = 1,
     "Run the BBS_2D search and return ranked BbsGridCandidate objects "
-    "identical to the Python reference.");
+    "identical to the Python reference; num_threads > 1 gathers the bounds in "
+    "parallel and returns the same candidates.");
 }

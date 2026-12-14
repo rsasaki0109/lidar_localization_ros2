@@ -125,6 +125,8 @@ class GlobalLocalizationNode(Node):
         # Opt-in C++ backend (bbs_cpp). Default False -> pure Python; if the
         # compiled module is unavailable the engine falls back to Python.
         self.declare_parameter("use_cpp_backend", False)
+        # Threads of the C++ BBS search; any count returns the same candidates.
+        self.declare_parameter("bbs_num_threads", 1)
         # Opt-in NDT registration scoring against a 3D map (g2_ndt_score).
         self.declare_parameter("enable_registration_scoring", False)
         self.declare_parameter("registration_refine_candidates", False)
@@ -199,6 +201,7 @@ class GlobalLocalizationNode(Node):
             dilate_cells=int(self.get_parameter("dilate_cells").value),
             seed_z_m=self.get_parameter("seed_z_m").value,
             use_cpp_backend=bool(self.get_parameter("use_cpp_backend").value),
+            bbs_num_threads=int(self.get_parameter("bbs_num_threads").value),
             enable_registration_scoring=enable_registration_scoring,
             registration_refine_candidates=bool(
                 self.get_parameter("registration_refine_candidates").value
@@ -354,6 +357,7 @@ class GlobalLocalizationNode(Node):
         self.query_srv = self.create_service(Trigger, "~/query", self.handle_query)
         self.get_logger().info(
             f"global localization service ready: source={self.engine.candidate_source} map={occupancy_yaml or reference_csv} scan={cloud_topic} backend={self.engine.backend} "
+            f"bbs_threads={config.bbs_num_threads} "
             f"z_band=[{config.z_min_m:g}, {config.z_max_m:g}] m "
             f"sparse_band_min_points={config.sparse_band_min_points}"
         )
