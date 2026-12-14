@@ -225,9 +225,28 @@ void test_seed_correction_guard_counts_as_rejected_measurement()
   assert(ll::isRejectedMeasurementStatus("seed_correction_guard_release_disagreed"));
 }
 
+void test_smoother_rejection_counts_as_rejected_measurement()
+{
+  assert(ll::isRecoveryFailureStatus("gtsam_update_rejected"));
+  assert(ll::isRejectedMeasurementStatus("gtsam_update_rejected"));
+  assert(ll::isRejectedMeasurementStatus("smoother_update_rejected"));
+  // 20 s after a kidnap on the Istanbul bag, every scan refused by the GTSAM
+  // smoother: the same evidence that requests reinitialization without it.
+  const auto decision = ll::computeReinitializationRequest(
+    ll::ReinitializationTriggerParams{},
+    ll::ReinitializationTriggerInput{"gtsam_update_rejected", 11777.0, 429.0, 20.1, 202});
+  assert(decision.requested);
+  // Before it, not yet.
+  const auto early = ll::computeReinitializationRequest(
+    ll::ReinitializationTriggerParams{},
+    ll::ReinitializationTriggerInput{"gtsam_update_rejected", 1319.0, 215.0, 10.0, 101});
+  assert(!early.requested);
+}
+
 int main()
 {
   test_seed_correction_guard_counts_as_rejected_measurement();
+  test_smoother_rejection_counts_as_rejected_measurement();
   test_reinitialization_builders_map_fields();
   test_non_failure_does_not_request_reinitialization();
   test_target_unavailable_can_request_reinitialization();

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
+  rejects no longer reaches the smoother, and one the smoother refuses is a rejected
+  scan (not published, prediction advanced, counted toward the reinitialization
+  request) instead of an accepted scan with a warning. After a kidnap on the
+  Istanbul bag the gate now stops after 5.2 s and reinitialization is requested after
+  20.1 s, instead of 81 s and 80 s; tracking without a kidnap is unchanged (0.368 m
+  against 0.366 m RMSE). The Istanbul presets now say to set
+  `reject_above_score_threshold: true` with the safety gate.
 - docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
   now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
   the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).

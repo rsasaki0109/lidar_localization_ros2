@@ -1,6 +1,7 @@
 #ifndef LIDAR_LOCALIZATION_POSE_BACKEND_RESULT_POLICY_HPP_
 #define LIDAR_LOCALIZATION_POSE_BACKEND_RESULT_POLICY_HPP_
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 
@@ -74,14 +75,23 @@ inline PoseBackendResult applyPoseBackendWarningStatus(
   return result;
 }
 
+// A smoother backend that refused the measurement (an outlier to it) has not been
+// corrected by this scan: the scan counts as rejected, as one the measurement gate
+// rejects, so the watchdog and the recovery see it. It used to count as an accepted
+// scan with a warning, and after a kidnap the GTSAM smoother refused every scan
+// while the localizer kept reporting tracking.
 inline PoseBackendResult applyPoseBackendUpdateStatus(
   const PoseBackendResult & current,
   bool backend_updated,
   std::uint8_t warning_level,
   const std::string & rejected_status_message)
 {
-  return applyPoseBackendWarningStatus(
-    current, !backend_updated, warning_level, rejected_status_message);
+  if (backend_updated) {
+    return current;
+  }
+  return makePoseBackendResultFromLocalizationUpdate(
+    current.pose_matrix, std::max(current.status_level, warning_level),
+    rejected_status_message, makePredictionAdvanceLocalizationUpdateDecision());
 }
 
 }  // namespace lidar_localization

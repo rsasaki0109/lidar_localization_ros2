@@ -6,9 +6,10 @@
 # 8.9-10 Hz (10 Hz scans; median of three runs on 4 cores;
 # experiments/istanbul_ndt_tracking/README.md).
 
-# The GTSAM smoother takes alignments whatever their score and counts one it
-# rejects as accepted, so a kidnap is never reported as lost: not for use with
-# the safety gate or automatic reinitialization (docs/runtime.md).
+# reject_above_score_threshold is off: a scan over score_threshold is accepted with a
+# warning, so after a wrong reset the localizer reads as localized. With the safety
+# gate or automatic reinitialization set it to true (docs/runtime.md, "A kidnap on a
+# public dataset").
 /**:
   ros__parameters:
     registration_method: NDT_OMP
