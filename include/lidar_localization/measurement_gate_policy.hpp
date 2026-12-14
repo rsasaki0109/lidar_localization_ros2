@@ -178,6 +178,20 @@ struct MeasurementGateParams
   double seed_correction_guard_odometry_jump_release_tolerance_m{0.2};
   double seed_correction_guard_odometry_jump_release_window_sec{5.0};
 
+  // Seed confirmation.  From a wrong initial pose a few metres off, NDT can
+  // settle on a nearby look-alike with a fitness under the threshold and track
+  // it as if it were right. With min_inlier_ratio > 0, until confirmation_accepts
+  // scans have been accepted since the last pose reset (an initial pose, a
+  // local reacquisition), a scan is accepted only when its inlier ratio is at
+  // least min_inlier_ratio; otherwise it is rejected (seed_confirmation_rejected)
+  // and the pose stays at the seed, carried by the prediction (with
+  // enable_rejected_seed_update, at the rejected answer: NDT can then pull a
+  // seed in over several scans, unpublished, until they fit). There is no
+  // release: a seed that never fits stays unconfirmed until a new one arrives
+  // or the rejections start a reinitialization. 0 disables this.
+  double seed_confirmation_min_inlier_ratio{0.0};
+  int seed_confirmation_accepts{5};
+
   bool enable_rejected_seed_update{false};
   int rejected_seed_update_min_rejections{0};
   double rejected_seed_update_max_fitness{10.0};
@@ -214,6 +228,10 @@ struct MeasurementGateInput
   // correction, degrees (see seed_correction_guard_tilt_deg); 0 when the guard
   // does not apply to this scan (no reference yet, or not seeded by odometry).
   double map_odom_tilt_deg{0.0};
+  // This scan's inlier ratio and the accepted updates since the last pose reset
+  // (not restarted by odometry gaps), for the seed confirmation.
+  double inlier_ratio{std::numeric_limits<double>::quiet_NaN()};
+  std::size_t accepted_updates_since_pose_reset{std::numeric_limits<std::size_t>::max()};
 };
 
 struct MeasurementGateParamConfig : MeasurementGateParams
@@ -806,6 +824,26 @@ inline bool isOdomSeedGap(
   return unseeded_scan_between || !(idle_sec >= 0.0 && idle_sec <= gap_sec);
 }
 
+// A rejected scan whose answer is close and fits well enough seeds the next
+// scan from that answer (enable_rejected_seed_update).
+inline void applyRejectedSeedUpdate(
+  const MeasurementGateParams & params, const MeasurementGateInput & input,
+  MeasurementGateDecision & gate)
+{
+  const bool rejected_seed_update_candidate =
+    params.enable_rejected_seed_update &&
+    gate.reject_measurement &&
+    static_cast<int>(input.consecutive_rejected_updates) >=
+    params.rejected_seed_update_min_rejections &&
+    input.fitness_score <= params.rejected_seed_update_max_fitness &&
+    input.correction_translation_m <= params.rejected_seed_update_max_correction_translation_m &&
+    input.correction_yaw_deg <= params.rejected_seed_update_max_correction_yaw_deg;
+  if (rejected_seed_update_candidate) {
+    gate.rejected_seed_update_applied = true;
+    gate.status_message += "_seeded";
+  }
+}
+
 inline MeasurementGateDecision evaluateMeasurementGate(
   const MeasurementGateParams & params,
   const MeasurementGateInput & input)
@@ -818,6 +856,20 @@ inline MeasurementGateDecision evaluateMeasurementGate(
     gate.status_level = kMeasurementGateWarn;
     gate.status_message = "registration_fitness_non_finite";
     gate.reject_measurement = true;
+    return gate;
+  }
+  if (
+    params.seed_confirmation_min_inlier_ratio > 0.0 &&
+    input.accepted_updates_since_pose_reset <
+    static_cast<std::size_t>(std::max(0, params.seed_confirmation_accepts)) &&
+    !(input.inlier_ratio >= params.seed_confirmation_min_inlier_ratio))
+  {
+    gate.status_level = kMeasurementGateWarn;
+    gate.status_message = "seed_confirmation_rejected";
+    gate.reject_measurement = true;
+    // With enable_rejected_seed_update the registration keeps pulling the
+    // unconfirmed pose in from scan to scan without publishing it.
+    applyRejectedSeedUpdate(params, input, gate);
     return gate;
   }
   gate.borderline_seed_gate_active =
@@ -911,18 +963,7 @@ inline MeasurementGateDecision evaluateMeasurementGate(
   }
   gate.reject_measurement = params.reject_above_score_threshold;
 
-  const bool rejected_seed_update_candidate =
-    params.enable_rejected_seed_update &&
-    gate.reject_measurement &&
-    static_cast<int>(input.consecutive_rejected_updates) >=
-    params.rejected_seed_update_min_rejections &&
-    input.fitness_score <= params.rejected_seed_update_max_fitness &&
-    input.correction_translation_m <= params.rejected_seed_update_max_correction_translation_m &&
-    input.correction_yaw_deg <= params.rejected_seed_update_max_correction_yaw_deg;
-  if (rejected_seed_update_candidate) {
-    gate.rejected_seed_update_applied = true;
-    gate.status_message += "_seeded";
-  }
+  applyRejectedSeedUpdate(params, input, gate);
   return gate;
 }
 

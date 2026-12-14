@@ -10,6 +10,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <string>
 
 #include <Eigen/Core>
@@ -75,9 +76,10 @@ Eigen::Matrix4f pitched(const Eigen::Matrix4f & m, double deg)
 Step scan(
   ll::ScanTracker & tracker, const ll::MeasurementGateParamConfig & config, double stamp_sec,
   const Eigen::Matrix4f & seed, const Eigen::Matrix4f & result, double fitness = 0.05,
-  bool odometry_seeded = true)
+  bool odometry_seeded = true, double inlier_ratio = std::numeric_limits<double>::quiet_NaN())
 {
   ll::AlignmentAttempt attempt;
+  attempt.inlier_ratio = inlier_ratio;
   attempt.target_ready = true;
   attempt.has_converged = true;
   attempt.fitness_score = fitness;
@@ -826,8 +828,38 @@ void test_tilt_guard_release_is_the_new_reference()
   }
 }
 
+
+// Seed confirmation: after a reset, scans that fit poorly are rejected until
+// seed_confirmation_accepts scans have been accepted; the count is the accepts
+// since the pose reset, and a new reset starts it over.
+void test_seed_confirmation_counts_accepts_since_the_reset()
+{
+  ll::MeasurementGateParamConfig config;
+  config.score_threshold = 2.0;
+  config.seed_confirmation_min_inlier_ratio = 0.9;
+  config.seed_confirmation_accepts = 3;
+  ll::ScanTracker tracker;
+  Track t;
+  tracker.reset(t.truth(), t.stamp);
+  for (int k = 0; k < 4; ++k) {
+    t.advance();
+    const auto step = scan(tracker, config, t.stamp, t.seed(), t.truth(), 0.05, true, 0.6);
+    assert(!step.accepted && step.status == "seed_confirmation_rejected");
+  }
+  for (int k = 0; k < 3; ++k) {
+    t.advance();
+    assert(scan(tracker, config, t.stamp, t.seed(), t.truth(), 0.05, true, 0.95).accepted);
+  }
+  t.advance();
+  assert(scan(tracker, config, t.stamp, t.seed(), t.truth(), 0.05, true, 0.6).accepted);
+  tracker.reset(t.truth(), t.stamp);
+  t.advance();
+  assert(!scan(tracker, config, t.stamp, t.seed(), t.truth(), 0.05, true, 0.6).accepted);
+}
+
 int main()
 {
+  test_seed_confirmation_counts_accepts_since_the_reset();
   test_tilt_guard_holds_the_odometry_vertical();
   test_tilt_guard_waits_for_the_track();
   test_tilt_guard_holds_through_an_odometry_seed_gap();

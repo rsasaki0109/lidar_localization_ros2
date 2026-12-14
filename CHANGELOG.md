@@ -20,6 +20,13 @@
   `health_pose_consistency_warn_yaw_deg` (10.0): a slide or a wrong lock that keeps a
   good fitness. Reporting only (never ERROR, not in the safety gate's default
   `stop_tasks`); the thresholds are site-specific.
+- New opt-in `seed_confirmation_min_inlier_ratio` (default 0, off) with
+  `seed_confirmation_accepts` (default 5): after an initial pose or a local
+  reacquisition, scans are accepted only with an `inlier_ratio` of at least that value
+  until that many have been accepted; others are rejected as
+  `seed_confirmation_rejected`. It keeps a wrong seed from locking onto a look-alike
+  place with a passing fitness. See docs/troubleshooting.md, "A Wrong Initial Pose Is
+  Tracked As If It Were Right".
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
   detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
