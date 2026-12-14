@@ -276,7 +276,11 @@ limits, seeds the next scan instead (`seed_confirmation_rejected_seeded`), so ND
 still pull a seed in over several scans without publishing the pose on the way.
 It does not release: a seed that never fits stays unconfirmed, and the rejections drive
 the usual recovery (`reinitialization_request`, local reacquisition when enabled).
-Check the `inlier_ratio` your right seeds reach before choosing the value: where the map
+On Koide `outdoor_hard_02b` and `outdoor_kidnap_b` with an odometry seed, 0.9 cut the
+wrong seeds (2-10 m or 90-180 deg off) that were published more than 1 m off from 23 of
+63 to 1 of 63 and kept 35 of 36 right ones, accepted on the same scan as before
+(experiments/seed_confirmation_koide). Check the `inlier_ratio` your right seeds reach
+before choosing the value: where the map
 misses much of what the sensor sees, a right seed can stay below it and is then refused.
 
 ## Symptom: Good Alignments Rejected Where the Map Misses Structure
