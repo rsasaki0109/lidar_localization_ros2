@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
+  now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
+  the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
   detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
