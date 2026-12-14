@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- G2 C++ BBS search (`bbs_cpp`): a FIFO queue per hit count replaces the binary heap
+  (same pop order), and the new `bbs_num_threads` (launch `g2_bbs_num_threads`, default
+  1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The
+  candidates are identical at any thread count: the golden fixtures pass at 1 and 4
+  threads, and so do four Istanbul scans. A query on the Istanbul grid (4 vCPUs) went
+  from 18-50 s to 5.4-13.2 s with 4 threads.
+  `tools/benchmark/istanbul_dropout_replay.py --g2-set KEY=VALUE` sets G2 parameters.
 - GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
   rejects no longer reaches the smoother, and one the smoother refuses is a rejected
   scan (not published, prediction advanced, counted toward the reinitialization

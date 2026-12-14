@@ -107,6 +107,20 @@ node parameters without the `g2_` prefix). Their defaults keep the behavior abov
 [On Boreas](#on-the-boreas-fixture-map-wide-queries) they bring a query from 19 s to
 2 s.
 
+**`bbs_num_threads`** (default 1; launch argument `g2_bbs_num_threads`) threads the C++
+BBS search (`use_cpp_backend`). Any count returns the same candidates: the search pops
+nodes in the same order and only gathers their hits in parallel. On a large grid the
+search, not the scoring, is most of the query. On the Istanbul grid (5750 x 9750 cells at
+0.2 m, 4 vCPUs), the time per query over four scans was:
+
+| | Search | Whole query, with scoring |
+|---|---|---|
+| Before | 17-49 s | 18-50 s |
+| 1 thread | 15-46 s (the queue alone) | 16-47 s |
+| 4 threads | 4.4-12.0 s | 5.4-13.2 s |
+
+The threads run at the search thread's nice value (`search_nice`).
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0
