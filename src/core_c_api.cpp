@@ -381,6 +381,9 @@ lidarloc_tracking lidarloc_default_tracking(void)
   t.seed_correction_guard_odometry_jump_release_window_sec =
     g.seed_correction_guard_odometry_jump_release_window_sec;
   t.seed_correction_guard_tilt_deg = g.seed_correction_guard_tilt_deg;
+  t.seed_confirmation_min_inlier_ratio = g.seed_confirmation_min_inlier_ratio;
+  t.seed_confirmation_accepts = g.seed_confirmation_accepts;
+  t.enable_rejected_seed_update = g.enable_rejected_seed_update ? 1 : 0;
   return t;
 }
 
@@ -422,6 +425,9 @@ int lidarloc_set_tracking(lidarloc_core * core, const lidarloc_tracking * tracki
   core->gate.seed_correction_guard_odometry_jump_release_window_sec =
     t.seed_correction_guard_odometry_jump_release_window_sec;
   core->gate.seed_correction_guard_tilt_deg = t.seed_correction_guard_tilt_deg;
+  core->gate.seed_confirmation_min_inlier_ratio = t.seed_confirmation_min_inlier_ratio;
+  core->gate.seed_confirmation_accepts = t.seed_confirmation_accepts;
+  core->gate.enable_rejected_seed_update = t.enable_rejected_seed_update != 0;
   core->retry = lidar_localization::RecoveryRetryFromLastPoseParams{};
   core->retry.enable = t.enable_recovery_retry_from_last_pose != 0;
   core->retry.min_rejections = t.recovery_retry_from_last_pose_min_rejections;

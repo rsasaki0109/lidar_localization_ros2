@@ -209,6 +209,17 @@ typedef struct lidarloc_tracking
    * where it was then is rejected ("seed_correction_tilt_guard_rejected").
    * 0 = off. */
   double seed_correction_guard_tilt_deg;
+  /* The seed confirmation (the node's seed_confirmation_* parameters;
+   * measurement_gate_policy.hpp): with seed_confirmation_min_inlier_ratio > 0,
+   * until seed_confirmation_accepts scans have been accepted since
+   * lidarloc_set_initial_pose, a scan whose inlier ratio is lower is rejected
+   * ("seed_confirmation_rejected"). 0 = off. */
+  double seed_confirmation_min_inlier_ratio;
+  int seed_confirmation_accepts;
+  /* The node's enable_rejected_seed_update, with its default limits: a rejected
+   * scan whose answer is close seeds the prediction (used without a caller's
+   * seed). 0 = off. */
+  int enable_rejected_seed_update;
 } lidarloc_tracking;
 
 typedef struct lidarloc_update
