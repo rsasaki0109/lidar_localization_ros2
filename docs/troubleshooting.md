@@ -232,6 +232,7 @@ These keys are diagnostics only — they never change acceptance behavior.
 | `fitness_score_over_threshold_rejected` | match quality too poor | fix initial pose, map alignment, or sensor frame |
 | `seed_correction_window_guard_rejected` | the corrections accepted within `seed_correction_window_guard_sec`, plus this scan's, would move the pose more than `seed_correction_window_guard_translation_m` from the odometry (opt-in) | expected while degraded scans pull the track along a weak axis; persistent streaks mean the odometry itself drifted |
 | `seed_correction_guard_release_disagreed` | the guards' rejection streak reached `seed_correction_guard_release_rejections`, but this scan's correction disagrees with the last `seed_correction_guard_release_agreement_scans` rejected ones (all of them, or `_min_scans` of them; opt-in). It is reported before the fitness gate, so it can hide a fitness over the threshold | expected while NDT flickers onto an alias during a long streak; persistent streaks mean the odometry itself drifted or the answers never settle |
+| `seed_confirmation_rejected` | after an initial pose (or a local reacquisition), this scan's `inlier_ratio` is below `seed_confirmation_min_inlier_ratio` and fewer than `seed_confirmation_accepts` scans have been accepted since (opt-in) | a streak means the seed does not fit where it was put: send a better `/initialpose` or let global localization reinitialize |
 | `seed_correction_guard_rejected` | result jumped more than `seed_correction_guard_translation_m` / `_yaw_deg` from the seed (opt-in guard) | expected while an aliased match is suppressed; persistent streaks mean the seed itself drifted |
 | `seed_correction_tilt_guard_rejected` | with an odometry seed, the result would tilt `map -> odom` more than `seed_correction_guard_tilt_deg` from where it was once the guards first warmed up (0 = off; quickstart sets 5 with odometry prediction) | expected now and then while the sensor turns fast (smeared scans); a long streak means the odometry's own vertical changed (it gives way at the guards' release), or the odometry has no real roll and pitch (a planar wheel odometry: set it to 0) |
 | `seed_correction_guard_agreement_released` | accepted although the seed correction guard would reject it: the last `seed_correction_guard_agreement_release_scans` rejected corrections agreed with it and it takes the pose back to the odometry (quickstart: 4 with odometry prediction) | expected now and then after accepted scans slid the pose; frequent releases on a static robot mean the odometry and the map disagree |
@@ -260,6 +261,27 @@ ros2 topic echo /alignment_status
 ```
 
 To analyze diagnostics later, record them with `ros2 bag record /alignment_status`.
+
+## Symptom: A Wrong Initial Pose Is Tracked As If It Were Right
+
+From an initial pose a few metres off, NDT can settle on a nearby place that looks
+alike and score under `score_threshold`; the status then reads `ok` while the pose is
+wrong. Such a lock fits worse than a right one: fewer scan points lie near the map.
+`seed_confirmation_min_inlier_ratio` (default 0, off) asks the first
+`seed_confirmation_accepts` (default 5) accepted scans after each pose reset to have
+an `inlier_ratio` of at least that value; a scan below it is rejected
+(`seed_confirmation_rejected`) and the pose stays at the seed, moved by the prediction.
+With `enable_rejected_seed_update` the rejected answer, when it passes that feature's
+limits, seeds the next scan instead (`seed_confirmation_rejected_seeded`), so NDT can
+still pull a seed in over several scans without publishing the pose on the way.
+It does not release: a seed that never fits stays unconfirmed, and the rejections drive
+the usual recovery (`reinitialization_request`, local reacquisition when enabled).
+On Koide `outdoor_hard_02b` and `outdoor_kidnap_b` with an odometry seed, 0.9 cut the
+wrong seeds (2-10 m or 90-180 deg off) that were published more than 1 m off from 23 of
+63 to 1 of 63 and kept 35 of 36 right ones, accepted on the same scan as before
+(experiments/seed_confirmation_koide). Check the `inlier_ratio` your right seeds reach
+before choosing the value: where the map
+misses much of what the sensor sees, a right seed can stay below it and is then refused.
 
 ## Symptom: Good Alignments Rejected Where the Map Misses Structure
 

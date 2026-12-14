@@ -431,6 +431,10 @@ void PCLLocalization::initializeParameters()
     "seed_correction_guard_trusted_start_position_std_m",
     measurement_gate_config_.seed_correction_guard_trusted_start_position_std_m);
   get_parameter(
+    "seed_confirmation_min_inlier_ratio",
+    measurement_gate_config_.seed_confirmation_min_inlier_ratio);
+  get_parameter("seed_confirmation_accepts", measurement_gate_config_.seed_confirmation_accepts);
+  get_parameter(
     "enable_seed_correction_window_guard",
     measurement_gate_config_.enable_seed_correction_window_guard);
   get_parameter(
@@ -789,6 +793,10 @@ void PCLLocalization::initializeParameters()
     measurement_gate_config_.seed_correction_guard_warmup_accepts,
     measurement_gate_config_.seed_correction_guard_exact_start_translation_m,
     measurement_gate_config_.seed_correction_guard_trusted_start_position_std_m);
+  RCLCPP_INFO(
+    get_logger(), "seed_confirmation: min_inlier_ratio=%lf accepts=%d",
+    measurement_gate_config_.seed_confirmation_min_inlier_ratio,
+    measurement_gate_config_.seed_confirmation_accepts);
   RCLCPP_INFO(
     get_logger(), "seed_correction_window_guard: enabled=%d window_sec=%lf translation_m=%lf",
     measurement_gate_config_.enable_seed_correction_window_guard,

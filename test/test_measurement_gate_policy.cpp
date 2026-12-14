@@ -821,8 +821,62 @@ void test_seed_correction_tilt_guard()
   assert(gate.status_message == "ok");
 }
 
+void test_seed_confirmation_needs_inliers_until_enough_accepts()
+{
+  auto params = default_params();
+  auto input = default_input();
+  input.inlier_ratio = 0.5;
+  input.accepted_updates_since_pose_reset = 0;
+  // Off by default: a good fitness passes whatever the inlier ratio.
+  assert(!ll::evaluateMeasurementGate(params, input).reject_measurement);
+
+  params.seed_confirmation_min_inlier_ratio = 0.9;
+  params.seed_confirmation_accepts = 3;
+  auto gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.reject_measurement);
+  assert(gate.status_level == ll::kMeasurementGateWarn);
+  assert(gate.status_message == "seed_confirmation_rejected");
+
+  // A missing inlier ratio does not confirm a seed.
+  input.inlier_ratio = std::numeric_limits<double>::quiet_NaN();
+  assert(ll::evaluateMeasurementGate(params, input).reject_measurement);
+
+  input.inlier_ratio = 0.9;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(!gate.reject_measurement);
+  assert(gate.status_message == "ok");
+
+  // The fitness gate still applies to a scan that fits.
+  input.fitness_score = 11.0;
+  assert(ll::evaluateMeasurementGate(params, input).status_message ==
+    "fitness_score_over_threshold_rejected");
+  input.fitness_score = 1.0;
+
+  // Once confirmed, the inlier ratio no longer gates.
+  input.inlier_ratio = 0.5;
+  input.accepted_updates_since_pose_reset = 2;
+  assert(ll::evaluateMeasurementGate(params, input).reject_measurement);
+  input.accepted_updates_since_pose_reset = 3;
+  assert(!ll::evaluateMeasurementGate(params, input).reject_measurement);
+
+  // Not a guard: no release after many rejections.
+  input.accepted_updates_since_pose_reset = 0;
+  input.consecutive_rejected_updates = 1000;
+  assert(ll::evaluateMeasurementGate(params, input).reject_measurement);
+
+  // With enable_rejected_seed_update a close answer seeds the next scan.
+  params.enable_rejected_seed_update = true;
+  input.correction_translation_m = 0.8;
+  gate = ll::evaluateMeasurementGate(params, input);
+  assert(gate.reject_measurement && gate.rejected_seed_update_applied);
+  assert(gate.status_message == "seed_confirmation_rejected_seeded");
+  input.correction_translation_m = 3.0;
+  assert(!ll::evaluateMeasurementGate(params, input).rejected_seed_update_applied);
+}
+
 int main()
 {
+  test_seed_confirmation_needs_inliers_until_enough_accepts();
   test_seed_correction_tilt_guard();
   test_seed_guard_warmup_counts_only_settled_accepts();
   test_seed_guard_exact_start_completes_warmup();

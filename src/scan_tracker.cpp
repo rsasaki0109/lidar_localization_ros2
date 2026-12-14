@@ -254,6 +254,8 @@ MeasurementGateDecision ScanTracker::gateDecision(
     }
   }
   input.map_odom_tilt_deg = mapOdomTiltDeg(attempt, gate_config);
+  input.inlier_ratio = attempt.inlier_ratio;
+  input.accepted_updates_since_pose_reset = prediction.accepted_updates_since_reset;
   return evaluateMeasurementGate(makeMeasurementGateParams(gate_config), input);
 }
 
