@@ -260,22 +260,36 @@ inline MapToOdomEdges composeMapToOdomEdges(
 // from which NDT may never converge. A jump of odom -> base_link by more than
 // min_jump_m that max_speed_mps cannot explain between two samples is taken for
 // such a restart. min_jump_m <= 0 disables the check.
+//
+// A restart whose new origin is close to the old position escapes that check (a
+// small jump over the restart time). It is caught by where the odometry comes
+// back: after a gap of more than restart_min_gap_s, the sample is within
+// restart_origin_radius_m and restart_origin_yaw_rad of the identity, and it
+// differs from the previous sample by more than restart_min_jump_m or
+// restart_min_jump_yaw_rad. restart_min_gap_s <= 0 disables this trigger.
 struct OdomDiscontinuityParams
 {
   double min_jump_m{0.0};
   double max_speed_mps{3.0};
+  double restart_min_gap_s{0.0};
+  double restart_origin_radius_m{2.0};
+  double restart_origin_yaw_rad{45.0 * M_PI / 180.0};
+  double restart_min_jump_m{1.0};
+  double restart_min_jump_yaw_rad{20.0 * M_PI / 180.0};
 };
 
 struct OdomContinuitySample
 {
   double stamp_sec{0.0};
   Eigen::Vector3d position{Eigen::Vector3d::Zero()};
+  double yaw{0.0};
 };
 
 enum class OdomContinuityVerdict
 {
   kContinuous,     // the sample is newer and explainable: it becomes the reference
   kDiscontinuity,  // the sample is newer and jumped: drop the anchor, it becomes the reference
+  kRestartNearOrigin,  // came back near the identity after a gap: same action as kDiscontinuity
   kNotNewer        // the sample is not newer than the reference: ignore it
 };
 
@@ -291,13 +305,26 @@ inline OdomContinuityVerdict checkOdomContinuity(
   if (!(dt > 0.0)) {
     return OdomContinuityVerdict::kNotNewer;
   }
-  if (!(params.min_jump_m > 0.0) || !std::isfinite(params.min_jump_m)) {
-    return OdomContinuityVerdict::kContinuous;
-  }
   const double jump = (sample.position - reference->position).norm();
-  const double max_speed = std::max(0.0, params.max_speed_mps);
-  if (jump > params.min_jump_m && jump > max_speed * dt) {
-    return OdomContinuityVerdict::kDiscontinuity;
+  if (params.min_jump_m > 0.0 && std::isfinite(params.min_jump_m)) {
+    const double max_speed = std::max(0.0, params.max_speed_mps);
+    if (jump > params.min_jump_m && jump > max_speed * dt) {
+      return OdomContinuityVerdict::kDiscontinuity;
+    }
+  }
+  if (params.restart_min_gap_s > 0.0 && dt > params.restart_min_gap_s) {
+    const double yaw_jump =
+      std::abs(std::remainder(sample.yaw - reference->yaw, 2.0 * M_PI));
+    const bool near_identity =
+      sample.position.head<2>().norm() < params.restart_origin_radius_m &&
+      std::abs(std::remainder(sample.yaw, 2.0 * M_PI)) < params.restart_origin_yaw_rad;
+    const double planar_jump = (sample.position - reference->position).head<2>().norm();
+    if (
+      near_identity &&
+      (planar_jump > params.restart_min_jump_m || yaw_jump > params.restart_min_jump_yaw_rad))
+    {
+      return OdomContinuityVerdict::kRestartNearOrigin;
+    }
   }
   return OdomContinuityVerdict::kContinuous;
 }

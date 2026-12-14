@@ -52,6 +52,7 @@ second it reports these tasks, named `<node name>: <task>`:
 | `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
 | `time` | | out-of-order or duplicate scans were dropped (10 s) | the ROS clock or the scan stamps jumped back (10 s): a restarted or looped bag, a rebooted sensor |
 | `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec` (and, once lost, until a scan matches a newly set pose); alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
+| `pose consistency` (opt-in, with `health_pose_consistency_window_sec` > 0) | `off`, or the corrections cancel | the accepted scans' corrections (registered pose minus its seed, map frame) of the last window add up to more than `health_pose_consistency_warn_m` or `health_pose_consistency_warn_yaw_deg`: a slide along a corridor, or a lock onto the wrong place | never: it only reports |
 
 Each task carries its numbers (rates, ages, counts, processing mean/max) as
 key/values. The node logs one line per level change of a task
@@ -107,6 +108,38 @@ consumer such as the safety gate must not read as healthy.
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
+| `health_pose_consistency_window_sec` | 0.0 | the window the `pose consistency` task sums corrections over; 0 = off |
+| `health_pose_consistency_warn_m` | 1.0 | net translation of the corrections in the window that is a WARN; 0 = no translation check |
+| `health_pose_consistency_warn_yaw_deg` | 10.0 | net yaw of the corrections in the window that is a WARN; 0 = no yaw check |
+
+The `pose consistency` task (#411) answers a question the other tasks cannot: whether
+the pose agrees with the prediction it was seeded from. A healthy localizer makes small
+corrections that cancel; a slide along a corridor or a lock onto the wrong place keeps
+correcting the same way, while the fitness stays good and `localization` stays OK. It
+compares against the seed, so it means something only with a prediction that holds
+over the window (odometry, twist or the odometry TF); with the constant-velocity model
+alone it reports the model's error. A new `/initialpose` clears the window.
+
+A WARN means the odometry and the map disagree, not that the pose is wrong: when the
+localizer absorbs an odometry fault the pose stays right and the task still warns.
+It cannot see drift slower than about `warn_m` / `window_sec` (0.1 m/s at 1.0 m and
+10 s), and it sees nothing while the seed guards reject the corrections, so a
+fault they reject shows up only once scans are accepted again. Measured on Koide with
+RKO-LIO odometry and a 10 s window (one run per case):
+
+| case | result |
+|---|---|
+| healthy `outdoor_hard_02b`, largest net over the whole run | 0.81 m, 10.4 deg |
+| 1-2 m odometry steps at 60 s | WARN after 1.5-2.5 s |
+| 1-2 m ramps over 10 s | WARN after 8-12 s |
+| steps or ramps of 0.5 m or less, 1 m over 30 s | not seen |
+| `outdoor_kidnap_b`, 5 wrong-place episodes (26-134 m off) | all 5 within 0-1 s, often before `localization` |
+
+The thresholds are site-specific: take them from a healthy run of your own (the
+largest net correction over the whole run, not only its start). Handheld data turns
+more than a wheeled robot; the 10 deg default covers it, a robot can use less.
+It is not in the safety gate's default `stop_tasks` and never reaches ERROR, so it
+stops nothing; added to `stop_tasks`, its WARN slows the robot by `warn_speed_scale`.
 
 The watchdog only reports: it never changes what the localizer accepts.
 `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read it and

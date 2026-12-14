@@ -10,6 +10,45 @@
   20.1 s, instead of 81 s and 80 s; tracking without a kidnap is unchanged (0.368 m
   against 0.366 m RMSE). The Istanbul presets now say to set
   `reject_above_score_threshold: true` with the safety gate.
+- docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
+  now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
+  the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).
+- New opt-in `pose consistency` task in the runtime health watchdog (#411):
+  `health_pose_consistency_window_sec` (default 0, off) sums the accepted scans'
+  corrections (registered pose minus its seed, in the map frame) over that window and
+  reports WARN when they add up to more than `health_pose_consistency_warn_m` (1.0) or
+  `health_pose_consistency_warn_yaw_deg` (10.0): a slide or a wrong lock that keeps a
+  good fitness. Reporting only (never ERROR, not in the safety gate's default
+  `stop_tasks`); the thresholds are site-specific.
+- experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
+  whether NDT can correct a seed along the direction remapping drops, and score
+  detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
+  states the NDT resolution of the 39 % / 66 % trigger rates (66 % is at 1.0 m; 32 % at
+  0.5 m).
+- docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
+  that pin the dropped direction (on Koide 39 % of `indoor_hard_01`'s scans and 66 % of
+  `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it raised
+  `outdoor_hard_01a`'s RMSE about threefold: turn it on only with an odometry whose
+  scale you trust.
+- New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
+  `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
+  `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
+  `odom_discontinuity_min_jump_m`, with the same action. It fires when `odom -> base_link`
+  comes back near the identity after a gap and far from its last sample, which catches a
+  restart whose new origin is close to the old one. It judges only the newest
+  `odom -> base_link` sample. Unit-tested (`checkOdomContinuity`); in node replays of
+  private recordings it detected 11 of 12 such restarts (the miss with a 10 deg yaw
+  tolerance, now 45) and never fired on 380 s indoor and 80 min outdoor without restarts.
+  See docs/troubleshooting.md, "The pose stays wrong after the odometry front end
+  restarted".
+- `/alignment_status` adds `correction_along_m`, `correction_across_m` and
+  `correction_yaw_signed_deg` (#411): the registration's correction from the seed, signed
+  and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
+  keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
+  corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
+- `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
+  probability of the registration (its score divided by the number of source points),
+  NaN for the other backends.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

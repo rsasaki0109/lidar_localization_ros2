@@ -69,6 +69,16 @@ void test_correction_metrics_use_init_to_final_delta()
   const auto metrics = ll::computeAlignmentCorrectionMetrics(init_guess, final_pose);
   assert(std::abs(metrics.translation_m - 0.5) < 1.0e-5);
   assert(std::abs(metrics.yaw_deg - 20.0) < 1.0e-4);
+  // The signed components are in the seed's frame, not the map's.
+  assert(std::abs(metrics.along_m - 0.3) < 1.0e-5);
+  assert(std::abs(metrics.across_m - 0.4) < 1.0e-5);
+  assert(std::abs(metrics.yaw_signed_deg + 20.0) < 1.0e-4);
+
+  const auto back = ll::computeAlignmentCorrectionMetrics(
+    init_guess, init_guess * make_pose(-0.5f, -0.1f, static_cast<float>(kPi / 18.0)));
+  assert(std::abs(back.along_m + 0.5) < 1.0e-5);
+  assert(std::abs(back.across_m + 0.1) < 1.0e-5);
+  assert(std::abs(back.yaw_signed_deg - 10.0) < 1.0e-4);
 }
 
 int main()

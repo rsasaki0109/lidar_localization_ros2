@@ -175,6 +175,7 @@ _WATCHDOG_TASKS = frozenset(
         "processing",
         "time",
         "localization",
+        "pose consistency",
     }
 )
 

@@ -106,3 +106,74 @@ only `min_inlier_ratio` tells them apart (see the troubleshooting guide's inlier
 Remapping stays opt-in: it trusts the seed along the directions it drops, which is right
 for an odometry seed and wrong for a coarse guess, and one sequence is not enough to
 change a default.
+
+## Per scan: does the scan pin the direction remapping drops? (#412)
+
+Question: remapping drops the correction along the Hessian's weakest direction when
+`weak_ratio` is under 0.05 and that direction is mostly horizontal. Does NDT really fail
+to correct a seed along that direction on the scans where it fires?
+
+Data: `indoor_hard_01` as above, and `outdoor_hard_01a` with `map_outdoor_hard.ply` and
+`traj_lidar_outdoor_hard_01.txt` (extracted with `--topic` set to that bag's point cloud
+topic; 2887 clouds).
+
+### Tools
+
+- `probe.c` takes every 5th cloud on its own and runs `lidarloc_align` (stateless,
+  remapping off) from the ground truth, which gives `weak_ratio` and the weakest
+  eigenvector there, then from the truth moved 0.3 m along that eigenvector's horizontal
+  part, and 0.3 m across it as a control. It also takes the score Hessian's xy block,
+  its eigenvalue ratio and its weak axis, and seeds 0.3 m along that axis too. It writes
+  per cloud how much of each offset NDT left.
+- `probe_an.py` counts a cloud as weak along a direction when NDT left more than 0.1 m
+  of the 0.3 m offset, and scores three detectors against that: the trigger, the xy
+  block's ratio, and the 6x6 ratio with rotation expressed as arc length at the cloud's
+  RMS range (`S H S`, `S = diag(1, 1, 1, 1/L, 1/L, 1/L)`).
+
+```bash
+gcc -O2 -o probe probe.c ...   # as replay.c
+./probe in/map.bin in/scans.bin in/gt.bin probe_in.csv
+NDT_RES=1.0 ./probe out/map.bin out/scans.bin out/gt.bin probe_out.csv
+python probe_an.py probe_in.csv probe_out.csv
+```
+
+### Results
+
+| | `indoor_hard_01` (NDT 0.5 m) | `outdoor_hard_01a` (NDT 1.0 m) |
+|---|---|---|
+| clouds probed | 476 | 493 |
+| median RMS range of a cloud | 2.7 m | 15.1 m |
+| weak along the trigger's direction (base rate) | 21 % | 30 % |
+| the trigger fires on | 39 % | 66 % |
+| of those, weak (precision) | 26 % | 13 % |
+| of the weak, fired on (recall) | 46 % | 28 % |
+| xy block ratio < 0.2: flags / precision / recall | 17 % / 65 % / 41 % | 2 % / 89 % / 6 % |
+| length-normalised < 0.1: flags / precision / recall | 2 % / 36 % / 4 % | 1 % / 100 % / 3 % |
+
+On most clouds where the trigger fires, NDT corrected the offset along the direction it
+would drop (74 % indoors, 87 % outdoors). Outdoors the probe ran at the resolution the
+outdoor tracking below uses; at 0.5 m the trigger fires on 32 % of the outdoor clouds
+(precision 15 %, recall 14 %). `weak_ratio` divides eigenvalues of
+translation (m) and rotation (rad), and far points make the rotation ones large, so the
+ratio is small on clouds that pin every horizontal direction. Neither alternative is a
+better trigger: the xy block's ratio is precise but misses most weak clouds outdoors,
+and the length-normalised ratio flags almost nothing.
+
+What a misfire costs depends on the seed. With an exact odometry it drops a correction
+the seed did not need. With an odometry that reads long it keeps the error along the
+dropped direction. Tracking `outdoor_hard_01a` with `replay.c` (`NDT_RES=1.0`, inlier
+gate 0.2 m / 0.6), position RMSE, m:
+
+| odometry | remapping off | on (`weak_ratio` 0.05) |
+|---|---|---|
+| 5 % long (`SCALE` 1.05) | 2.93 | 8.69 |
+| 10 % long (`SCALE` 1.10) | 5.87 | 17.21 |
+
+```bash
+NDT_RES=1.0 INLIER_DISTANCE_M=0.2 MIN_INLIER_RATIO=0.6 \
+  ./replay out/map.bin out/scans.bin out/gt.bin 1 0 1.05
+```
+
+Limits: one offset size (0.3 m) and one threshold for "weak" (0.1 m), every 5th cloud,
+one NDT resolution per sequence, and two sequences. A cloud the probe calls weak at 0.3 m
+may still be corrected from a smaller offset, and the reverse.
