@@ -15,6 +15,9 @@ void PCLLocalization::declareHealthParameters()
   declare_parameter("health_localization_error_sec", 5.0);
   declare_parameter("health_alignment_error_sec", 1.0);
   declare_parameter("health_max_scan_latency_sec", 1.0);
+  declare_parameter("health_pose_consistency_window_sec", 0.0);
+  declare_parameter("health_pose_consistency_warn_m", 1.0);
+  declare_parameter("health_pose_consistency_warn_yaw_deg", 10.0);
   declare_parameter("scan_stamp_rewind_reset_sec", 1.0);
 }
 
@@ -31,6 +34,11 @@ void PCLLocalization::loadHealthParameters()
   get_parameter("health_localization_error_sec", health_params_.localization_error_sec);
   get_parameter("health_alignment_error_sec", health_params_.alignment_error_sec);
   get_parameter("health_max_scan_latency_sec", health_params_.max_scan_latency_sec);
+  get_parameter(
+    "health_pose_consistency_window_sec", health_params_.pose_consistency_window_sec);
+  get_parameter("health_pose_consistency_warn_m", health_params_.pose_consistency_warn_m);
+  get_parameter(
+    "health_pose_consistency_warn_yaw_deg", health_params_.pose_consistency_warn_yaw_deg);
   get_parameter("scan_stamp_rewind_reset_sec", scan_stamp_rewind_reset_sec_);
   health_params_.scan_period_sec = scan_period_;
 
@@ -52,6 +60,9 @@ void PCLLocalization::loadHealthParameters()
   non_negative(health_params_.localization_error_sec);
   non_negative(health_params_.alignment_error_sec);
   non_negative(health_params_.max_scan_latency_sec);
+  non_negative(health_params_.pose_consistency_window_sec);
+  non_negative(health_params_.pose_consistency_warn_m);
+  non_negative(health_params_.pose_consistency_warn_yaw_deg);
   if (!std::isfinite(health_diagnostics_period_sec_) || health_diagnostics_period_sec_ < 0.0) {
     health_diagnostics_period_sec_ = 0.0;
   }
@@ -85,6 +96,10 @@ void PCLLocalization::loadHealthParameters()
     health_params_.odom_timeout_sec, health_params_.processing_stuck_sec,
     health_params_.localization_warn_sec, health_params_.localization_error_sec,
     health_params_.alignment_error_sec, health_params_.max_scan_latency_sec);
+  RCLCPP_INFO(
+    get_logger(), "health pose consistency: window %.2f s (0 = off), warn %.2f m / %.2f deg",
+    health_params_.pose_consistency_window_sec, health_params_.pose_consistency_warn_m,
+    health_params_.pose_consistency_warn_yaw_deg);
   RCLCPP_INFO(get_logger(), "scan_stamp_rewind_reset_sec: %lf", scan_stamp_rewind_reset_sec_);
 }
 

@@ -38,6 +38,9 @@ HEALTH_TASK_HINTS = {
         "The place no longer matches the map there; docs: perception.md (Where the "
         "map no longer matches)."
     ),
+    "pose consistency": (
+        "Compare the scan with the map in RViz; if the pose slid, set it again."
+    ),
 }
 
 

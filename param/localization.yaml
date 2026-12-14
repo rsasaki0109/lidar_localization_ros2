@@ -86,6 +86,12 @@
       # this long turn localization ERROR; shorter is a WARN. 0 = at once.
       health_alignment_error_sec: 1.0
       health_max_scan_latency_sec: 1.0
+      # Pose consistency (reporting only, WARN at most): the accepted scans' corrections
+      # summed over this window; a sustained one-way sum is a slide or a wrong lock.
+      # Thresholds are site-specific. 0 = off.
+      health_pose_consistency_window_sec: 0.0
+      health_pose_consistency_warn_m: 1.0
+      health_pose_consistency_warn_yaw_deg: 10.0
       # Drop scans stamped up to this far before the last one (duplicates, reordering);
       # a larger step back is a restarted clock and is processed but reported.
       scan_stamp_rewind_reset_sec: 1.0

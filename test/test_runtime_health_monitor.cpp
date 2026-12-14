@@ -487,6 +487,83 @@ void test_start_clears_counters_but_keeps_configuration()
   assert(value(find(reports, "imu input"), "expected") == "true");
 }
 
+// Tracking at 10 Hz where every accepted scan carries the given correction.
+void feedCorrections(
+  ll::RuntimeHealthMonitor & monitor, double from, double to, double dx, double dy,
+  double dyaw, bool alternate = false)
+{
+  int k = 0;
+  for (double t = from; t < to; t += 0.1, ++k) {
+    const double sign = alternate && (k % 2) ? -1.0 : 1.0;
+    monitor.noteCloudReceived(t, 0.05);
+    monitor.noteScanProcessingStarted(t);
+    monitor.noteScanProcessingFinished(t + 0.03);
+    monitor.noteScanAccepted(t + 0.03, sign * dx, sign * dy, sign * dyaw);
+    monitor.noteAlignmentStatus(t + 0.03, 0, "ok");
+  }
+}
+
+void test_pose_consistency_is_off_by_default()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedCorrections(monitor, 0.0, 5.0, 0.1, 0.0, 0.0);
+  const auto report = find(monitor.evaluate(5.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kOk);
+  assert(contains(report.message, "off"));
+}
+
+void test_pose_consistency_warns_on_a_one_way_slide_only()
+{
+  ll::RuntimeHealthParams params;
+  params.pose_consistency_window_sec = 5.0;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, {}, params);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  // Noise that cancels: 0.2 m corrections back and forth.
+  feedCorrections(monitor, 0.0, 10.0, 0.2, 0.0, 0.0, true);
+  auto report = find(monitor.evaluate(10.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kOk);
+  // A slide along y: 5 cm per scan for 3 s adds up to 1.5 m.
+  feedCorrections(monitor, 10.0, 13.0, 0.0, 0.05, 0.0);
+  report = find(monitor.evaluate(13.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kWarn);
+  assert(contains(report.message, "sliding"));
+  assert(value(report, "net_correction_y_m").substr(0, 3) == "1.5");
+  // Reporting only: never an ERROR, so the safety gate's stop is unchanged.
+  assert(ll::RuntimeHealthMonitor::windowFreeErrors(monitor.evaluate(13.0)).empty());
+  // Once the slide has left the window, OK again.
+  feedCorrections(monitor, 13.0, 19.0, 0.0, 0.0, 0.0);
+  report = find(monitor.evaluate(19.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kOk);
+}
+
+void test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose()
+{
+  ll::RuntimeHealthParams params;
+  params.pose_consistency_window_sec = 5.0;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, {}, params);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  // 0.01 rad per scan for 1 s: 5.7 deg, under the 10 deg default.
+  feedCorrections(monitor, 0.0, 1.0, 0.0, 0.0, 0.01);
+  auto report = find(monitor.evaluate(1.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kOk);
+  // 0.01 rad per scan for 1 s more: 11.5 deg.
+  feedCorrections(monitor, 1.0, 2.0, 0.0, 0.0, 0.01);
+  report = find(monitor.evaluate(2.0), "pose consistency");
+  assert(report.level == ll::HealthLevel::kWarn);
+  // A pose set on purpose is not drift.
+  monitor.noteInitialPose(2.05);
+  report = find(monitor.evaluate(2.1), "pose consistency");
+  assert(report.level == ll::HealthLevel::kOk);
+  assert(value(report, "corrections_in_window") == "0");
+}
+
 }  // namespace
 
 // Scans that arrive but never match, as after a kidnap or a wrong reset.
@@ -567,5 +644,8 @@ int main()
   test_window_free_errors_leave_out_odom_tf();
   test_a_pose_set_while_lost_holds_the_error_until_a_scan_matches();
   test_a_pose_set_while_tracking_restarts_the_clock();
+  test_pose_consistency_is_off_by_default();
+  test_pose_consistency_warns_on_a_one_way_slide_only();
+  test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose();
   return 0;
 }

@@ -396,6 +396,7 @@ HEALTH_ADVICE = {
     "odom tf": "Check that the odometry publishes odom -> base on /tf.",
     "processing": "Check CPU load; a stuck callback needs a restart of the localizer.",
     "time": "If the pose looks wrong in RViz, set it again.",
+    "pose consistency": "Compare the scan with the map in RViz; if the pose slid, set it again.",
 }
 _HEALTH_LEVEL_SEVERITY = {1: SEVERITY_WARNING, 2: SEVERITY_ERROR, 3: SEVERITY_ERROR}
 
