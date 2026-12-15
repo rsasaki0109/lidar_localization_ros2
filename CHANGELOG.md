@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+- `lidar_localization_core` is installed and exported by the ROS 2 package as well:
+  `find_package(lidar_localization_ros2)` and link
+  `lidar_localization_ros2::lidar_localization_core` (headers under
+  `include/lidar_localization`). The C API's `lidarloc_config` gains
+  `local_map_async_rebuild` (default 0, as the node's parameter): with the local map
+  crop, the next crop is built in the background instead of inside the alignment that
+  needs it. On the Istanbul map (18.7 M points) a synchronous rebuild cost two scans
+  every 10 m of driving.
+- experiments/easynav_localizer: an EasyNav localizer plugin on the core
+  (`easynav_lidar_localization/LidarLocalizer`), with replay tools for the Istanbul
+  windows. Its tracking matches the node's on the same inputs (window A/B/C horizontal
+  RMSE 0.41/0.84/0.47 m against 0.46/0.80/0.48 m).
+
 - G2 C++ BBS search (`bbs_cpp`): a FIFO queue per hit count replaces the binary heap
   (same pop order), and the new `bbs_num_threads` (launch `g2_bbs_num_threads`, default
   1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The

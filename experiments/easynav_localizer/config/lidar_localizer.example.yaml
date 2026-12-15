@@ -1,0 +1,71 @@
+# The sensors and localizer sections of an EasyNav system configuration that runs
+# easynav_lidar_localization/LidarLocalizer. Merge them into the system's YAML (the maps
+# manager, planner and controller sections stay as they are): the localizer loads its own
+# point-cloud map, so no maps manager section is needed for it.
+sensors_node:
+  ros__parameters:
+    use_sim_time: true
+    forget_time: 0.5
+    sensors: [lidar]
+    lidar:
+      topic: /points_raw
+      type: sensor_msgs/msg/PointCloud2
+
+localizer_node:
+  ros__parameters:
+    use_sim_time: true
+    localizer_types: [lidarloc]
+    lidarloc:
+      plugin: easynav_lidar_localization/LidarLocalizer
+      rt_freq: 50.0          # pose between scans from odometry, map -> odom TF
+      freq: 20.0             # registration of the newest scan (above the lidar rate)
+      map_path: /path/to/map.ply   # binary little-endian float32 PLY preferred; .pcd works
+      sensor: lidar          # NavState key of the point perception; empty = newest of all
+      base_frame: ""         # empty = TF info's robot_footprint_frame
+      use_odom: true         # seed from odom -> base, and publish map -> odom
+      publish_tf: true
+      transform_tolerance: 0.1   # map -> odom is stamped this far ahead of now
+      scan_min_range: 1.0
+      scan_max_range: 100.0
+      registration_method: NDT_OMP
+      ndt_resolution: 1.0
+      ndt_step_size: 0.1
+      ndt_max_iterations: 35
+      ndt_num_threads: 2     # leave cores to EasyNav's threads (README)
+      transform_epsilon: 0.01
+      voxel_leaf_size: 0.2
+      enable_scan_voxel_filter: true
+      enable_local_map_crop: false
+      local_map_radius: 150.0
+      local_map_update_distance: 10.0
+      local_map_async_rebuild: true    # build the next crop in the background
+      score_threshold: 2.0
+      reject_above_score_threshold: true   # false: a converged scan over the threshold is accepted
+      predict_pose_from_previous_delta: true   # without odometry: extrapolate the last motion
+      scan_period: 0.1
+      min_inlier_ratio: 0.0
+      enable_seed_correction_guard: false
+      seed_correction_guard_translation_m: 0.5
+      seed_correction_guard_yaw_deg: 15.0
+      enable_recovery_retry_from_last_pose: false
+      pose_covariance_diagonal: [0.05, 0.05, 0.05, 0.01, 0.01, 0.01]
+      set_initial_pose: false
+      initial_pose_x: 0.0
+      initial_pose_y: 0.0
+      initial_pose_z: 0.0
+      initial_pose_qx: 0.0
+      initial_pose_qy: 0.0
+      initial_pose_qz: 0.0
+      initial_pose_qw: 1.0
+      # While there is no pose: search the whole map (3D-BBS, each candidate refined).
+      # Small maps; on km-scale maps give an initial pose instead (README).
+      global_localization.enable: false
+      global_localization.retry_interval_sec: 2.0
+      global_localization.map_leaf_m: 0.1
+      global_localization.min_level_res_m: 0.5
+      global_localization.max_level: 6
+      global_localization.scan_min_range_m: 1.0
+      global_localization.scan_max_range_m: 30.0
+      global_localization.scan_leaf_m: 0.5
+      global_localization.timeout_ms: 10000
+      global_localization.num_threads: 2
