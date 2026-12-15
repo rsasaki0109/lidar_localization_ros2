@@ -1,0 +1,12 @@
+<class_libraries>
+  <library path="easynav_lidar_localization">
+    <class name="easynav_lidar_localization/LidarLocalizer"
+      type="easynav::lidar_localization::LidarLocalizer"
+      base_class_type="easynav::LocalizerMethodBase">
+      <description>
+        Scan-to-map registration (NDT_OMP, GICP_OMP, NDT or GICP) of a 3D point cloud
+        against a PCD/PLY point-cloud map, with lidar_localization_ros2's measurement gate.
+      </description>
+    </class>
+  </library>
+</class_libraries>

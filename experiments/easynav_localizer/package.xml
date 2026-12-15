@@ -1,0 +1,37 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>easynav_lidar_localization</name>
+  <version>0.1.0</version>
+  <description>
+    Experimental EasyNav localizer plugin: lidar_localization_ros2's scan-to-map
+    registration and measurement gate (lidar_localization_core) on a point-cloud map.
+  </description>
+  <maintainer email="rsasaki0109@gmail.com">ryohei sasaki</maintainer>
+  <license>BSD2.0</license>
+  <license file="../../third_party/bbs3d/LICENSE">MIT</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <depend>easynav_common</depend>
+  <depend>easynav_core</depend>
+  <depend>easynav_localizer</depend>
+  <depend>easynav_sensors</depend>
+  <depend>eigen</depend>
+  <depend>geometry_msgs</depend>
+  <depend>libpcl-all-dev</depend>
+  <depend>nav_msgs</depend>
+  <depend>ndt_omp_ros2</depend>
+  <depend>pluginlib</depend>
+  <depend>rclcpp</depend>
+  <depend>rclcpp_lifecycle</depend>
+  <depend>tf2</depend>
+  <depend>tf2_eigen</depend>
+  <depend>tf2_ros</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
