@@ -174,6 +174,10 @@ an operator, the last known pose).
   - The global search finds the pose with no initial pose, in 0.5 s, within 5 cm and
     0.02 rad.
   - An `/initialpose` in the wrong frame is ignored.
+- CI (`.github/workflows/main.yml`, job "EasyNav plugin (experiments, Jazzy)") installs
+  EasyNav with rosdep, builds the plugin against `lidar_localization_ros2`'s exported core
+  (the job fails if the plugin falls back to compiling the core from sources) and runs these
+  tests on every pull request.
 - A smoke test with `system_main`, on the synthetic hall at 0.2 m/s: pluginlib loads the
   plugin, the error is at most 0.6 cm over 328 poses, and `map -> odom` is on `/tf`.
 
