@@ -199,4 +199,7 @@ test map is offset by a fraction of a voxel.
    it when it is installed.
 2. The comparison above, with three runs per window, and on a dataset closer to EasyNav's
    robots (indoor, wheel odometry).
-3. Then it goes either into its own repository or upstream to `easynav_plugins`.
+3. Then it moves out of `experiments/` but stays in this repository, next to the core it
+   links, and is listed as an external plugin for EasyNav. It is not upstreamed to
+   `easynav_plugins` while the core C API is still changing, because a change there would
+   then need two repositories updated together.
