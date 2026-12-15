@@ -98,6 +98,21 @@ function(lidar_localization_add_core_c_api_test)
   set_tests_properties(scan_tracker PROPERTIES TIMEOUT 60)
 endfunction()
 
+# The core's headers (with 3D-BBS's, which global_localization.hpp includes) and
+# 3D-BBS's MIT notice, in both builds.
+# (install(FILES), not install(DIRECTORY): test_rviz_config reads the latter.)
+function(lidar_localization_install_core_headers)
+  file(GLOB LIDAR_LOCALIZATION_CORE_HEADERS
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/lidar_localization/*.hpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/include/lidar_localization/*.h)
+  install(FILES ${LIDAR_LOCALIZATION_CORE_HEADERS} DESTINATION include/lidar_localization)
+  install(FILES third_party/bbs3d/include/cpu_bbs3d/voxelmaps.hpp DESTINATION include/cpu_bbs3d)
+  install(FILES third_party/bbs3d/include/discrete_transformation/discrete_transformation.hpp
+    DESTINATION include/discrete_transformation)
+  install(FILES third_party/bbs3d/LICENSE third_party/bbs3d/README.md
+    DESTINATION share/lidar_localization_core/third_party/bbs3d)
+endfunction()
+
 # lidarloc_align_batch: many (scan, guess) alignments against one map through
 # the C API, for scripts/check_map_for_localization.py (docs/map_check.md).
 function(lidar_localization_add_align_batch)
@@ -120,16 +135,7 @@ if(LIDAR_LOCALIZATION_CORE_ONLY)
   install(TARGETS lidar_localization_core ARCHIVE DESTINATION lib)
   lidar_localization_add_align_batch()
   install(TARGETS lidarloc_align_batch RUNTIME DESTINATION bin)
-  file(GLOB LIDAR_LOCALIZATION_CORE_HEADERS
-    include/lidar_localization/*.hpp include/lidar_localization/*.h)
-  install(FILES ${LIDAR_LOCALIZATION_CORE_HEADERS} DESTINATION include/lidar_localization)
-  # The core carries 3D-BBS code (global localization): its headers and MIT notice.
-  # (install(FILES), not install(DIRECTORY): test_rviz_config reads the latter.)
-  install(FILES third_party/bbs3d/include/cpu_bbs3d/voxelmaps.hpp DESTINATION include/cpu_bbs3d)
-  install(FILES third_party/bbs3d/include/discrete_transformation/discrete_transformation.hpp
-    DESTINATION include/discrete_transformation)
-  install(FILES third_party/bbs3d/LICENSE third_party/bbs3d/README.md
-    DESTINATION share/lidar_localization_core/third_party/bbs3d)
+  lidar_localization_install_core_headers()
   include(CTest)
   if(BUILD_TESTING)
     lidar_localization_add_core_c_api_test()
@@ -287,6 +293,26 @@ install(TARGETS
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)
+
+# lidar_localization_core for other packages (docs/core.md):
+#   find_package(lidar_localization_ros2 REQUIRED)
+#   target_link_libraries(my_target lidar_localization_ros2::lidar_localization_core)
+install(TARGETS lidar_localization_core
+  EXPORT export_lidar_localization_core
+  ARCHIVE DESTINATION lib)
+lidar_localization_install_core_headers()
+ament_export_targets(export_lidar_localization_core)
+ament_export_dependencies(ndt_omp_ros2 PCL Eigen3)
+if(OpenMP_CXX_FOUND)
+  ament_export_dependencies(OpenMP)
+endif()
+if(small_gicp_FOUND)
+  # The vendor package puts small_gicp's prefix on CMAKE_PREFIX_PATH first.
+  if(small_gicp_vendor_FOUND)
+    ament_export_dependencies(small_gicp_vendor)
+  endif()
+  ament_export_dependencies(small_gicp)
+endif()
 
 # Keep the installed CLI surface grouped by purpose. The flat scripts directory
 # and command names remain stable for ros2 run and downstream documentation.

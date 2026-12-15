@@ -167,6 +167,7 @@ lidarloc_config lidarloc_default_config(void)
   c.local_map_radius = d.local_map_radius;
   c.local_map_min_points = d.local_map_min_points;
   c.local_map_update_distance = d.local_map_update_distance;
+  c.local_map_async_rebuild = d.local_map_async_rebuild ? 1 : 0;
   c.scan_max_range = d.scan_max_range;
   c.ndt_init_scans_required = d.ndt_init_scans_required;
   c.inlier_ratio_distance_m = 0.5;
@@ -197,6 +198,7 @@ lidarloc_core * lidarloc_create(const lidarloc_config * config, char * error, si
     e.local_map_radius = c.local_map_radius;
     e.local_map_min_points = c.local_map_min_points;
     e.local_map_update_distance = c.local_map_update_distance;
+    e.local_map_async_rebuild = c.local_map_async_rebuild != 0;
     e.scan_max_range = c.scan_max_range;
     e.ndt_init_scans_required = c.ndt_init_scans_required;
     const lidarloc_tracking tracking = lidarloc_default_tracking();

@@ -13,7 +13,7 @@ and scans but no ROS graph. It is the same code the node runs, not a copy.
     was found at build time.
   - The map, and the registration target built from it. The target is either the whole map
     or a crop around the pose (`enable_local_map_crop`). The crop can be rebuilt in the
-    background (`local_map_async_rebuild`), and failed crops have a guard.
+    background (`local_map_async_rebuild`, in the C API too), and failed crops have a guard.
   - The NDT initializer for the GICP backends.
   - One alignment, with its fitness, inlier ratio and (NDT_OMP) localizability and score
     Hessian.
@@ -172,6 +172,18 @@ The rest of the node is not in the core yet:
 - publishing.
 
 These still live in `PCLLocalization`.
+
+## Linking it from another ROS 2 package
+
+The ROS 2 package installs the core (a static library and its headers) and exports it:
+
+```cmake
+find_package(lidar_localization_ros2 REQUIRED)
+target_link_libraries(my_target lidar_localization_ros2::lidar_localization_core)
+```
+
+[experiments/easynav_localizer](../experiments/easynav_localizer/README.md) uses it this
+way: an EasyNav localizer plugin on `lidarloc_localize`.
 
 ## Building it without ROS 2
 

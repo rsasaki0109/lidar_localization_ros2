@@ -53,6 +53,11 @@ typedef struct lidarloc_config
    * guess that is not a tracked pose (a start, a reset, a long gap). */
   double map_distance_filter_m;
   double map_distance_filter_min_kept_ratio;
+  /* With enable_local_map_crop: build the next crop in the background once the guess has
+   * moved local_map_update_distance, and keep aligning to the current one meanwhile, as
+   * the node's local_map_async_rebuild. Off, the crop is rebuilt inside the alignment that
+   * needs it (an 18 M point map: a few hundred milliseconds). */
+  int local_map_async_rebuild;
 } lidarloc_config;
 
 typedef struct lidarloc_result

@@ -13,6 +13,11 @@
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
+  <!-- Its exported lidar_localization_core when installed; else the core is compiled from
+       this repository's sources (CMakeLists.txt). -->
+  <build_depend>lidar_localization_ros2</build_depend>
+
+  <depend>diagnostic_msgs</depend>
   <depend>easynav_common</depend>
   <depend>easynav_core</depend>
   <depend>easynav_localizer</depend>

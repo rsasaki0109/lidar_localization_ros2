@@ -27,6 +27,7 @@ find_package(rclcpp_lifecycle REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_eigen REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(diagnostic_msgs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(ndt_omp_ros2 REQUIRED)
@@ -34,45 +35,53 @@ find_package(PCL REQUIRED COMPONENTS common io filters kdtree search registratio
 find_package(Eigen3 REQUIRED NO_MODULE)
 find_package(OpenMP)
 
-# lidar_localization_core, compiled from this repository's sources into the
-# plugin. The runtime package (lidar_localization_ros2) builds it as a static
-# library but does not install it; while this plugin is an experiment it takes
-# the sources rather than changing the runtime package's exports.
-# The package directory resolved first, so that a workspace symlink to it works.
-get_filename_component(LIDARLOC_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
-get_filename_component(LIDARLOC_REPO_ROOT "${LIDARLOC_PACKAGE_DIR}/../.." ABSOLUTE)
-if(NOT EXISTS "${LIDARLOC_REPO_ROOT}/include/lidar_localization/core_c_api.h")
-  message(FATAL_ERROR
-    "lidar_localization_ros2 sources not found at ${LIDARLOC_REPO_ROOT}: build this package "
-    "from its place in the repository (experiments/easynav_localizer).")
-endif()
-set(LIDARLOC_CORE_SOURCES
-  ${LIDARLOC_REPO_ROOT}/src/registration_engine.cpp
-  ${LIDARLOC_REPO_ROOT}/src/scan_tracker.cpp
-  ${LIDARLOC_REPO_ROOT}/src/local_reacquisition.cpp
-  ${LIDARLOC_REPO_ROOT}/src/global_localization.cpp
-  ${LIDARLOC_REPO_ROOT}/third_party/bbs3d/src/voxelmaps.cpp
-  ${LIDARLOC_REPO_ROOT}/src/ndt_omp_instantiation.cpp
-  ${LIDARLOC_REPO_ROOT}/src/core_c_api.cpp
-)
-set_source_files_properties(${LIDARLOC_REPO_ROOT}/third_party/bbs3d/src/voxelmaps.cpp
-  PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare")
-
-add_library(lidarloc_easynav_core STATIC ${LIDARLOC_CORE_SOURCES})
-set_target_properties(lidarloc_easynav_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
-target_include_directories(lidarloc_easynav_core PUBLIC
-  ${LIDARLOC_REPO_ROOT}/include
-  ${LIDARLOC_REPO_ROOT}/third_party/bbs3d/include
-  ${PCL_INCLUDE_DIRS})
-if(TARGET ndt_omp_ros2::ndt_omp)
-  target_link_libraries(lidarloc_easynav_core PUBLIC ndt_omp_ros2::ndt_omp)
+# lidar_localization_core: the one lidar_localization_ros2 exports when it does
+# (lidar_localization_ros2::lidar_localization_core), else compiled here from
+# this repository's sources (an older lidar_localization_ros2 install).
+find_package(lidar_localization_ros2 QUIET)
+if(TARGET lidar_localization_ros2::lidar_localization_core)
+  message(STATUS "easynav_lidar_localization: linking lidar_localization_ros2's exported core")
+  add_library(lidarloc_easynav_core INTERFACE)
+  target_link_libraries(lidarloc_easynav_core INTERFACE
+    lidar_localization_ros2::lidar_localization_core)
 else()
-  target_include_directories(lidarloc_easynav_core PUBLIC ${ndt_omp_ros2_INCLUDE_DIRS})
-  target_link_libraries(lidarloc_easynav_core PUBLIC ${ndt_omp_ros2_LIBRARIES})
-endif()
-target_link_libraries(lidarloc_easynav_core PUBLIC ${PCL_LIBRARIES} Eigen3::Eigen)
-if(OpenMP_CXX_FOUND)
-  target_link_libraries(lidarloc_easynav_core PUBLIC OpenMP::OpenMP_CXX)
+  message(STATUS "easynav_lidar_localization: compiling lidar_localization_core from sources")
+  # The package directory resolved first, so that a workspace symlink to it works.
+  get_filename_component(LIDARLOC_PACKAGE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" REALPATH)
+  get_filename_component(LIDARLOC_REPO_ROOT "${LIDARLOC_PACKAGE_DIR}/../.." ABSOLUTE)
+  if(NOT EXISTS "${LIDARLOC_REPO_ROOT}/include/lidar_localization/core_c_api.h")
+    message(FATAL_ERROR
+      "lidar_localization_ros2 sources not found at ${LIDARLOC_REPO_ROOT}: build "
+      "lidar_localization_ros2 first, or build this package from its place in the "
+      "repository (experiments/easynav_localizer).")
+  endif()
+  set(LIDARLOC_CORE_SOURCES
+    ${LIDARLOC_REPO_ROOT}/src/registration_engine.cpp
+    ${LIDARLOC_REPO_ROOT}/src/scan_tracker.cpp
+    ${LIDARLOC_REPO_ROOT}/src/local_reacquisition.cpp
+    ${LIDARLOC_REPO_ROOT}/src/global_localization.cpp
+    ${LIDARLOC_REPO_ROOT}/third_party/bbs3d/src/voxelmaps.cpp
+    ${LIDARLOC_REPO_ROOT}/src/ndt_omp_instantiation.cpp
+    ${LIDARLOC_REPO_ROOT}/src/core_c_api.cpp
+  )
+  set_source_files_properties(${LIDARLOC_REPO_ROOT}/third_party/bbs3d/src/voxelmaps.cpp
+    PROPERTIES COMPILE_OPTIONS "-Wno-sign-compare")
+  add_library(lidarloc_easynav_core STATIC ${LIDARLOC_CORE_SOURCES})
+  set_target_properties(lidarloc_easynav_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
+  target_include_directories(lidarloc_easynav_core PUBLIC
+    ${LIDARLOC_REPO_ROOT}/include
+    ${LIDARLOC_REPO_ROOT}/third_party/bbs3d/include
+    ${PCL_INCLUDE_DIRS})
+  if(TARGET ndt_omp_ros2::ndt_omp)
+    target_link_libraries(lidarloc_easynav_core PUBLIC ndt_omp_ros2::ndt_omp)
+  else()
+    target_include_directories(lidarloc_easynav_core PUBLIC ${ndt_omp_ros2_INCLUDE_DIRS})
+    target_link_libraries(lidarloc_easynav_core PUBLIC ${ndt_omp_ros2_LIBRARIES})
+  endif()
+  target_link_libraries(lidarloc_easynav_core PUBLIC ${PCL_LIBRARIES} Eigen3::Eigen)
+  if(OpenMP_CXX_FOUND)
+    target_link_libraries(lidarloc_easynav_core PUBLIC OpenMP::OpenMP_CXX)
+  endif()
 endif()
 
 add_library(${PROJECT_NAME} SHARED
@@ -94,13 +103,13 @@ target_link_libraries(${PROJECT_NAME} PUBLIC
   tf2::tf2
   tf2_eigen::tf2_eigen
   tf2_ros::tf2_ros
+  ${diagnostic_msgs_TARGETS}
   ${geometry_msgs_TARGETS}
   ${nav_msgs_TARGETS}
 )
 
 install(DIRECTORY include/ DESTINATION include/${PROJECT_NAME})
 install(TARGETS ${PROJECT_NAME}
-  EXPORT export_${PROJECT_NAME}
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
   RUNTIME DESTINATION bin)

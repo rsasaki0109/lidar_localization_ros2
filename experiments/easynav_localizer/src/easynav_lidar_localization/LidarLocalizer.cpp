@@ -1,7 +1,9 @@
 #include "easynav_lidar_localization/LidarLocalizer.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -77,7 +79,13 @@ void LidarLocalizer::CoreDeleter::operator()(lidarloc_core * core) const
 }
 
 LidarLocalizer::LidarLocalizer() = default;
-LidarLocalizer::~LidarLocalizer() = default;
+
+LidarLocalizer::~LidarLocalizer()
+{
+  if (global_search_.valid()) {
+    global_search_.wait();  // it uses the core
+  }
+}
 
 void LidarLocalizer::on_initialize()
 {
@@ -90,6 +98,9 @@ void LidarLocalizer::on_initialize()
   tf_broadcaster_ = std::make_unique<tf2_ros::TransformBroadcaster>(*node);
   pose_pub_ = node->create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>(
     prefix + "/pose", 10);
+  // Per scan, as the node's /alignment_status (the same keys, for its benchmark tools).
+  alignment_status_pub_ = node->create_publisher<diagnostic_msgs::msg::DiagnosticArray>(
+    "alignment_status", rclcpp::QoS(10).reliable().transient_local());
   initial_pose_sub_ = node->create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
     "initialpose", 10,
     std::bind(&LidarLocalizer::initial_pose_callback, this, std::placeholders::_1));
@@ -141,6 +152,10 @@ void LidarLocalizer::declare_and_read_parameters()
   config.enable_local_map_crop =
     param("enable_local_map_crop", config.enable_local_map_crop != 0) ? 1 : 0;
   config.local_map_radius = param("local_map_radius", config.local_map_radius);
+  config.local_map_update_distance =
+    param("local_map_update_distance", config.local_map_update_distance);
+  config.local_map_async_rebuild =
+    param("local_map_async_rebuild", config.local_map_async_rebuild != 0) ? 1 : 0;
   config.scan_max_range = scan_max_range_;
 
   char error[256] = {0};
@@ -152,6 +167,10 @@ void LidarLocalizer::declare_and_read_parameters()
   // The measurement gate and the tracking (lidarloc_tracking).
   lidarloc_tracking tracking = lidarloc_default_tracking();
   tracking.score_threshold = param("score_threshold", tracking.score_threshold);
+  // As the node's reject_above_score_threshold: false accepts any converged scan.
+  if (!param("reject_above_score_threshold", true)) {
+    tracking.score_threshold = std::numeric_limits<double>::max();
+  }
   tracking.min_inlier_ratio = param("min_inlier_ratio", tracking.min_inlier_ratio);
   tracking.enable_seed_correction_guard =
     param("enable_seed_correction_guard", tracking.enable_seed_correction_guard != 0) ? 1 : 0;
@@ -162,6 +181,9 @@ void LidarLocalizer::declare_and_read_parameters()
   tracking.enable_recovery_retry_from_last_pose = param(
     "enable_recovery_retry_from_last_pose",
     tracking.enable_recovery_retry_from_last_pose != 0) ? 1 : 0;
+  tracking.predict_pose_from_previous_delta = param(
+    "predict_pose_from_previous_delta", tracking.predict_pose_from_previous_delta != 0) ? 1 : 0;
+  tracking.scan_period_sec = param("scan_period", tracking.scan_period_sec);
   if (lidarloc_set_tracking(core_.get(), &tracking) != 0) {
     throw std::runtime_error("LidarLocalizer: invalid tracking parameters");
   }
@@ -173,6 +195,25 @@ void LidarLocalizer::declare_and_read_parameters()
   if (!load_map(map_path)) {
     throw std::runtime_error("LidarLocalizer: cannot load the map " + map_path);
   }
+
+  // Global localization (lidarloc_global_localize: 3D-BBS over the whole map, each candidate
+  // refined by the registration) while there is no pose.
+  global_localization_ = param("global_localization.enable", false);
+  global_retry_interval_sec_ =
+    param("global_localization.retry_interval_sec", global_retry_interval_sec_);
+  global_config_ = std::make_shared<lidarloc_global_config>(lidarloc_default_global_config());
+  auto & g = *global_config_;
+  g.map_leaf_m = param("global_localization.map_leaf_m", g.map_leaf_m);
+  g.min_level_res_m = param("global_localization.min_level_res_m", g.min_level_res_m);
+  g.max_level = param("global_localization.max_level", g.max_level);
+  g.scan_min_range_m = param("global_localization.scan_min_range_m", g.scan_min_range_m);
+  g.scan_max_range_m = param("global_localization.scan_max_range_m", g.scan_max_range_m);
+  g.scan_leaf_m = param("global_localization.scan_leaf_m", g.scan_leaf_m);
+  g.top_k = param("global_localization.top_k", g.top_k);
+  g.timeout_ms = param("global_localization.timeout_ms", g.timeout_ms);
+  g.num_threads = param("global_localization.num_threads", g.num_threads);
+  g.max_tilt_rad = param("global_localization.max_tilt_rad", g.max_tilt_rad);
+  g.min_fitness_ratio = param("global_localization.min_fitness_ratio", g.min_fitness_ratio);
 
   if (param("set_initial_pose", false)) {
     Eigen::Isometry3d pose = Eigen::Isometry3d::Identity();
@@ -262,6 +303,9 @@ void LidarLocalizer::set_initial_pose(
 
 void LidarLocalizer::apply_pending_initial_pose()
 {
+  if (global_search_.valid()) {
+    return;  // the search holds the core; the pose is applied once it is done
+  }
   std::optional<std::pair<Eigen::Isometry3d, rclcpp::Time>> pending;
   {
     std::lock_guard<std::mutex> lock(pending_mutex_);
@@ -277,8 +321,9 @@ void LidarLocalizer::apply_pending_initial_pose()
 
   const auto tf_info = RTTFBuffer::getInstance()->get_tf_info();
   const std::string base = frameOr(base_frame_, tf_info.robot_footprint_frame);
+  // At the pose's time (a global search's scan may be seconds old), else the latest.
   const auto odom_to_base =
-    use_odom_ ? lookup(tf_info.odom_frame, base, rclcpp::Time()) : std::nullopt;
+    use_odom_ ? lookup(tf_info.odom_frame, base, stamp) : std::nullopt;
 
   std::lock_guard<std::mutex> lock(state_mutex_);
   localized_ = true;
@@ -383,18 +428,82 @@ std::optional<LidarLocalizer::ScanInput> LidarLocalizer::take_new_scan(const Nav
   return scan;
 }
 
+void LidarLocalizer::global_localization_step(const ScanInput * scan)
+{
+  if (global_search_.valid()) {
+    if (global_search_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+      return;
+    }
+    const GlobalSearchResult result = global_search_.get();
+    last_global_reason_ = result.reason;
+    RCLCPP_INFO(
+      get_node()->get_logger(),
+      "LidarLocalizer: global localization %s (%s) at (%.2f, %.2f), fitness %.3f, %.0f ms",
+      result.found ? "found a pose" : "found none", result.reason.c_str(),
+      result.pose.translation().x(), result.pose.translation().y(), result.fitness,
+      result.total_ms);
+    bool pending = false;
+    {
+      std::lock_guard<std::mutex> lock(pending_mutex_);
+      pending = pending_initial_pose_.has_value();  // an operator's pose wins
+    }
+    if (result.found && !pending) {
+      set_initial_pose(result.pose, result.stamp);
+    }
+    apply_pending_initial_pose();
+    return;
+  }
+  if (!scan) {
+    return;
+  }
+  const int64_t now_ns = scan->stamp.nanoseconds();
+  if (last_global_attempt_ns_ != 0 &&
+    now_ns - last_global_attempt_ns_ < static_cast<int64_t>(global_retry_interval_sec_ * 1e9))
+  {
+    return;
+  }
+  last_global_attempt_ns_ = now_ns;
+  RCLCPP_INFO(
+    get_node()->get_logger(), "LidarLocalizer: global localization on a %zu point scan",
+    scan->xyz.size() / 3);
+  global_search_ = std::async(
+    std::launch::async,
+    [core = core_.get(), config = *global_config_, xyz = scan->xyz, stamp = scan->stamp]() {
+      GlobalSearchResult out;
+      out.stamp = stamp;
+      lidarloc_global_result found;
+      if (lidarloc_global_localize(core, xyz.data(), xyz.size() / 3, &config, &found) != 0) {
+        out.reason = "search_failed";
+        return out;
+      }
+      out.found = found.found != 0;
+      out.reason = found.reason;
+      out.pose = fromRowMajor(found.pose);
+      out.fitness = found.fitness;
+      out.total_ms = found.total_ms;
+      return out;
+    });
+}
+
 void LidarLocalizer::update(NavState & nav_state)
 {
   apply_pending_initial_pose();
 
+  bool localized = false;
   {
     std::lock_guard<std::mutex> lock(state_mutex_);
-    if (!localized_) {
+    localized = localized_;
+  }
+  if (!localized) {
+    if (global_localization_) {
+      const auto scan = global_search_.valid() ? std::nullopt : take_new_scan(nav_state);
+      global_localization_step(scan ? &*scan : nullptr);
+    } else {
       RCLCPP_WARN_THROTTLE(
         get_node()->get_logger(), *get_node()->get_clock(), 5000,
         "LidarLocalizer: waiting for an initial pose (/initialpose or set_initial_pose)");
-      return;
     }
+    return;
   }
 
   const auto scan = take_new_scan(nav_state);
@@ -455,6 +564,7 @@ void LidarLocalizer::update(NavState & nav_state)
       result.alignment.fitness_score);
   }
 
+  publish_alignment_status(result, scan->stamp);
   const auto odom = make_robot_pose(map_to_base, scan->stamp);
   nav_state.set("robot_pose", odom);
   if (pose_pub_->get_subscription_count() > 0) {
@@ -500,6 +610,36 @@ void LidarLocalizer::update_rt(NavState & nav_state)
   nav_state.set("robot_pose", make_robot_pose(map_to_base, stamp));
 }
 
+void LidarLocalizer::publish_alignment_status(
+  const lidarloc_update & result, const rclcpp::Time & stamp)
+{
+  diagnostic_msgs::msg::DiagnosticArray array;
+  array.header.stamp = stamp;
+  diagnostic_msgs::msg::DiagnosticStatus status;
+  status.name = get_plugin_name() + ": alignment";
+  status.hardware_id = "easynav_lidar_localization";
+  status.level = static_cast<uint8_t>(std::clamp(result.status_level, 0, 2));
+  status.message = result.status;
+  auto add = [&status](const std::string & key, const std::string & value) {
+      diagnostic_msgs::msg::KeyValue kv;
+      kv.key = key;
+      kv.value = value;
+      status.values.push_back(kv);
+    };
+  const auto & a = result.alignment;
+  add("accepted", result.accepted ? "true" : "false");
+  add("has_converged", a.has_converged ? "true" : "false");
+  add("fitness_score", std::to_string(a.fitness_score));
+  add("inlier_ratio", std::to_string(a.inlier_ratio));
+  add("alignment_time_sec", std::to_string(a.alignment_time_sec));
+  add("registration_iterations", std::to_string(a.iterations));
+  add("source_points", std::to_string(a.source_points));
+  add("consecutive_rejected_updates", std::to_string(result.consecutive_rejected_updates));
+  add("retried_from_last_pose", result.retried_from_last_pose ? "true" : "false");
+  array.status.push_back(std::move(status));
+  alignment_status_pub_->publish(array);
+}
+
 nav_msgs::msg::Odometry LidarLocalizer::make_robot_pose(
   const Eigen::Isometry3d & map_to_base, const rclcpp::Time & stamp) const
 {
@@ -531,6 +671,16 @@ bool LidarLocalizer::is_localized() const
 {
   std::lock_guard<std::mutex> lock(state_mutex_);
   return localized_;
+}
+
+bool LidarLocalizer::is_searching() const
+{
+  return global_search_.valid();
+}
+
+std::string LidarLocalizer::last_global_reason() const
+{
+  return last_global_reason_;
 }
 
 bool LidarLocalizer::last_scan_accepted() const

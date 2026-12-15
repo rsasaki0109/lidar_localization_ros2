@@ -18,7 +18,7 @@ localizer_node:
     lidarloc:
       plugin: easynav_lidar_localization/LidarLocalizer
       rt_freq: 50.0          # pose between scans from odometry, map -> odom TF
-      freq: 10.0             # registration of the newest scan
+      freq: 20.0             # registration of the newest scan (above the lidar rate)
       map_path: /path/to/map.ply   # binary little-endian float32 PLY preferred; .pcd works
       sensor: lidar          # NavState key of the point perception; empty = newest of all
       base_frame: ""         # empty = TF info's robot_footprint_frame
@@ -31,13 +31,18 @@ localizer_node:
       ndt_resolution: 1.0
       ndt_step_size: 0.1
       ndt_max_iterations: 35
-      ndt_num_threads: 4
+      ndt_num_threads: 2     # leave cores to EasyNav's threads (README)
       transform_epsilon: 0.01
       voxel_leaf_size: 0.2
       enable_scan_voxel_filter: true
       enable_local_map_crop: false
       local_map_radius: 150.0
+      local_map_update_distance: 10.0
+      local_map_async_rebuild: true    # build the next crop in the background
       score_threshold: 2.0
+      reject_above_score_threshold: true   # false: a converged scan over the threshold is accepted
+      predict_pose_from_previous_delta: true   # without odometry: extrapolate the last motion
+      scan_period: 0.1
       min_inlier_ratio: 0.0
       enable_seed_correction_guard: false
       seed_correction_guard_translation_m: 0.5
@@ -52,3 +57,15 @@ localizer_node:
       initial_pose_qy: 0.0
       initial_pose_qz: 0.0
       initial_pose_qw: 1.0
+      # While there is no pose: search the whole map (3D-BBS, each candidate refined).
+      # Small maps; on km-scale maps give an initial pose instead (README).
+      global_localization.enable: false
+      global_localization.retry_interval_sec: 2.0
+      global_localization.map_leaf_m: 0.1
+      global_localization.min_level_res_m: 0.5
+      global_localization.max_level: 6
+      global_localization.scan_min_range_m: 1.0
+      global_localization.scan_max_range_m: 30.0
+      global_localization.scan_leaf_m: 0.5
+      global_localization.timeout_ms: 10000
+      global_localization.num_threads: 2

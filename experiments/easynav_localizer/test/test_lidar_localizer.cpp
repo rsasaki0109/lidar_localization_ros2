@@ -282,6 +282,39 @@ TEST_F(LidarLocalizerTest, TracksWithOdometryAndAnchorsMapToOdom)
   EXPECT_NEAR((rt_pose.translation() - pose.translation()).norm(), 0.1, 0.01);
 }
 
+TEST_F(LidarLocalizerTest, GlobalLocalizationFindsThePoseWithoutAnInitialPose)
+{
+  const Eigen::Isometry3d truth = planarPose(-5.0, 3.5, 2.2);
+  makeLocalizer({
+      rclcpp::Parameter("lidarloc.use_odom", false),
+      rclcpp::Parameter("lidarloc.global_localization.enable", true),
+      rclcpp::Parameter("lidarloc.global_localization.num_threads", 2),
+      rclcpp::Parameter("lidarloc.global_localization.retry_interval_sec", 0.5),
+    });
+  // The search runs in the background: update() starts it, later calls take its result.
+  rclcpp::Time t(1, 0, RCL_ROS_TIME);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  while (!localizer_->is_localized() && std::chrono::steady_clock::now() < deadline) {
+    t = t + rclcpp::Duration::from_seconds(0.1);
+    putScan(truth, t);
+    localizer_->update(nav_state_);
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+  }
+  ASSERT_TRUE(localizer_->is_localized()) << localizer_->last_global_reason();
+  EXPECT_EQ(localizer_->last_global_reason(), "proposed");
+  // Tracking from the pose found: the next scans are accepted on the truth.
+  for (int i = 0; i < 3; ++i) {
+    t = t + rclcpp::Duration::from_seconds(0.1);
+    putScan(truth, t);
+    localizer_->update(nav_state_);
+    EXPECT_TRUE(localizer_->last_scan_accepted()) << localizer_->last_status();
+  }
+  const Eigen::Isometry3d pose = robotPose();
+  EXPECT_NEAR(pose.translation().x(), truth.translation().x(), 0.05);
+  EXPECT_NEAR(pose.translation().y(), truth.translation().y(), 0.05);
+  EXPECT_NEAR(yawOf(pose), 2.2, 0.02);
+}
+
 TEST_F(LidarLocalizerTest, InitialPoseTopicInAnotherFrameIsIgnored)
 {
   makeLocalizer({rclcpp::Parameter("lidarloc.use_odom", false)});

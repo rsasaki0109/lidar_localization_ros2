@@ -122,12 +122,21 @@ static void scan_from(const float * map, size_t n, const double m[16], float * s
  * is accepted and the track stays on the truth. Without the prefilter, a seed
  * 3 m off with the seed correction guard on is then rejected and the track
  * holds; with it, the prefilter applies from the fourth scan and keeps every
- * point. */
-static void check_tracking(const float * map, size_t n, int filter)
+ * point. With crop, the target is a 30 m crop around the guess (the scan cut
+ * at 15 m) rebuilt every 0.5 m of the drive's 4 m: in the background
+ * (local_map_async_rebuild) with crop 1, inside the alignment with crop 2. */
+static void check_tracking(const float * map, size_t n, int filter, int crop)
 {
   lidarloc_config config = lidarloc_default_config();
   config.registration_method = "GICP_OMP";
   config.ndt_num_threads = 2;
+  if (crop) {
+    config.enable_local_map_crop = 1;
+    config.local_map_radius = 30.0;
+    config.scan_max_range = 15.0;
+    config.local_map_update_distance = 0.5;
+    config.local_map_async_rebuild = crop == 1;
+  }
   /* With filter, the map-distance prefilter from the fourth accepted scan. */
   config.map_distance_filter_m = filter ? 1.0 : 0.0;
   char error[256];
@@ -168,8 +177,9 @@ static void check_tracking(const float * map, size_t n, int filter)
       assert(update.alignment.map_distance_filter_kept_points == update.alignment.source_points);
     }
   }
-  printf("tracked 20 scans: %.3f m off, %s\n", hypot(update.pose[3] - x, update.pose[7] - y),
-    update.status);
+  printf("tracked 20 scans%s: %.3f m off, %s\n",
+    crop == 1 ? " (async crop)" : crop == 2 ? " (crop)" : "",
+    hypot(update.pose[3] - x, update.pose[7] - y), update.status);
   /* A seed 3 m off: the guard rejects the 3 m correction and the track holds.
    * (Not with the prefilter, which needs a guess within about its distance:
    * from 3 m along the room the long walls and the floor still fit.) */
@@ -529,8 +539,10 @@ int main(void)
    * 0.2 m samples, and it stops a few centimetres off. */
   check("GICP_OMP", map, scan, n, truth, guess, 0.02, 0.005);
   check("NDT_OMP", map, scan, n, truth, guess, 0.1, 0.02);
-  check_tracking(map, n, 0);
-  check_tracking(map, n, 1);
+  check_tracking(map, n, 0, 0);
+  check_tracking(map, n, 1, 0);
+  check_tracking(map, n, 0, 2);
+  check_tracking(map, n, 0, 1);
   check_reacquisition(map, n);
   check_agreement_release(map, n, 0, 0, 0);
   check_agreement_release(map, n, 3, 0, 0);
