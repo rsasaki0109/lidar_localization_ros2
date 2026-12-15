@@ -123,21 +123,26 @@ The bag has a twist but no odometry, so the two get the same motion in two forms
 - **Node, official preset** (GTSAM smoother): the reference. It reproduces the documented
   0.23 / 0.75 / 0.46 m.
 
-| Window | | Poses/s | Horizontal RMSE m | Median m | p95 m | z RMSE m | Align p95 ms |
+| Window | | Poses/s | Horizontal RMSE m (range) | Median m | p95 m | z RMSE m | Align p95 ms |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A: parked, then to 10 m/s (0-60 s) | node, twist | 8.93 | 0.461 | 0.241 | 0.982 | 0.319 | 10.2 |
-| | **plugin, odometry** | 8.93 | **0.414** | 0.243 | 0.633 | 0.310 | 10.4 |
+| A: parked, then to 10 m/s (0-60 s) | node, twist | 8.93 | 0.461 (0.461-0.461) | 0.241 | 0.982 | 0.319 | 9.8 |
+| | **plugin, odometry** | 8.92 | **0.460** (0.414-0.460) | 0.243 | 0.942 | 0.322 | 12.3 |
 | | node, official | 8.93 | 0.233 | 0.191 | 0.393 | 0.375 | 10.2 |
-| B: 6-10 % grades (2820-2970 s) | node, twist | 9.99 | 0.796 | 0.447 | 1.672 | 0.563 | 10.6 |
-| | **plugin, odometry** | 9.97 | **0.835** | 0.450 | 1.881 | 0.561 | 11.0 |
+| B: 6-10 % grades (2820-2970 s) | node, twist | 9.99 | 0.796 (0.796-0.796) | 0.447 | 1.672 | 0.563 | 10.6 |
+| | **plugin, odometry** | 9.98 | **0.835** (0.835-0.835) | 0.449 | 1.880 | 0.561 | 11.6 |
 | | node, official | 9.99 | 0.758 | 0.410 | 1.608 | 0.556 | 10.0 |
-| C: up to 21 m/s (2300-2420 s) | node, twist | 9.99 | 0.479 | 0.373 | 0.872 | 0.342 | 12.3 |
-| | **plugin, odometry** | 9.98 | **0.473** | 0.375 | 0.860 | 0.330 | 13.1 |
+| C: up to 21 m/s (2300-2420 s) | node, twist | 9.99 | 0.479 (0.479-0.481) | 0.373 | 0.872 | 0.342 | 12.0 |
+| | **plugin, odometry** | 9.98 | **0.473** (0.473-0.473) | 0.375 | 0.860 | 0.330 | 12.3 |
 | | node, official | 9.99 | 0.457 | 0.352 | 0.835 | 0.331 | 12.8 |
 
-Each row is one run.
+The node and plugin rows are the median of three runs per column, with the range of the
+three horizontal RMSEs; the official preset rows are one run.
 - **Plugin against the node on the same inputs:** the plugin tracks as the node does.
-  Medians agree within 3 mm, and RMSE within 0.05 m in either direction.
+  RMSE is equal on window A (0.460 against 0.461 m), 0.04 m higher on B and 0.006 m lower
+  on C; medians agree within 3 mm.
+- **Repeatability:** the node's runs are identical or within 2 mm. The plugin's are
+  identical on B and C; on A one run of three scored 0.414 m and two 0.460 m (not investigated;
+  probably which scans fall in which of EasyNav's update cycles).
 - **Against the official preset:** the GTSAM smoother is still better on window A
   (0.23 m). The plugin has no smoother.
 
@@ -194,15 +199,14 @@ test map is offset by a fraction of a voxel.
 - **A pose covariance from the NDT Hessian.** The covariance is fixed for now
   ([docs/pose_covariance.md](../../docs/pose_covariance.md)).
 - **Several lidars.** Only the newest point perception is used, with no fusion.
-- **Humble, and three runs per window.** Only Jazzy has been built and tested, and the
-  table above is one run per window.
+- **Humble.** Only Jazzy has been built and tested.
 
 ## Graduation
 
 1. ~~`lidar_localization_ros2` exports `lidar_localization_core`.~~ Done: the plugin links
    it when it is installed.
-2. The comparison above, with three runs per window, and on a dataset closer to EasyNav's
-   robots (indoor, wheel odometry).
+2. ~~The comparison above with three runs per window.~~ Done. Still to do: a dataset
+   closer to EasyNav's robots (indoor, wheel odometry).
 3. Then it moves out of `experiments/` but stays in this repository, next to the core it
    links, and is listed as an external plugin for EasyNav. It is not upstreamed to
    `easynav_plugins` while the core C API is still changing, because a change there would
