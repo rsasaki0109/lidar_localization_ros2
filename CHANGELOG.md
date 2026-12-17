@@ -10,6 +10,9 @@
   blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
   `use_odom` dropped every odometry message, and the twist history kept the samples of
   the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
+- A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
+  now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
+  next scan cropped the file's map again and the topic's map was never used.
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a

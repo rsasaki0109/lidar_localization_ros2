@@ -323,9 +323,15 @@ void RegistrationEngine::setMapFromTopic(const Cloud::Ptr & map_cloud_ptr)
     warmUpRegistrationTarget(map_cloud_ptr);
   }
 
-  // The map topic replaces the whole registration target.
+  // The map topic replaces the whole registration target: crops of a map from a file
+  // and the initializer built on it would bring the old map back.
   discardLocalMapRebuild();
   local_map_target_cached_ = false;
+  use_local_map_crop_ = false;
+  full_map_cloud_ptr_.reset();
+  use_ndt_initializer_ = false;
+  ndt_initializer_.reset();
+  resetCropFailureGuard();
 }
 
 bool RegistrationEngine::setTargetForPose(const Eigen::Matrix4f & center_pose_matrix)
