@@ -52,6 +52,12 @@ void test_interval_and_pose_guards()
   assert(!negative.accepted);
   assert(negative.status == ll::OdomAdmissionStatus::kIntervalNegative);
 
+  // A restarted clock: the caller starts over from this stamp, as after a gap.
+  input.dt_odom_sec = -30.0;
+  const auto clock_restarted = ll::decideOdomAdmission(input);
+  assert(!clock_restarted.accepted);
+  assert(clock_restarted.status == ll::OdomAdmissionStatus::kIntervalTooLarge);
+
   input = ready_input();
   input.current_pose_finite = false;
   const auto non_finite = ll::decideOdomAdmission(input);

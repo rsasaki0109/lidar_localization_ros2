@@ -35,6 +35,11 @@ public:
     {
       return false;
     }
+    // A restarted clock: the samples of the old one would stay the newest, and a full
+    // history would evict the new ones instead.
+    if (!samples_.empty() && samples_.back().stamp_sec - sample.stamp_sec >= kClockRestartSec) {
+      samples_.clear();
+    }
     auto it = std::lower_bound(samples_.begin(), samples_.end(), sample.stamp_sec,
       [](const TimestampedTwist & a, double stamp) {return a.stamp_sec < stamp;});
     if (it != samples_.end() && it->stamp_sec == sample.stamp_sec) {
@@ -59,6 +64,9 @@ public:
   std::size_t size() const {return samples_.size();}
 
 private:
+  // As scan_stamp_rewind_reset_sec's default; a late sample is at most a few periods old.
+  static constexpr double kClockRestartSec = 1.0;
+
   std::size_t capacity_;
   std::deque<TimestampedTwist> samples_;
 };

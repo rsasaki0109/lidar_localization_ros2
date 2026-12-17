@@ -6,6 +6,10 @@
   right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
   mounted turned by 90 degrees the names were swapped, even with the right
   `--sensor-pose` (#432).
+- A clock that goes back (a looped bag, a clock corrected while the node runs) no longer
+  blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
+  `use_odom` dropped every odometry message, and the twist history kept the samples of
+  the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a

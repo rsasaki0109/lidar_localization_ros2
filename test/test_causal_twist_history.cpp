@@ -68,4 +68,15 @@ int main()
   assert(!history.atOrBefore(10.3));
   assert(history.insert(sample(0.0, 1))); // Explicit reset permits clock restart.
   assert(history.atOrBefore(0.0)->linear.x() == 1);
+
+  // A clock that restarts without clear(): a full history keeps the new samples.
+  CausalTwistHistory restarted(3);
+  for (double stamp : {30.0, 30.1, 30.2}) {assert(restarted.insert(sample(stamp, 5)));}
+  for (double stamp : {1.0, 1.1}) {
+    assert(restarted.insert(sample(stamp, 2)));
+    const auto newest = restarted.atOrBefore(stamp);
+    assert(newest && newest->linear.x() == 2);
+  }
+  assert(!restarted.atOrBefore(0.9));
+  assert(restarted.atOrBefore(40.0)->stamp_sec == 1.1);
 }
