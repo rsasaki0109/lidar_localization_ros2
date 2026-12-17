@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- `check_map_for_localization.py`: along/across and the forward, backward, left and
+  right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
+  mounted turned by 90 degrees the names were swapped, even with the right
+  `--sensor-pose` (#432).
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a
