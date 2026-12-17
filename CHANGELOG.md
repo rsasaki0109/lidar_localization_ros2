@@ -18,6 +18,10 @@
   other rejected settings do, instead of ending the process. The error is logged, the
   node stays unconfigured, and configure works again after the parameter is corrected.
   In a component container the other nodes keep running.
+- `publish_odom_from_localization.py` (`publish_localizer_pose_odom` in
+  `nav2_navigation.launch.py`) publishes `twist.linear` in the base frame, as
+  nav_msgs/Odometry defines it. It was in the odom frame: a robot driving straight ahead
+  after a 90 degree left turn read as `linear.x` 0 and `linear.y` 1.
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a
