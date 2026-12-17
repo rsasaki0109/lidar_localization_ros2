@@ -974,6 +974,18 @@ if(BUILD_TESTING)
   add_executable(test_occupancy_map_generation test/test_occupancy_map_generation.cpp)
   target_include_directories(test_occupancy_map_generation PRIVATE include)
   add_test(NAME occupancy_map_generation COMMAND test_occupancy_map_generation)
+  # An unknown option is refused; every documented one gets as far as reading the map.
+  add_test(NAME occupancy_map_unknown_option
+    COMMAND generate_occupancy_map_from_pcd --pcd missing.pcd --output-dir . --inflate-radius 0.2)
+  set_tests_properties(occupancy_map_unknown_option PROPERTIES
+    PASS_REGULAR_EXPRESSION "unexpected argument: --inflate-radius\n")
+  add_test(NAME occupancy_map_known_options
+    COMMAND generate_occupancy_map_from_pcd --pcd missing.pcd --output-dir . --map-name m
+      --resolution 0.2 --obstacle-height-m 0.4 --max-obstacle-height-m 2 --min-points-per-cell 2
+      --inflate-radius-m 0.6 --padding-m 5 --reference-csv r.csv --route-padding-m 20
+      --ground-band-m 1 --x-min 0 --x-max 1 --y-min 0 --y-max 1)
+  set_tests_properties(occupancy_map_known_options PROPERTIES
+    PASS_REGULAR_EXPRESSION "cannot read point cloud: missing.pcd")
 
   add_executable(test_motion_duration_pair test/test_motion_duration_pair.cpp)
   target_link_libraries(test_motion_duration_pair
