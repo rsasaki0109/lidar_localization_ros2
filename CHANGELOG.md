@@ -86,6 +86,10 @@
 - `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
   probability of the registration (its score divided by the number of source points),
   NaN for the other backends.
+- `/alignment_status` adds `initial_pose_generation`: the number of pose resets since the
+  node started, by an accepted `/initialpose` or a local reacquisition. A refused
+  `/initialpose` does not count. `initialpose_received` stays true after the first one,
+  so a monitor that keeps a history of the status could not see a later reset.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

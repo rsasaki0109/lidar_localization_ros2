@@ -289,6 +289,7 @@ PCLLocalization::prepareAlignmentDiagnosticValuesInput(
   diagnostic_input.correction_across_m = status_correction_across_m_;
   diagnostic_input.correction_yaw_signed_deg = status_correction_yaw_signed_deg_;
   diagnostic_input.transform_probability = status_transform_probability_;
+  diagnostic_input.initial_pose_generation = callback_state_coordinator_.initialPoseGeneration();
   diagnostic_input.map_distance_filter_status = status_map_distance_filter_status_;
   diagnostic_input.map_distance_filter_m = status_map_distance_filter_m_;
   diagnostic_input.map_distance_filter_kept_ratio = status_map_distance_filter_kept_ratio_;

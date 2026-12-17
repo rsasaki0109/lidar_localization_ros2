@@ -27,6 +27,7 @@ void exercise(bool early_tf, int invalid)
   pose->pose.pose.position.x = 1;
   node.initialPoseReceived(pose);
   assert(node.has_last_good_map_to_odom_);
+  assert(node.callback_state_coordinator_.initialPoseGeneration() == 1);
   node.odom_bridge_transform_history_.push_back(tf);
   node.has_last_odom_bridge_source_advance_node_stamp_ = true;
   node.last_odom_bridge_source_advance_node_stamp_ = tf.header.stamp;
@@ -38,6 +39,8 @@ void exercise(bool early_tf, int invalid)
   if (invalid == 1) {reset->header.frame_id = "wrong_frame";}
   if (invalid == 2) {reset->pose.pose.position.x = std::numeric_limits<double>::quiet_NaN();}
   node.initialPoseReceived(reset);
+  // A refused pose does not count (initial_pose_generation on /alignment_status).
+  assert(node.callback_state_coordinator_.initialPoseGeneration() == (invalid ? 1u : 2u));
   assert(node.prediction_state_.last_accepted_pose_matrix(0, 3) == (invalid ? 1 : 10));
   assert(node.has_last_good_map_to_odom_ == (invalid || early_tf));
   assert(node.odom_bridge_transform_history_.empty() == !invalid);
