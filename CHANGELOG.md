@@ -63,7 +63,8 @@
   Tracked As If It Were Right".
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
-  detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
+  detectors against that (#412; `--on-map` leaves out clouds off the map); `replay.c`
+  takes `NDT_RES`. troubleshooting.md now
   states the NDT resolution of the 40 % / 81 % trigger rates (81 % is at 1.0 m; 36 % at
   0.5 m).
 - docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans

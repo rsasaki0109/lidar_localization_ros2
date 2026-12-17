@@ -134,17 +134,17 @@ topic; 2887 clouds).
 gcc -O2 -o probe probe.c ...   # as replay.c
 ./probe in/map.bin in/scans.bin in/gt.bin probe_in.csv
 NDT_RES=1.0 ./probe out/map.bin out/scans.bin out/gt.bin probe_out.csv
-python probe_an.py probe_in.csv probe_out.csv
+python probe_an.py --on-map in probe_in.csv
+python probe_an.py --on-map out probe_out.csv
 ```
 
 ### Results
 
 Only clouds on the map count: those with at least half of their points, placed at the
-ground-truth pose, within 0.5 m of a map point. `probe_an.py` does not check this: drop the
-other rows of the CSV first. `outdoor_hard_01a` leaves the map from 188 to 312 s after
-its first cloud. There NDT has little or nothing to pull a seed back with, and the
-tracking runs below accept no cloud. An earlier version of this table counted those
-clouds, which made the outdoor base rate 30 % and the trigger's rate 66 %.
+ground-truth pose, within 0.5 m of a map point (`--on-map`). `outdoor_hard_01a` leaves the
+map from 188 to 312 s after its first cloud, and there NDT has little or nothing to pull a
+seed back with. An earlier version of this table counted those clouds, which made the
+outdoor base rate 30 % and the trigger's rate 66 %.
 
 | | `indoor_hard_01` (NDT 0.5 m) | `outdoor_hard_01a` (NDT 1.0 m) |
 |---|---|---|
@@ -165,9 +165,9 @@ would drop (75 % indoors, 89 % outdoors). Outdoors the probe ran at the resoluti
 outdoor tracking below uses; at 0.5 m the trigger fires on 36 % of the outdoor clouds
 (precision 9 %, recall 14 %). `weak_ratio` divides eigenvalues of translation (m) and
 rotation (rad), and far points make the rotation ones large, so the ratio is small on
-clouds that pin every horizontal direction. Neither alternative is a
-better trigger: outdoors neither flags a single cloud on the map, and indoors the xy
-block's ratio misses half of the weak clouds and the length-normalised one nearly all.
+clouds that pin every horizontal direction. Neither alternative is a better trigger:
+outdoors neither flags a single cloud on the map, and indoors the xy block's ratio misses
+half of the weak clouds and the length-normalised one nearly all.
 
 What a misfire costs depends on the seed. With an exact odometry it drops a correction
 the seed did not need. With an odometry that reads long it keeps the error along the
@@ -180,8 +180,10 @@ the whole sequence:
 | 5 % long (`SCALE` 1.05) | 0.12 | 4.92 | 2.93 | 8.69 |
 | 10 % long (`SCALE` 1.10) | 0.19 | 9.82 | 5.87 | 17.21 |
 
-From 188 s on no run accepts another scan: the odometry alone carries the pose to the
-end.
+With remapping off, the last accepted scan is at 184 s (5 % long) and 183 s (10 %), just
+before the map ends. With it on, tracking is lost on the map: the last one is at 68 s and
+43 s. After its last accepted scan each run follows the odometry alone, so most of the
+whole-sequence error with remapping off comes from the part off the map.
 
 ```bash
 NDT_RES=1.0 INLIER_DISTANCE_M=0.2 MIN_INLIER_RATIO=0.6 \
