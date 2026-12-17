@@ -64,13 +64,13 @@
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
   detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
-  states the NDT resolution of the 39 % / 66 % trigger rates (66 % is at 1.0 m; 32 % at
+  states the NDT resolution of the 40 % / 81 % trigger rates (81 % is at 1.0 m; 36 % at
   0.5 m).
 - docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
-  that pin the dropped direction (on Koide 39 % of `indoor_hard_01`'s scans and 66 % of
-  `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it raised
-  `outdoor_hard_01a`'s RMSE about threefold: turn it on only with an odometry whose
-  scale you trust.
+  that pin the dropped direction (on Koide 40 % of `indoor_hard_01`'s scans on the map
+  and 81 % of `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it
+  raised `outdoor_hard_01a`'s RMSE from 0.1-0.2 m to 5-10 m before the drive leaves the
+  map: turn it on only with an odometry whose scale you trust.
 - New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
   `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
   `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
