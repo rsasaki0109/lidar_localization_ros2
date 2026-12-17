@@ -90,8 +90,7 @@ Use this minimum checklist before changing runtime code:
 source scripts/setup_local_env.sh
 ros2 launch lidar_localization_ros2 nav2_lidar_localization.launch.py \
   map_path:=/absolute/path/to/map.ply \
-  cloud_topic:=/your/points \
-  use_odom:=false
+  cloud_topic:=/your/points
 
 # in another terminal
 ros2 topic echo /alignment_status --once

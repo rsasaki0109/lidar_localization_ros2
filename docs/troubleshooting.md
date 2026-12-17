@@ -83,11 +83,12 @@ ros2 launch lidar_localization_ros2 nav2_lidar_localization.launch.py \
 
 # other terminal
 ros2 topic echo /alignment_status --once
-ros2 topic echo /pcl_pose --once
+ros2 topic echo /localization/pose_with_covariance --once
 ros2 run tf2_ros tf2_echo map base_link
 ```
 
-If `/pcl_pose` never updates, inspect `/alignment_status` next.
+It needs an initial pose (RViz "2D Pose Estimate" on `/initialpose`) and an
+`odom -> base_link` TF. If the pose never updates, inspect `/alignment_status` next.
 
 `/alignment_status` stays silent while no scan is processed; the runtime health
 watchdog says which input is missing or whether a callback is stuck:

@@ -29,8 +29,8 @@ From a mapping bag and a TUM/GT trajectory aligned to the map frame:
 
 ```bash
 ros2 run lidar_localization_ros2 tum_trajectory_to_pose_reference_csv_for_rosbag2.py \
-  --trajectory /path/to/mapping_trajectory.txt \
-  --bag /path/to/mapping_bag \
+  --input /path/to/mapping_trajectory.txt \
+  --bag-path /path/to/mapping_bag \
   --output-csv /path/to/site_reference.csv \
   --output-initial-pose-yaml /path/to/site_initial_pose.yaml
 ```
