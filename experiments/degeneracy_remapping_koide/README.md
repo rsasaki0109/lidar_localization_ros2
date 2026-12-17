@@ -148,7 +148,7 @@ outdoor base rate 30 % and the trigger's rate 66 %.
 
 | | `indoor_hard_01` (NDT 0.5 m) | `outdoor_hard_01a` (NDT 1.0 m) |
 |---|---|---|
-| clouds on the map, of those taken | 455 of 476 | 392 of 578 |
+| clouds on the map, of those probed | 455 of 476 | 392 of 493 (578 taken) |
 | median RMS range of a cloud | 2.7 m | 15.6 m |
 | weak along the trigger's direction (base rate) | 19 % | 18 % |
 | the trigger fires on | 40 % | 81 % |
