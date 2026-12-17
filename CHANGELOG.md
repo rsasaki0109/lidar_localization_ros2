@@ -13,6 +13,11 @@
 - A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
   now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
   next scan cropped the file's map again and the topic's map was never used.
+- **Behaviour change:** an invalid `registration_method` or `ndt_neighbor_search_method`
+  (or a small_gicp method without small_gicp) makes the configure transition fail, as
+  other rejected settings do, instead of ending the process. The error is logged, the
+  node stays unconfigured, and configure works again after the parameter is corrected.
+  In a component container the other nodes keep running.
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a

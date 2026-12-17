@@ -166,11 +166,9 @@ lidar_localization::RegistrationEngineConfig PCLLocalization::registrationEngine
   return config;
 }
 
-void PCLLocalization::initializeRegistration()
+bool PCLLocalization::initializeRegistration()
 {
-  if (!registration_engine_.configure(registrationEngineConfig())) {
-    exit(EXIT_FAILURE);
-  }
+  return registration_engine_.configure(registrationEngineConfig());
 }
 
 void PCLLocalization::initialPoseReceived(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg)

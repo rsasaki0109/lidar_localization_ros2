@@ -207,7 +207,7 @@ public:
   void loadImuPreintegrationParameters();
   void initializeParameters();
   void initializePubSub();
-  void initializeRegistration();
+  bool initializeRegistration();
   void releaseRuntimeResources(bool leak_target_clouds_for_shutdown = false);
   void initialPoseReceived(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg);
   // Restarts tracking at an admitted reset, with the IMU state at the given velocity
