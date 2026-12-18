@@ -1,6 +1,8 @@
 #ifndef LIDAR_LOCALIZATION_ODOM_INTEGRATION_POLICY_HPP_
 #define LIDAR_LOCALIZATION_ODOM_INTEGRATION_POLICY_HPP_
 
+#include <cmath>
+
 #include <Eigen/Core>
 #include <Eigen/Geometry>
 
@@ -61,7 +63,9 @@ inline OdomAdmissionDecision decideOdomAdmission(const OdomAdmissionInput & inpu
     decision.accepted = false;
     return decision;
   }
-  if (input.dt_odom_sec > input.max_odom_interval_sec) {
+  // In either direction: odometry stamped that far back is a restarted clock, and the
+  // caller starts over from its stamp instead of waiting for it to catch up.
+  if (std::abs(input.dt_odom_sec) > input.max_odom_interval_sec) {
     decision.status = OdomAdmissionStatus::kIntervalTooLarge;
     decision.accepted = false;
     return decision;
