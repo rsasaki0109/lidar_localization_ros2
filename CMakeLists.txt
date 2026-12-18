@@ -923,6 +923,11 @@ if(BUILD_TESTING)
   add_test(NAME local_map_async_rebuild COMMAND test_local_map_async_rebuild)
   set_tests_properties(local_map_async_rebuild PROPERTIES TIMEOUT 120)
 
+  add_executable(test_map_from_topic test/test_map_from_topic.cpp)
+  target_link_libraries(test_map_from_topic lidar_localization_core)
+  add_test(NAME map_from_topic COMMAND test_map_from_topic)
+  set_tests_properties(map_from_topic PROPERTIES TIMEOUT 120)
+
   add_executable(test_registration_target_search_tree
     test/test_registration_target_search_tree.cpp)
   target_link_libraries(test_registration_target_search_tree
