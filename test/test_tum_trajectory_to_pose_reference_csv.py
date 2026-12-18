@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import re
 import subprocess
 import sys
 import tempfile
@@ -37,6 +38,14 @@ class TestTumTrajectoryToPoseReferenceCsv(unittest.TestCase):
             self.assertIn("rows_written: 2", result.stdout)
             self.assertNotIn("output_initial_pose_yaml", result.stdout)
             self.assertEqual(len(csv_path.read_text(encoding="utf-8").splitlines()), 3)
+
+    def test_site_setup_command_uses_real_options(self):
+        text = (ROOT / "docs" / "site_setup.md").read_text(encoding="utf-8")
+        name = "tum_trajectory_to_pose_reference_csv_for_rosbag2.py"
+        command = re.search(rf"{re.escape(name)}((?: \\\n.*)+)", text).group(1)
+        source = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        known = set(re.findall(r'"(--[a-z-]+)"', source))
+        self.assertLessEqual(set(re.findall(r"--[a-z-]+", command)), known)
 
 
 if __name__ == "__main__":

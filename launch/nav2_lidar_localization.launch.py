@@ -1,13 +1,33 @@
 import os
+import sys
 
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 
 from ament_index_python.packages import get_package_share_directory
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from launch_param_overrides import resolve_parameter_overrides  # noqa: E402
+
+# Node parameters that a launch argument overrides only when it is set.
+# Empty arguments keep the parameter YAML value, or the fallback below.
+# enable_map_odom_tf and use_imu_preintegration have a launch default and
+# always override the YAML.
+PARAMETER_OVERRIDES = {
+    'use_sim_time': (bool, False),
+    'map_path': (str, '/map/map.pcd'),
+    'global_frame_id': (str, 'map'),
+    'odom_frame_id': (str, 'odom'),
+    'base_frame_id': (str, 'base_link'),
+    'enable_map_odom_tf': (bool, True),
+    'use_imu_preintegration': (bool, False),
+    'imu_preintegration_use_base_frame_transform': (bool, False),
+    'use_continuous_time_deskew': (bool, True),
+    'continuous_time_deskew_reference_time_sec': (float, 0.0),
+}
 
 
 def generate_launch_description():
@@ -30,11 +50,7 @@ def generate_launch_description():
         'localization_param_dir',
         default=default_localization_param_dir)
 
-    global_frame_id = LaunchConfiguration('global_frame_id', default='map')
-    odom_frame_id = LaunchConfiguration('odom_frame_id', default='odom')
-    base_frame_id = LaunchConfiguration('base_frame_id', default='base_link')
-    use_sim_time = LaunchConfiguration('use_sim_time', default='false')
-    enable_map_odom_tf = LaunchConfiguration('enable_map_odom_tf', default='true')
+    base_frame_id = LaunchConfiguration('resolved_base_frame_id')
     cloud_topic = LaunchConfiguration('cloud_topic', default='/velodyne_points')
     twist_topic = LaunchConfiguration('twist_topic', default='/twist')
     imu_topic = LaunchConfiguration('imu_topic', default='/imu/data')
@@ -54,21 +70,26 @@ def generate_launch_description():
     imu_tf_roll = LaunchConfiguration('imu_tf_roll', default='0.0')
     imu_tf_pitch = LaunchConfiguration('imu_tf_pitch', default='0.0')
     imu_tf_yaw = LaunchConfiguration('imu_tf_yaw', default='0.0')
-    use_imu_preintegration = LaunchConfiguration(
-        'use_imu_preintegration', default='false')
-    imu_preintegration_use_base_frame_transform = LaunchConfiguration(
-        'imu_preintegration_use_base_frame_transform', default='false')
-    use_continuous_time_deskew = LaunchConfiguration(
-        'use_continuous_time_deskew', default='true')
-    continuous_time_deskew_reference_time_sec = LaunchConfiguration(
-        'continuous_time_deskew_reference_time_sec', default='0.0')
 
     ld.add_action(DeclareLaunchArgument('localization_param_dir', default_value=default_localization_param_dir))
-    ld.add_action(DeclareLaunchArgument('global_frame_id', default_value='map'))
-    ld.add_action(DeclareLaunchArgument('odom_frame_id', default_value='odom'))
-    ld.add_action(DeclareLaunchArgument('base_frame_id', default_value='base_link'))
-    ld.add_action(DeclareLaunchArgument('use_sim_time', default_value='false'))
-    ld.add_action(DeclareLaunchArgument('enable_map_odom_tf', default_value='true'))
+    ld.add_action(DeclareLaunchArgument(
+        'map_path', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: /map/map.pcd).'))
+    ld.add_action(DeclareLaunchArgument(
+        'global_frame_id', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: map).'))
+    ld.add_action(DeclareLaunchArgument(
+        'odom_frame_id', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: odom).'))
+    ld.add_action(DeclareLaunchArgument(
+        'base_frame_id', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: base_link).'))
+    ld.add_action(DeclareLaunchArgument(
+        'use_sim_time', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: false).'))
+    ld.add_action(DeclareLaunchArgument(
+        'enable_map_odom_tf', default_value='true',
+        description='Nav2 needs map -> odom: overrides the parameter YAML.'))
     ld.add_action(DeclareLaunchArgument('cloud_topic', default_value='/velodyne_points'))
     ld.add_action(DeclareLaunchArgument('twist_topic', default_value='/twist'))
     ld.add_action(DeclareLaunchArgument('imu_topic', default_value='/imu/data'))
@@ -88,13 +109,22 @@ def generate_launch_description():
     ld.add_action(DeclareLaunchArgument('imu_tf_roll', default_value='0.0'))
     ld.add_action(DeclareLaunchArgument('imu_tf_pitch', default_value='0.0'))
     ld.add_action(DeclareLaunchArgument('imu_tf_yaw', default_value='0.0'))
-    ld.add_action(DeclareLaunchArgument('use_imu_preintegration', default_value='false'))
-    ld.add_action(DeclareLaunchArgument('imu_preintegration_use_base_frame_transform', default_value='false'))
     ld.add_action(DeclareLaunchArgument(
-        'use_continuous_time_deskew', default_value='true',
+        'use_imu_preintegration', default_value='false',
+        description='Overrides the parameter YAML; pass true to use the IMU.'))
+    ld.add_action(DeclareLaunchArgument(
+        'imu_preintegration_use_base_frame_transform', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: false).'))
+    ld.add_action(DeclareLaunchArgument(
+        'use_continuous_time_deskew', default_value='',
         description='Deskew scans when point timing and motion data are ready; '
-                    'otherwise keep the input scan unchanged.'))
-    ld.add_action(DeclareLaunchArgument('continuous_time_deskew_reference_time_sec', default_value='0.0'))
+                    'otherwise keep the input scan unchanged.'
+                    ' Empty keeps the parameter YAML value (fallback: true).'))
+    ld.add_action(DeclareLaunchArgument(
+        'continuous_time_deskew_reference_time_sec', default_value='',
+        description='Empty keeps the parameter YAML value (fallback: 0.0).'))
+    ld.add_action(resolve_parameter_overrides(
+        'localization_param_dir', 'lidar_localization', PARAMETER_OVERRIDES))
 
     # Static TF: base_link → velodyne (adjust per robot)
     lidar_tf = Node(
@@ -123,21 +153,7 @@ def generate_launch_description():
         package='lidar_localization_ros2',
         executable='lidar_localization_node',
         parameters=[localization_param_dir,
-                    {
-                        'use_sim_time': ParameterValue(use_sim_time, value_type=bool),
-                        'enable_map_odom_tf': ParameterValue(enable_map_odom_tf, value_type=bool),
-                        'global_frame_id': global_frame_id,
-                        'odom_frame_id': odom_frame_id,
-                        'base_frame_id': base_frame_id,
-                        'use_imu_preintegration': ParameterValue(
-                            use_imu_preintegration, value_type=bool),
-                        'imu_preintegration_use_base_frame_transform': ParameterValue(
-                            imu_preintegration_use_base_frame_transform, value_type=bool),
-                        'use_continuous_time_deskew': ParameterValue(
-                            use_continuous_time_deskew, value_type=bool),
-                        'continuous_time_deskew_reference_time_sec': ParameterValue(
-                            continuous_time_deskew_reference_time_sec, value_type=float),
-                    }],  # Nav2: publish map→odom
+                    LaunchConfiguration('lidar_localization_override_file')],
         remappings=[
             ('/cloud', cloud_topic),
             ('/twist', twist_topic),

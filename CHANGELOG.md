@@ -18,6 +18,15 @@
   directly with bbs3d needs `-p enable_registration_scoring:=true`; the quickstart and
   the launch files already turn it on, and quickstart refuses `--global-search-engine
   bbs3d --no-global-registration-scoring` (docs/global_localization.md).
+- **Behaviour change:** `nav2_lidar_localization.launch.py` no longer overwrites the
+  parameter YAML with the defaults of its frame, `use_sim_time`, deskew and
+  `imu_preintegration_use_base_frame_transform` arguments, as the two other localization
+  launch files since #144. It takes `map_path`, which the troubleshooting guide already
+  passed and the node never got. Its `enable_map_odom_tf` (true) and
+  `use_imu_preintegration` (false) still override the YAML unless given (docs/runtime.md).
+- `param/localization.yaml` starts from a valid quaternion (`initial_pose_qw: 1.0`); all
+  zeros gave an invalid first `/pcl_pose` and TF. The command in docs/site_setup.md uses
+  the converter's real options.
 - `lidar_localization_core` is installed and exported by the ROS 2 package as well:
   `find_package(lidar_localization_ros2)` and link
   `lidar_localization_ros2::lidar_localization_core` (headers under
