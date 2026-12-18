@@ -237,8 +237,11 @@ CallbackReturn PCLLocalization::on_configure(const rclcpp_lifecycle::State &)
     }
   }
   initializeParameters();
+  // Before the publishers and subscriptions, so that a failure leaves nothing to undo.
+  if (!initializeRegistration()) {
+    return CallbackReturn::FAILURE;
+  }
   initializePubSub();
-  initializeRegistration();
 
   path_ptr_ = std::make_shared<nav_msgs::msg::Path>();
   path_ptr_->header.frame_id = global_frame_id_;

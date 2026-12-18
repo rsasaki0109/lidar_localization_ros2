@@ -905,6 +905,12 @@ if(BUILD_TESTING)
   add_test(NAME removed_parameters COMMAND test_removed_parameters)
   set_tests_properties(removed_parameters PROPERTIES TIMEOUT 30)
 
+  add_executable(test_configure_failure test/test_configure_failure.cpp)
+  target_link_libraries(test_configure_failure
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME configure_failure COMMAND test_configure_failure)
+  set_tests_properties(configure_failure PROPERTIES TIMEOUT 30)
+
   lidar_localization_add_core_c_api_test()
 
   # The whole map check (scripts/check_map_for_localization.py) on a synthetic
