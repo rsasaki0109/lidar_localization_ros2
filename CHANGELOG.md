@@ -22,6 +22,9 @@
   `nav2_navigation.launch.py`) publishes `twist.linear` in the base frame, as
   nav_msgs/Odometry defines it. It was in the odom frame: a robot driving straight ahead
   after a 90 degree left turn read as `linear.x` 0 and `linear.y` 1.
+- `generate_occupancy_map_from_pcd` refuses an option it does not know (exit code 2 and
+  the usage) instead of ignoring it: `--inflate-radius 0.2` for `--inflate-radius-m 0.2`
+  wrote a map with the default radius.
 - **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
   (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
   node logs an error at startup and every query answers no candidates and a

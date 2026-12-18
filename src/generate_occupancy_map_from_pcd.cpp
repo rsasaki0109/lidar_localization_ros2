@@ -11,6 +11,7 @@
 #include <iostream>
 #include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -38,6 +39,11 @@ constexpr const char * kUsage =
   "  --route-padding-m M         padding around the route (default 20.0)\n"
   "  --ground-band-m M           ground band above the route height (default 1.0)\n"
   "  --x-min/--x-max/--y-min/--y-max M   explicit crop instead of the map extent\n";
+
+const std::set<std::string> kOptions{
+  "pcd", "output-dir", "map-name", "resolution", "obstacle-height-m", "max-obstacle-height-m",
+  "min-points-per-cell", "inflate-radius-m", "padding-m", "reference-csv", "route-padding-m",
+  "ground-band-m", "x-min", "x-max", "y-min", "y-max"};
 
 std::vector<std::array<double, 3>> readRoute(const std::string & path)
 {
@@ -93,7 +99,7 @@ int main(int argc, char ** argv)
       std::cout << kUsage;
       return 0;
     }
-    if (key.rfind("--", 0) != 0 || i + 1 >= argc) {
+    if (key.rfind("--", 0) != 0 || kOptions.count(key.substr(2)) == 0 || i + 1 >= argc) {
       std::cerr << "unexpected argument: " << key << "\n" << kUsage;
       return 2;
     }
