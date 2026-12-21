@@ -360,6 +360,28 @@ against 8.8 elsewhere), the supervisor withheld both as aliased, and no reset wa
 published; the gate stayed stopped. These are two runs of one window, not a
 recovery rate.
 
+Eighteen kidnaps of the same window (at 25, 45 and 65 s; 10 m and 0 or 30 deg, 30 m and
+20 or -60 deg, 50 m and -30 deg, 100 m and 90 deg off, in varying directions), one run
+each, main and the changed version alternating on the same 4 vCPUs, both with the
+settings above and G2 on 4 threads. The changed version keeps the scans the crop
+failure guard refuses and sets `max_walk_answer_age_sec: 25.0` and
+`hold_until_reset_verified:=true`:
+
+| | main | changed |
+| --- | --- | --- |
+| gate stopped | 18 of 18, median 5.1 s, at most 13.2 s | the same |
+| within 2 m for 10 s before the window ended | 14 of 18 | **18 of 18** |
+| the four cases whose crop failure guard was active on main | 0 of 4 | 4 of 4 |
+| time to that, over the 14 cases both recovered | median 41.5 s | median 42.1 s |
+| gate passed after stopping, pose more than 2 m off | 0 s | 0 s |
+| gate resumed after tracking was back | median 2.1 s (13 cases) | median 18.1 s, at most 63.9 s (14 cases; the window ended first in 4) |
+
+So keeping the scans is what recovers more, and the hold is a price paid for a case these
+runs did not contain: in an earlier sweep one reset tracked 6-10 m off along the road
+with good fitness, and the gate without the hold passed commands for 31.4 s. The robot
+still drives on a wrong pose until the first stop. One window of one drive, one run per
+case: not a general recovery rate.
+
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).
 

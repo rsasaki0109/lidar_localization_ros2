@@ -663,7 +663,10 @@ as in normal tracking:
 - Scans are kept also while the crop failure guard refuses them (the lost pose left the
   map for more than 100 scans); they are prepared, not aligned. Without them the replay
   met a gap of seconds before the reset and lost track there: in three Istanbul kidnap
-  sweeps the first reset failed in all 15 runs whose guard was active.
+  sweeps the first reset failed in all 15 runs whose guard was active. In an
+  interleaved comparison of 18 kidnaps (docs/runtime.md, "A kidnap on a public
+  dataset"), the four whose guard was active recovered 0 of 4 times without them and 4
+  of 4 with them.
 
 The closed loop of the previous section (fast settings, `use_imu_preintegration:
 true`, ten stops at 10, 30, 50, 60 and 70 s into the lap), on 2026-11-17 with 4 vCPUs
