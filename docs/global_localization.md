@@ -660,13 +660,10 @@ as in normal tracking:
 - The reset is applied as before when its own scan, or one within 0.25 s after it,
   was not kept, or when the replay rejects more than 3 scans in a row, accepts fewer
   than 90%, rejects the last scan, or falls 20 s behind.
-- A replay that tracked at least 5 scans, and at least half of those it replayed,
-  before it failed, is not thrown away when `use_twist_prediction` is on and its last
-  accepted scan is at most 5 s older than the newest one: the reset moves from that
-  last accepted pose by the twist of each kept scan after it up to the newest scan. In
-  the Istanbul kidnap sweep a right answer (0.4-1.8 m off) was tracked through 12 of
-  15 and 47 of 51 scans, then failed, and the stale pose applied as it was could not
-  recover.
+- Scans are kept also while the crop failure guard refuses them (the lost pose left the
+  map for more than 100 scans); they are prepared, not aligned. Without them the replay
+  met a gap of seconds before the reset and lost track there: in three Istanbul kidnap
+  sweeps the first reset failed in all 15 runs whose guard was active.
 
 The closed loop of the previous section (fast settings, `use_imu_preintegration:
 true`, ten stops at 10, 30, 50, 60 and 70 s into the lap), on 2026-11-17 with 4 vCPUs

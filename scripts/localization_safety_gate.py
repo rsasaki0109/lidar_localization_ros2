@@ -83,9 +83,7 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
                 "hold_until_reset_verified", defaults.hold_until_reset_verified
             ).value
         ),
-        supervisor_name=str(
-            declare("supervisor_name", defaults.supervisor_name).value
-        ),
+        supervisor_name=str(declare("supervisor_name", defaults.supervisor_name).value),
     )
     health_topic = declare("health_topic", "/diagnostics").value
     cmd_in = declare("cmd_vel_in", "cmd_vel_in").value

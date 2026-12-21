@@ -832,9 +832,9 @@ def reset_verification(state: SupervisorState) -> tuple[bool, str]:
     reset can put the localizer on a pose a few metres off along a road that it
     then tracks with good fitness; only the cross-check tells it apart.
     """
-    if state.name in _EPISODE_STATES or state.name == STATE_EXHAUSTED:
-        if state.last_reset_sec is not None or state.alias_confirmed:
-            return False, f"reset not verified yet ({state.name})"
+    in_episode = state.name in _EPISODE_STATES or state.name == STATE_EXHAUSTED
+    if in_episode and (state.last_reset_sec is not None or state.alias_confirmed):
+        return False, f"reset not verified yet ({state.name})"
     return True, "no unverified reset"
 
 

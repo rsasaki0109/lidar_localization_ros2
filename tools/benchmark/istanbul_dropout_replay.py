@@ -502,7 +502,10 @@ def analyze_kidnap(out, kidnap, ref, t_start, duration, near_m=2.0, hold_sec=10.
         (
             e
             for e in after
-            if stop and e["kind"] == "cmd" and e["wall"] > stop["wall"] and e["vx"] > 0.1
+            if stop
+            and e["kind"] == "cmd"
+            and e["wall"] > stop["wall"]
+            and e["vx"] > 0.1
         ),
         None,
     )
