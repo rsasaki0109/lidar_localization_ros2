@@ -145,6 +145,9 @@ bool PCLLocalization::advanceStaleResetReplay(
   }
   auto & replay = *stale_reset_replay_;
   const auto give_up = [&](const std::string & why) {
+      if (moveStaleResetFromPartialReplay(stamp, scan_stamp_sec, replay, why)) {
+        return true;
+      }
       RCLCPP_WARN(
         get_logger(),
         "reset %.1f s older than the scan applied as it is: replay %s "
@@ -264,5 +267,69 @@ bool PCLLocalization::advanceStaleResetReplay(
   applyInitialPose(moved, false, velocity);
   // Keep the motion tracked on the way, so the next scan is seeded with it.
   prediction_state_ = moved_track;
+  return true;
+}
+
+bool PCLLocalization::moveStaleResetFromPartialReplay(
+  const builtin_interfaces::msg::Time & stamp,
+  double scan_stamp_sec,
+  const StaleResetReplay & replay,
+  const std::string & why)
+{
+  // Only a twist carries the reset over the scans the replay did not track.
+  if (!use_twist_prediction_ || !current_pose_with_cov_stamped_ptr_) {
+    return false;
+  }
+  const auto & track = replay.track;
+  if (!lidar_localization::staleResetReplayPartialUsable(
+      stale_reset_replay_params_, replay.progress, track.last_accepted_pose_time_sec,
+      scan_stamp_sec))
+  {
+    return false;
+  }
+  // From the last tracked pose, by the twist of each kept scan after it, then of
+  // this scan.
+  Eigen::Matrix4f pose = track.last_accepted_pose_matrix;
+  double pose_sec = track.last_accepted_pose_time_sec;
+  std::optional<lidar_localization::TimestampedTwist> last_twist;
+  std::vector<double> steps_sec;
+  for (const auto & kept : stale_reset_scans_) {
+    if (kept.first > pose_sec && kept.first < scan_stamp_sec) {
+      steps_sec.push_back(kept.first);
+    }
+  }
+  steps_sec.push_back(scan_stamp_sec);
+  for (const double step_sec : steps_sec) {
+    std::optional<lidar_localization::TimestampedTwist> twist;
+    {
+      std::lock_guard<std::mutex> history_lock(twist_history_mutex_);
+      twist = twist_history_.atOrBefore(step_sec);
+    }
+    if (!twist) {
+      return false;
+    }
+    pose = applyTwistPrediction(
+      pose,
+      lidar_localization::clampPredictionDt(step_sec, pose_sec, max_twist_prediction_dt_),
+      *twist);
+    pose_sec = step_sec;
+    last_twist = twist;
+  }
+  const Eigen::Vector3d velocity =
+    pose.block<3, 3>(0, 0).cast<double>() * last_twist->linear;
+  RCLCPP_WARN(
+    get_logger(),
+    "reset %.1f s older than the scan: replay %s (%d of %d scans accepted), moved on "
+    "%.1f s by the twist from the last tracked scan: %.2f m to (%.2f, %.2f)",
+    scan_stamp_sec - replay.reset_stamp_sec, why.c_str(), replay.progress.accepted,
+    replay.progress.steps, scan_stamp_sec - track.last_accepted_pose_time_sec,
+    (pose.block<3, 1>(0, 3) - currentPoseMatrix().block<3, 1>(0, 3)).norm(), pose(0, 3),
+    pose(1, 3));
+  auto moved = std::make_shared<geometry_msgs::msg::PoseWithCovarianceStamped>(
+    *current_pose_with_cov_stamped_ptr_);
+  moved->header.stamp = stamp;
+  moved->pose.pose = tf2::toMsg(Eigen::Affine3d(pose.cast<double>()));
+  stale_reset_replay_.reset();
+  applyInitialPose(moved, false, velocity);
   return true;
 }

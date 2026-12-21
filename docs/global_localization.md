@@ -460,6 +460,7 @@ candidate is allowed to be published repeatedly (the Phase 3 lesson). They are:
 | `recovery_fitness_threshold` | After a reset the supervisor waits for `/alignment_status` fitness back under this as *recovery evidence*. Launch arg `supervisor_recovery_fitness_threshold` (default `1.5`). **Do not loosen** on repetitive outdoor maps without GT cross-check: threshold `2.0` on Koide 180 s produced a rubric PASS that ground truth showed was an along-route aliased false confirm (~25–28 m off); see [g3_live_closed_loop.md](dev/g3_live_closed_loop.md) (Koide 180 s boundary characterization, 2026-07-03). |
 | `recovery_confirmation_samples` | The low-fitness recovery evidence must arrive for this many consecutive fresh, stable-tracking diagnostic samples before standing down. |
 | `settle_timeout_sec` | If recovery is not observed within this long, the attempt is counted failed. |
+| `max_walk_answer_age_sec` | After a settle timeout, the next candidate of the same answer is published only while that answer's query is at most this old; an older one cools down and queries again on a newer scan (reason `stale_answer_requery`). The next candidate is published as old as its query plus the settle timeout, by then too old for the localizer's stale-reset replay (`stale_reset_replay_max_age_sec`). Launch arg `supervisor_max_walk_answer_age_sec` (default `0`, no limit). |
 | `max_attempts` | Hard ceiling on attempts for one continuous problem; it only resets on confirmed recovery or when the request clears — never as a side effect of attempting — then the supervisor **gives up** and surfaces an error for an operator rather than looping. A request that clears during the last attempt (its query or the cooldown after it) ends the episode instead: back to idle (`request_cleared`), no give-up, and a reply that arrives after the request cleared is not published. |
 | `query_timeout_sec` | A query that returns nothing within this long is abandoned (counts against `max_attempts`). |
 | `confirm_cross_check` / `cross_check_mismatch_m` | Fitness alone confirms along-corridor aliases on self-similar maps, so after a settle-confirm (and after a localizer *self-cleared* recovery inside an episode whose reset never confirmed) the supervisor issues one more G2 query and compares the fix against the localizer pose at the fix scan stamp. Mismatch above the threshold (default `5.0` m) — or a trustworthy fix with **no** pose near its stamp — resumes the episode (`alias_confirmed` overrides the request flag) and immediately reseeds from the verify fix (`cross_check_reseed`, the freshest fix with fresh fix-to-fix velocity). A weak fix (below `min_candidate_score`) does not confirm either, and neither a weak fix nor one that fails the distinctiveness gate (`max_registration_fitness_ratio`) reseeds or is walked: the episode cools down and queries again. Launch args `supervisor_confirm_cross_check` (default `true`), `supervisor_cross_check_mismatch_m`. |
@@ -659,6 +660,13 @@ as in normal tracking:
 - The reset is applied as before when its own scan, or one within 0.25 s after it,
   was not kept, or when the replay rejects more than 3 scans in a row, accepts fewer
   than 90%, rejects the last scan, or falls 20 s behind.
+- A replay that tracked at least 5 scans, and at least half of those it replayed,
+  before it failed, is not thrown away when `use_twist_prediction` is on and its last
+  accepted scan is at most 5 s older than the newest one: the reset moves from that
+  last accepted pose by the twist of each kept scan after it up to the newest scan. In
+  the Istanbul kidnap sweep a right answer (0.4-1.8 m off) was tracked through 12 of
+  15 and 47 of 51 scans, then failed, and the stale pose applied as it was could not
+  recover.
 
 The closed loop of the previous section (fast settings, `use_imu_preintegration:
 true`, ten stops at 10, 30, 50, 60 and 70 s into the lap), on 2026-11-17 with 4 vCPUs

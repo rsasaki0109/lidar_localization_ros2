@@ -15,6 +15,15 @@
 // moves to that scan, with the velocity tracked on the way. A replay that loses
 // track (too many rejections in a row, too few accepted, the last scan rejected)
 // or falls max_age_sec behind changes nothing: the reset is applied as it is.
+//
+// Unless it tracked enough first: with twist prediction, a replay that accepted
+// partial_min_accepted scans, partial_min_accepted_ratio of those it replayed, and
+// lost track at most partial_max_extrapolation_sec before the newest scan moves the
+// reset from its last tracked pose on by the twist of each kept scan up to the
+// newest. On the Istanbul kidnap sweep (2026-12-21, 18 m/s) replays of right answers
+// accepted 12 of 15 and 47 of 51 scans and then rejected the last: applied as they
+// were, 9-16 s behind, the resets never matched a scan. A wrong reset matches no scan
+// from the start, so it still stays as it is.
 
 #include <cmath>
 #include <cstddef>
@@ -43,6 +52,12 @@ struct StaleResetReplayParams
   double step_sec{0.2};
   // Replay time per scan callback.
   double budget_sec{0.2};
+  // A replay that lost track still moves the reset (see the top) when it accepted
+  // this many scans, this share of those it replayed, and lost track at most this
+  // long before the newest scan.
+  int partial_min_accepted{5};
+  double partial_min_accepted_ratio{0.5};
+  double partial_max_extrapolation_sec{5.0};
 };
 
 struct StaleResetReplayPlan
@@ -173,6 +188,20 @@ inline std::string staleResetReplayFailure(
     return "too_few_accepted";
   }
   return "";
+}
+
+// Whether a replay that lost track tracked enough to move the reset on from its last
+// tracked pose (stamped last_tracked_sec) to the newest scan by the twist.
+inline bool staleResetReplayPartialUsable(
+  const StaleResetReplayParams & params, const StaleResetReplayProgress & progress,
+  double last_tracked_sec, double newest_scan_sec)
+{
+  const double extrapolation_sec = newest_scan_sec - last_tracked_sec;
+  return progress.accepted >= params.partial_min_accepted &&
+         static_cast<double>(progress.accepted) >=
+         params.partial_min_accepted_ratio * static_cast<double>(progress.steps) &&
+         std::isfinite(extrapolation_sec) && extrapolation_sec >= 0.0 &&
+         extrapolation_sec <= params.partial_max_extrapolation_sec;
 }
 
 }  // namespace lidar_localization

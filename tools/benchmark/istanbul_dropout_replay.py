@@ -7,7 +7,8 @@ usage: istanbul_dropout_replay.py --ws WS --fixture DIR --bag BAG --map PCD
                                   --start SEC --duration SEC --out DIR
                                   [--dropout AT:LEN ...] [--kidnap AT:DX:DY:DYAW]
                                   [--recovery GRID_YAML] [--preset FILE]
-                                  [--set KEY=VALUE ...]
+                                  [--set KEY=VALUE ...] [--g2-set KEY=VALUE ...]
+                                  [--supervisor-set KEY=VALUE ...]
 
 A relay sits between the bag's cloud topic and the localizer and drops the scans
 of each dropout (AT seconds into the window, LEN seconds long, by header stamp).
@@ -284,6 +285,9 @@ def run(args):
                 event_log_csv=str(out / "supervisor_events.csv"),
                 use_sim_time=True,
             )
+            for item in args.supervisor_set:
+                key, _, value = item.partition("=")
+                supervisor[key] = value
             procs.append(
                 start(
                     args.ws,
@@ -549,6 +553,13 @@ if __name__ == "__main__":
         default=[],
         metavar="KEY=VALUE",
         help="a global_localization_node parameter (with --recovery)",
+    )
+    parser.add_argument(
+        "--supervisor-set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="a reinitialization_supervisor_node parameter (with --recovery)",
     )
     args = parser.parse_args()
     if args.probe is not None:

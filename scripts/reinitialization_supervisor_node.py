@@ -121,6 +121,7 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("recovery_confirmation_samples", 3)
         self.declare_parameter("request_clear_confirms_recovery", False)
         self.declare_parameter("max_walk_candidates", 4)
+        self.declare_parameter("max_walk_answer_age_sec", 0.0)
         self.declare_parameter("confirm_cross_check", True)
         self.declare_parameter("cross_check_mismatch_m", 5.0)
         # Before publishing any BBS reset, require successive BBS fixes to
@@ -215,6 +216,9 @@ class ReinitializationSupervisorNode(Node):
                 self.get_parameter("recovery_confirmation_samples").value
             ),
             max_walk_candidates=int(self.get_parameter("max_walk_candidates").value),
+            max_walk_answer_age_sec=float(
+                self.get_parameter("max_walk_answer_age_sec").value
+            ),
             enable_confirm_cross_check=bool(
                 self.get_parameter("confirm_cross_check").value
             ),
@@ -878,6 +882,7 @@ class ReinitializationSupervisorNode(Node):
             "query_timeout",
             "weak_candidate_rejected",
             "recovery_unconfirmed",
+            "stale_answer_requery",
             "standdown_cleared",
             "confirm_cross_check_query",
             "self_clear_cross_check_query",

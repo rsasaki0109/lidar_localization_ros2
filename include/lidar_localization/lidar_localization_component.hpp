@@ -762,6 +762,13 @@ public:
     const pcl::PointCloud<pcl::PointXYZI>::Ptr & cloud,
     lidar_localization::CallbackStateCoordinator::StateLock & state_lock,
     std::uint64_t seed_generation);
+  // A replay that lost track after tracking enough: moves the reset on from its last
+  // tracked pose by the twist up to this scan; false when it cannot.
+  bool moveStaleResetFromPartialReplay(
+    const builtin_interfaces::msg::Time & stamp,
+    double scan_stamp_sec,
+    const StaleResetReplay & replay,
+    const std::string & why);
   void setRegistrationSourceCloud(const pcl::PointCloud<pcl::PointXYZI>::Ptr & source_cloud);
   void printAlignmentDebugInfo(
     const Eigen::Matrix4f & init_guess,

@@ -871,6 +871,38 @@ def test_walk_is_bounded_by_max_walk_candidates():
     assert events[-1][3] == rsp.STATE_EXHAUSTED
 
 
+def test_an_answer_too_old_to_replay_is_queried_again_instead_of_walked():
+    # Each settle takes 3 s: the second candidate is published 4 s after the query,
+    # inside a 5 s answer age, the third would be 7 s after it. With the age limit the
+    # supervisor queries again instead (spending an attempt), as it would after the
+    # whole list; without it the walk goes on.
+    def run(max_age):
+        params = rsp.SupervisorParams(
+            request_debounce_sec=1.0,
+            min_candidate_score=0.6,
+            settle_timeout_sec=3.0,
+            min_seconds_between_attempts=2.0,
+            max_attempts=2,
+            max_walk_answer_age_sec=max_age,
+        )
+        return run_ranked(
+            params,
+            60,
+            requested=True,
+            candidate_scores=[0.99] * 4,
+            recover_on_index=None,
+        )
+
+    walked = run(0.0)
+    assert published_indices(walked)[:4] == [0, 1, 2, 3]
+    limited = run(5.0)
+    reasons = [r for (_, _, r, _, _) in limited]
+    assert "stale_answer_requery" in reasons
+    assert published_indices(limited) == [0, 1, 0, 1]
+    assert actions(limited).count(rsp.ACTION_QUERY) == 2
+    assert limited[-1][3] == rsp.STATE_EXHAUSTED
+
+
 def test_high_max_walk_candidates_restores_full_list_walk():
     # Raising the cap restores walking the entire ranked list: the true pose at
     # rank 5 (beyond the default cap of 4) is reached and recovers only because the

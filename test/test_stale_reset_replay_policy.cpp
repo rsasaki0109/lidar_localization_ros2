@@ -115,9 +115,44 @@ void testProgress()
   assert(ll::staleResetReplayFailure(params, progress) == "lost_track");
 }
 
+ll::StaleResetReplayProgress record(const std::vector<bool> & steps)
+{
+  ll::StaleResetReplayProgress progress;
+  for (const bool accepted : steps) {
+    progress = ll::recordStaleResetReplayStep(progress, accepted);
+  }
+  return progress;
+}
+
+void testPartialReplay()
+{
+  const ll::StaleResetReplayParams params;
+  // A right answer that tracked 12 scans and then lost the last 3.
+  std::vector<bool> steps(12, true);
+  steps.insert(steps.end(), 3, false);
+  const auto tracked = record(steps);
+  assert(!ll::staleResetReplayFailure(params, tracked).empty());
+  assert(ll::staleResetReplayPartialUsable(params, tracked, 100.0, 101.0));
+  assert(ll::staleResetReplayPartialUsable(params, tracked, 100.0, 105.0));
+  // Lost too long before the newest scan for the twist to carry it there.
+  assert(!ll::staleResetReplayPartialUsable(params, tracked, 100.0, 105.1));
+  assert(!ll::staleResetReplayPartialUsable(params, tracked, 100.0, 99.0));
+  assert(!ll::staleResetReplayPartialUsable(params, tracked, std::nan(""), 101.0));
+  // A wrong reset matches no scan.
+  assert(!ll::staleResetReplayPartialUsable(params, record({false, false, false}), 100.0, 101.0));
+  // Too few tracked scans, in number or in share.
+  assert(!ll::staleResetReplayPartialUsable(params, record(std::vector<bool>(4, true)), 100.0, 101.0));
+  std::vector<bool> patchy;
+  for (int i = 0; i < 5; ++i) {
+    patchy.insert(patchy.end(), {true, false, false});
+  }
+  assert(!ll::staleResetReplayPartialUsable(params, record(patchy), 100.0, 101.0));
+}
+
 int main()
 {
   testPlan();
+  testPartialReplay();
   testScanSelection();
   testStepAcceptance();
   testProgress();
