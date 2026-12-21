@@ -16,6 +16,13 @@ Fail-safe: the robot is stopped
 * while a task of ``stop_tasks`` is at ``stop_level`` or worse (ERROR by default:
   lost, LiDAR stopped, a stuck scan callback, a clock rewind).
 
+With ``hold_until_reset_verified`` the robot is also stopped while the
+reinitialization supervisor reports a reset it published but has not verified (its
+``<supervisor>: reset verification`` status at ``stop_level`` or worse), or when that
+status is missing or older than ``health_timeout_sec``. A reset can put the
+localizer on a pose a few metres off along a road that it then tracks with good
+fitness; the supervisor's cross-check is what tells it apart.
+
 It resumes once every task stayed below ``stop_level`` for ``resume_hold_sec``, or,
 with ``latch``, only after a reset (a person checked the robot). A stop before
 the localizer was ever good (startup) never latches. While a stop task is at WARN,
@@ -50,6 +57,9 @@ class GateParams:
     # gives the localizer. "" takes any node's tasks of the watchdog's names, so
     # another node's "<name>: localization" status would stop the robot too.
     localizer_name: str = "lidar_localization"
+    # Also stop until the supervisor verified its last reset (see the module doc).
+    hold_until_reset_verified: bool = False
+    supervisor_name: str = "reinitialization_supervisor_node"
 
 
 @dataclass(frozen=True)
@@ -76,10 +86,18 @@ class SafetyGatePolicy:
     last_bad_sec: float | None = None
     latched: bool = False
     stop_reason: str = ""
+    verification: _Task | None = None
+    last_verification_sec: float | None = None
 
     def update(self, now: float, status_name: str, level: int, message: str) -> None:
         """One DiagnosticStatus from /diagnostics; other publishers are ignored."""
         node, sep, task = str(status_name).rpartition(": ")
+        if sep and task == RESET_VERIFICATION_TASK:
+            wanted = self.params.supervisor_name.strip().lstrip("/")
+            if not wanted or node.lstrip("/") == wanted:
+                self.verification = _Task(int(level), str(message))
+                self.last_verification_sec = now
+            return
         if not sep or not node or task not in _WATCHDOG_TASKS:
             return
         wanted = self.params.localizer_name.strip().lstrip("/")
@@ -115,6 +133,20 @@ class SafetyGatePolicy:
             if state is not None and state.level >= p.stop_level:
                 name = LEVEL_NAMES.get(state.level, str(state.level))
                 return f"{task} {name}: {state.message}"
+        if p.hold_until_reset_verified:
+            if self.last_verification_sec is None:
+                return "waiting for the supervisor's reset verification on /diagnostics"
+            age = now - self.last_verification_sec
+            if age > p.health_timeout_sec:
+                return (
+                    f"no reset verification for {age:.1f} s "
+                    f"(timeout {p.health_timeout_sec:.1f} s)"
+                )
+            if self.verification.level >= p.stop_level:
+                name = LEVEL_NAMES.get(
+                    self.verification.level, str(self.verification.level)
+                )
+                return f"{RESET_VERIFICATION_TASK} {name}: {self.verification.message}"
         return ""
 
     def evaluate(self, now: float) -> GateDecision:
@@ -163,6 +195,9 @@ class SafetyGatePolicy:
             )
         return GateDecision(True, 1.0, STATE_RUNNING, "localization healthy")
 
+
+# The status the reinitialization supervisor publishes about its last reset.
+RESET_VERIFICATION_TASK = "reset verification"
 
 # Every task the localizer's watchdog publishes (runtime_health_monitor.hpp).
 _WATCHDOG_TASKS = frozenset(

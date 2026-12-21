@@ -78,6 +78,14 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
             declare("warn_speed_scale", defaults.warn_speed_scale).value
         ),
         localizer_name=str(declare("localizer_name", defaults.localizer_name).value),
+        hold_until_reset_verified=bool(
+            declare(
+                "hold_until_reset_verified", defaults.hold_until_reset_verified
+            ).value
+        ),
+        supervisor_name=str(
+            declare("supervisor_name", defaults.supervisor_name).value
+        ),
     )
     health_topic = declare("health_topic", "/diagnostics").value
     cmd_in = declare("cmd_vel_in", "cmd_vel_in").value
@@ -192,6 +200,11 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
         f"{', '.join(params.stop_tasks)} at level >= {params.stop_level}, "
         f"health timeout {params.health_timeout_sec:.1f} s, resume after "
         f"{params.resume_hold_sec:.1f} s{', latched' if params.latch else ''}"
+        + (
+            f", until {params.supervisor_name} verified its reset"
+            if params.hold_until_reset_verified
+            else ""
+        )
     )
     evaluate()
     try:

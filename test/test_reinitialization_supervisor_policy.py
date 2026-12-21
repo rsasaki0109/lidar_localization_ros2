@@ -10,6 +10,7 @@ diverge if its bounds can be reset by the very acts they bound.
 
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1953,3 +1954,29 @@ def test_reply_while_an_alias_is_confirmed_is_still_used():
     )
     assert dec.action == rsp.ACTION_PUBLISH_RESET
     assert dec.reason == "reset_published"
+
+
+def test_a_published_reset_is_unverified_until_the_episode_confirms_or_ends():
+    state = rsp.initial_state()
+    assert rsp.reset_verification(state)[0]
+    # Before any reset, the localizer's own watchdog stops the robot.
+    assert rsp.reset_verification(replace(state, name=rsp.STATE_AWAIT_QUERY))[0]
+    for name in (
+        rsp.STATE_SETTLING,
+        rsp.STATE_VERIFYING,
+        rsp.STATE_COOLDOWN,
+        rsp.STATE_AWAIT_QUERY,
+        rsp.STATE_AWAIT_CANDIDATES,
+        rsp.STATE_EXHAUSTED,
+    ):
+        verified, why = rsp.reset_verification(
+            replace(state, name=name, last_reset_sec=10.0)
+        )
+        assert not verified and name in why
+    # A cross-check mismatch keeps it unverified until the next reset confirms.
+    assert not rsp.reset_verification(
+        replace(state, name=rsp.STATE_COOLDOWN, alias_confirmed=True)
+    )[0]
+    settling = replace(state, name=rsp.STATE_SETTLING, last_reset_sec=10.0)
+    assert rsp.reset_verification(rsp._standdown_confirmed(settling))[0]
+    assert rsp.reset_verification(rsp._reset_to_idle(settling, last_reset_sec=None))[0]

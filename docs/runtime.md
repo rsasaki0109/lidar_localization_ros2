@@ -238,6 +238,20 @@ stopped) and reason. It reads only the statuses of `localizer_name`
 (`lidar_localization`, the name the launch files give the localizer; `""` takes any
 node's, so another node's `<name>: localization` status would stop the robot too).
 
+With the automatic reinitialization, `hold_until_reset_verified:=true` (default
+`false`) also keeps the robot stopped after a reset the supervisor published until it
+verified it. A reset can put the localizer on a pose a few metres off along a road
+that it then tracks with good fitness: the watchdog is healthy, and only the
+supervisor's cross-check (`confirm_cross_check`, a second G2 query compared with the
+tracked pose) tells it apart. The supervisor publishes
+`reinitialization_supervisor_node: reset verification` on `/diagnostics` every tick
+(`reset_verification_topic`, `""` for none): ERROR from its first reset in an episode
+until the episode confirms it, or ends (an operator's `/initialpose`, a request that
+cleared, a give-up that cleared). The gate reads only `supervisor_name`'s status, and
+with the hold on also stops while that status is missing or older than
+`health_timeout_sec`. A cross-check that times out stands down without a verdict and
+releases the hold.
+
 Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 Hz:
 
 | phase | `cmd_vel_out` |

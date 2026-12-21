@@ -30,6 +30,10 @@ ARGUMENTS = (
     ('localizer_name', 'lidar_localization',
      'the localizer\'s node name, without namespace ("" = any node)'),
     ('health_topic', '/diagnostics', 'the localizer\'s health_diagnostics_topic'),
+    ('hold_until_reset_verified', 'false',
+     'true: also stop until the reinitialization supervisor verified its last reset'),
+    ('supervisor_name', 'reinitialization_supervisor_node',
+     'the supervisor\'s node name, without namespace ("" = any node)'),
     ('use_sim_time', 'false', 'true when replaying a bag with --clock'),
 )
 
@@ -54,6 +58,8 @@ def gate(context):
         'warn_speed_scale': float(value('warn_speed_scale')),
         'localizer_name': value('localizer_name'),
         'health_topic': value('health_topic'),
+        'hold_until_reset_verified': flag('hold_until_reset_verified'),
+        'supervisor_name': value('supervisor_name'),
         'use_sim_time': flag('use_sim_time'),
     }
     return [

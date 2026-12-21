@@ -166,6 +166,62 @@ class TestSafetyGatePolicy(unittest.TestCase):
         self.assertTrue(policy.evaluate(2.0).allowed)
 
 
+class TestResetVerificationHold(unittest.TestCase):
+    SUPERVISOR = "reinitialization_supervisor_node"
+
+    def verification(self, policy, now, level, node=SUPERVISOR):
+        policy.update(now, f"{node}: reset verification", level, "message")
+
+    def test_ignored_unless_held(self):
+        policy = gp.SafetyGatePolicy()
+        report(policy, 1.0)
+        self.verification(policy, 1.0, 2)
+        self.assertTrue(policy.evaluate(1.0).allowed)
+
+    def test_stopped_until_the_supervisor_verified_its_reset(self):
+        policy = gp.SafetyGatePolicy(
+            gp.GateParams(hold_until_reset_verified=True, resume_hold_sec=2.0)
+        )
+        report(policy, 1.0)
+        decision = policy.evaluate(1.0)
+        self.assertFalse(decision.allowed)
+        self.assertIn("reset verification", decision.reason)
+        self.verification(policy, 1.0, 0)
+        self.assertTrue(policy.evaluate(1.0).allowed)
+        # A reset the localizer tracks well but the supervisor has not verified.
+        report(policy, 2.0)
+        self.verification(policy, 2.0, 2)
+        decision = policy.evaluate(2.0)
+        self.assertFalse(decision.allowed)
+        self.assertIn("reset verification ERROR", decision.reason)
+        # Another node's status of the same name does not clear it.
+        self.verification(policy, 3.0, 0, node="other_node")
+        report(policy, 3.0)
+        self.assertFalse(policy.evaluate(3.0).allowed)
+        # Verified: resumes after the hold.
+        report(policy, 4.0)
+        self.verification(policy, 4.0, 0)
+        self.assertFalse(policy.evaluate(4.0).allowed)
+        report(policy, 6.0)
+        self.verification(policy, 6.0, 0)
+        self.assertTrue(policy.evaluate(6.0).allowed)
+
+    def test_a_silent_supervisor_stops_the_robot(self):
+        policy = gp.SafetyGatePolicy(gp.GateParams(hold_until_reset_verified=True))
+        report(policy, 1.0)
+        self.verification(policy, 1.0, 0)
+        self.assertTrue(policy.evaluate(1.0).allowed)
+        report(policy, 5.0)
+        decision = policy.evaluate(5.0)
+        self.assertFalse(decision.allowed)
+        self.assertIn("no reset verification", decision.reason)
+
+    def test_a_verification_status_is_not_a_watchdog_task(self):
+        policy = gp.SafetyGatePolicy()
+        self.verification(policy, 1.0, 0, node=NODE)
+        self.assertFalse(policy.evaluate(1.0).allowed)  # still waiting for health
+
+
 class TestScaled(unittest.TestCase):
     def test_scaled_copies_twist_and_twist_stamped(self):
         try:
