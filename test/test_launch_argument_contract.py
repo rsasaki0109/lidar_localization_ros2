@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import argparse
 import importlib.util
+import math
 import re
 import shlex
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -112,12 +114,52 @@ def assert_command_args_declared(testcase: unittest.TestCase, command: str) -> N
     )
 
 
+def nav2_launch_node_parameters(yaml_parameters: dict, **launch_arguments) -> dict:
+    """The parameters that nav2_lidar_localization.launch.py starts the node with."""
+    import yaml
+    from launch.actions import DeclareLaunchArgument, OpaqueFunction
+    from launch_ros.utilities import evaluate_parameters
+
+    from launch import LaunchContext
+
+    path = REPO_ROOT / "launch" / "nav2_lidar_localization.launch.py"
+    spec = importlib.util.spec_from_file_location("nav2_localization_launch", path)
+    launch_file = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(launch_file)
+    launch_file.get_package_share_directory = lambda _package: str(REPO_ROOT)
+
+    with tempfile.TemporaryDirectory() as directory:
+        yaml_path = Path(directory) / "site.yaml"
+        yaml_path.write_text(
+            yaml.safe_dump({"/**": {"ros__parameters": yaml_parameters}}),
+            encoding="utf-8",
+        )
+        context = LaunchContext()
+        context.launch_configurations.update(
+            localization_param_dir=str(yaml_path), **launch_arguments
+        )
+        nodes = {}
+        for entity in launch_file.generate_launch_description().entities:
+            if isinstance(entity, (DeclareLaunchArgument, OpaqueFunction)):
+                for action in entity.execute(context) or []:
+                    action.execute(context)
+            else:
+                nodes[entity._Node__node_name] = entity
+        merged = {}
+        for source in evaluate_parameters(
+            context, nodes["lidar_localization"]._Node__parameters
+        ):
+            if not isinstance(source, dict):
+                data = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+                source = data["/**"]["ros__parameters"]
+            merged.update(source)
+        return merged
+
+
 class TestLaunchArgumentContract(unittest.TestCase):
     def test_user_facing_launches_enable_deskew_by_default(self):
-        for launch_file in (
-            "nav2_lidar_localization.launch.py",
-            "global_localization_recovery.launch.py",
-        ):
+        for launch_file in ("global_localization_recovery.launch.py",):
             source = (REPO_ROOT / "launch" / launch_file).read_text(encoding="utf-8")
             self.assertRegex(
                 source,
@@ -130,11 +172,64 @@ class TestLaunchArgumentContract(unittest.TestCase):
         for launch_file in (
             "lidar_localization.launch.py",
             "mid360_legged_localization.launch.py",
+            "nav2_lidar_localization.launch.py",
         ):
             source = (REPO_ROOT / "launch" / launch_file).read_text(encoding="utf-8")
             self.assertRegex(
                 source, r"'use_continuous_time_deskew': \(bool, True\)", launch_file
             )
+
+    def test_nav2_launch_keeps_the_parameter_yaml(self):
+        wanted = {
+            "map_path": "/maps/site.pcd",
+            "use_sim_time": True,
+            "global_frame_id": "site",
+            "odom_frame_id": "wheel_odom",
+            "base_frame_id": "base_footprint",
+            "imu_preintegration_use_base_frame_transform": True,
+            "use_continuous_time_deskew": False,
+            "continuous_time_deskew_reference_time_sec": 0.05,
+        }
+        parameters = nav2_launch_node_parameters(wanted)
+        self.assertEqual({key: parameters[key] for key in wanted}, wanted)
+
+        # Given arguments win, and these two have a launch default that wins.
+        parameters = nav2_launch_node_parameters(
+            {**wanted, "enable_map_odom_tf": False, "use_imu_preintegration": True},
+            map_path="/maps/other.pcd",
+            use_sim_time="false",
+        )
+        self.assertEqual(parameters["map_path"], "/maps/other.pcd")
+        self.assertIs(parameters["use_sim_time"], False)
+        self.assertEqual(parameters["base_frame_id"], "base_footprint")
+        self.assertIs(parameters["enable_map_odom_tf"], True)
+        self.assertIs(parameters["use_imu_preintegration"], False)
+
+    def test_presets_with_an_initial_pose_have_a_unit_quaternion(self):
+        import yaml
+
+        for preset in sorted((REPO_ROOT / "param").glob("*.yaml")):
+            data = yaml.safe_load(preset.read_text(encoding="utf-8"))
+            parameters = data.get("/**", {}).get("ros__parameters", {})
+            if parameters.get("set_initial_pose"):
+                norm = math.hypot(*(parameters[f"initial_pose_q{k}"] for k in "xyzw"))
+                with self.subTest(preset=preset.name):
+                    self.assertAlmostEqual(norm, 1.0, places=3)
+
+    def test_documented_localization_launches_use_declared_arguments(self):
+        for doc in (
+            REPO_ROOT / "README.md",
+            *sorted((REPO_ROOT / "docs").rglob("*.md")),
+        ):
+            text = doc.read_text(encoding="utf-8").replace("\\\n", " ")
+            for launch_file, arguments in re.findall(
+                r"ros2 launch lidar_localization_ros2 "
+                r"(\S*lidar_localization\.launch\.py|mid360\S+\.launch\.py)([^\n`]*)",
+                text,
+            ):
+                used = set(re.findall(r"(\w+):=", arguments))
+                with self.subTest(doc=doc.name, launch_file=launch_file):
+                    self.assertLessEqual(used, declared_launch_arguments(launch_file))
 
     def test_quickstart_rviz_shows_the_detected_scan_and_the_latched_map(self):
         spec = importlib.util.spec_from_file_location(

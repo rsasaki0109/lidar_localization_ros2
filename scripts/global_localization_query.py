@@ -252,6 +252,16 @@ def normalize_global_search_engine(value: str) -> str:
     return key
 
 
+def bbs3d_scorer_error(registration_scoring_error) -> str:
+    """Why a bbs3d query is refused when no registration scorer is loaded."""
+    reason = registration_scoring_error or "enable_registration_scoring is false"
+    return (
+        "global_search_engine=bbs3d needs NDT refinement: set "
+        "enable_registration_scoring true and build g2_ndt_score "
+        f"({reason})"
+    )
+
+
 def validate_bbs3d_config(config) -> None:
     """Raise ValueError for bbs3d settings that cannot bound or run a search."""
     problems = []
@@ -939,6 +949,15 @@ class GlobalLocalizationEngine:
             "candidate_source": CANDIDATE_SOURCE_BBS,
             "global_search_engine": GLOBAL_SEARCH_ENGINE_BBS3D,
         }
+        # Raw lattice poses are worse and tie more often than refined ones, so
+        # refuse the query instead of returning them unrefined.
+        if self.registration_scorer is None:
+            return GlobalLocalizationResult(
+                candidates=[],
+                scan_point_count=0,
+                search_error=bbs3d_scorer_error(self.registration_scoring_error),
+                **base_result,
+            )
         # One search at a time: a query that arrives while one runs is dropped,
         # not queued, so searches cannot pile up (each is bounded by the time
         # limit and the node cap on its own).
@@ -992,7 +1011,7 @@ class GlobalLocalizationEngine:
                     f"bbs3d_min_scan_points {config.bbs3d_min_scan_points}"
                 )
             # 3D-BBS poses lie on its voxel and angle lattice: always refine.
-            if self.registration_scorer is not None and candidates:
+            if candidates:
                 if progress_callback is not None:
                     progress_callback("scoring", 0, len(candidates))
                 candidates = self._score_with_registration(

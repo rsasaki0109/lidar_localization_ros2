@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <utility>
 #include <vector>
@@ -126,6 +127,9 @@ struct AlignmentDiagnosticValuesInput
   double correction_yaw_signed_deg{NAN};
   // NDT_OMP's transform probability of the registration; NaN for the other backends.
   double transform_probability{NAN};
+  // Pose resets since the node started: accepted /initialpose messages and local
+  // reacquisitions. initialpose_received stays true after the first one.
+  std::uint64_t initial_pose_generation{0};
   // The map-distance prefilter of the attempt (map_distance_filter.hpp): its status,
   // distance and the share of the points within it (NaN when not run).
   std::string map_distance_filter_status{"disabled"};
@@ -176,7 +180,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   const AlignmentDiagnosticValuesInput & input)
 {
   std::vector<DiagnosticKeyValue> values;
-  values.reserve(119);
+  values.reserve(120);
   auto append = [&values](const std::string & key, const std::string & value) {
       values.emplace_back(key, value);
     };
@@ -361,6 +365,7 @@ inline std::vector<DiagnosticKeyValue> buildAlignmentDiagnosticValues(
   append("correction_across_m", std::to_string(input.correction_across_m));
   append("correction_yaw_signed_deg", std::to_string(input.correction_yaw_signed_deg));
   append("transform_probability", std::to_string(input.transform_probability));
+  append("initial_pose_generation", std::to_string(input.initial_pose_generation));
   return values;
 }
 

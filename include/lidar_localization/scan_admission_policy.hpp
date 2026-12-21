@@ -120,6 +120,8 @@ inline ScanAdmissionDecision decideScanAdmission(const ScanAdmissionInput & inpu
   if (
     input.min_scan_interval_sec > 0.0 &&
     input.has_last_process_time &&
+    // Negative: the node's clock was set back, so the last scan says nothing about the rate.
+    input.elapsed_since_last_process_sec >= 0.0 &&
     input.elapsed_since_last_process_sec < input.min_scan_interval_sec)
   {
     return rejectScanAdmission(ScanAdmissionStatus::kThrottledByMinScanInterval);

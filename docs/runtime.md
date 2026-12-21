@@ -4,10 +4,16 @@ Behavior that matters once the localizer runs, moved out of the README.
 
 ## Parameter precedence
 
-With `lidar_localization.launch.py` and `mid360_legged_localization.launch.py`, the
-parameter YAML (`localization_param_dir:=...`) is the source of truth. Frame, IMU,
-deskew, map and initial-pose launch arguments override it only when you pass them.
-The static TF publishers use the same resolved `base_frame_id` as the node.
+With `lidar_localization.launch.py`, `mid360_legged_localization.launch.py` and
+`nav2_lidar_localization.launch.py`, the parameter YAML (`localization_param_dir:=...`)
+is the source of truth. Frame, IMU and deskew launch arguments, `map_path` (the last
+two files) and the initial-pose arguments (MID-360 only) override it only when you pass
+them. The static TF publishers use the same resolved `base_frame_id` as the node.
+
+`nav2_lidar_localization.launch.py` has two exceptions that override the YAML unless you
+pass another value: `enable_map_odom_tf` (`true`, Nav2 needs `map -> odom`) and
+`use_imu_preintegration` (`false`).
+`nav2_navigation.launch.py` also sets the frames and `use_sim_time`, for the whole stack.
 
 ## Deskew
 

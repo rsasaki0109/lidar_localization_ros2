@@ -43,6 +43,7 @@ from global_localization_query import (
     GlobalLocalizationConfig,
     GlobalLocalizationEngine,
     SearchRunner,
+    bbs3d_scorer_error,
     level_attitude,
     quaternion_matrix,
 )
@@ -301,7 +302,15 @@ class GlobalLocalizationNode(Node):
                     config.bbs3d_num_threads,
                 )
             )
-        if enable_registration_scoring:
+        if (
+            self.engine.global_search_engine == GLOBAL_SEARCH_ENGINE_BBS3D
+            and self.engine.registration_scorer is None
+        ):
+            self.get_logger().error(
+                bbs3d_scorer_error(self.engine.registration_scoring_error)
+                + "; every global localization query will fail"
+            )
+        elif enable_registration_scoring:
             if self.engine.registration_scorer is None:
                 self.get_logger().warn(
                     "enable_registration_scoring requested but g2_ndt_score is "

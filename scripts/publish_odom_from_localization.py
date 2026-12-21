@@ -135,15 +135,18 @@ class OdomFromLocalizationPublisher(Node):
             dt = stamp_sec - self.previous_stamp_sec
             if dt > 1e-6:
                 prev_position, prev_orientation = self.previous_odom_pose
-                odom.twist.twist.linear.x = (
-                    relative_position[0] - prev_position[0]
-                ) / dt
-                odom.twist.twist.linear.y = (
-                    relative_position[1] - prev_position[1]
-                ) / dt
-                odom.twist.twist.linear.z = (
-                    relative_position[2] - prev_position[2]
-                ) / dt
+                # nav_msgs/Odometry: the twist is in child_frame_id (the base frame).
+                (
+                    odom.twist.twist.linear.x,
+                    odom.twist.twist.linear.y,
+                    odom.twist.twist.linear.z,
+                ) = rotate_vector(
+                    quaternion_inverse(relative_orientation),
+                    tuple(
+                        (now - before) / dt
+                        for now, before in zip(relative_position, prev_position)
+                    ),
+                )
                 yaw = quaternion_to_yaw(relative_orientation)
                 prev_yaw = quaternion_to_yaw(prev_orientation)
                 yaw_delta = math.atan2(

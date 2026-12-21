@@ -134,40 +134,56 @@ topic; 2887 clouds).
 gcc -O2 -o probe probe.c ...   # as replay.c
 ./probe in/map.bin in/scans.bin in/gt.bin probe_in.csv
 NDT_RES=1.0 ./probe out/map.bin out/scans.bin out/gt.bin probe_out.csv
-python probe_an.py probe_in.csv probe_out.csv
+python probe_an.py --on-map in probe_in.csv
+python probe_an.py --on-map out probe_out.csv
 ```
 
 ### Results
 
+Only clouds on the map count: those with at least half of their points, placed at the
+ground-truth pose, within 0.5 m of a map point (`--on-map`). `outdoor_hard_01a` leaves the
+map from 188 to 312 s after its first cloud, and there NDT has little or nothing to pull a
+seed back with. An earlier version of this table counted those clouds, which made the
+outdoor base rate 30 % and the trigger's rate 66 %.
+
 | | `indoor_hard_01` (NDT 0.5 m) | `outdoor_hard_01a` (NDT 1.0 m) |
 |---|---|---|
-| clouds probed | 476 | 493 |
-| median RMS range of a cloud | 2.7 m | 15.1 m |
-| weak along the trigger's direction (base rate) | 21 % | 30 % |
-| the trigger fires on | 39 % | 66 % |
-| of those, weak (precision) | 26 % | 13 % |
-| of the weak, fired on (recall) | 46 % | 28 % |
-| xy block ratio < 0.2: flags / precision / recall | 17 % / 65 % / 41 % | 2 % / 89 % / 6 % |
-| length-normalised < 0.1: flags / precision / recall | 2 % / 36 % / 4 % | 1 % / 100 % / 3 % |
+| clouds on the map, of those probed | 455 of 476 | 392 of 493 (578 taken) |
+| median RMS range of a cloud | 2.7 m | 15.6 m |
+| weak along the trigger's direction (base rate) | 19 % | 18 % |
+| the trigger fires on | 40 % | 81 % |
+| of those, weak (precision) | 25 % | 11 % |
+| of the weak, fired on (recall) | 54 % | 51 % |
+| xy block ratio < 0.2: flags / precision / recall | 18 % / 65 % / 48 % | none |
+| length-normalised < 0.1: flags / precision / recall | 2 % / 36 % / 5 % | none |
+
+With 30 to 90 % of the points instead of half, the trigger fires on 79-85 % of the
+outdoor clouds, with a precision of 6-12 % and a recall of 45-56 %.
 
 On most clouds where the trigger fires, NDT corrected the offset along the direction it
-would drop (74 % indoors, 87 % outdoors). Outdoors the probe ran at the resolution the
-outdoor tracking below uses; at 0.5 m the trigger fires on 32 % of the outdoor clouds
-(precision 15 %, recall 14 %). `weak_ratio` divides eigenvalues of
-translation (m) and rotation (rad), and far points make the rotation ones large, so the
-ratio is small on clouds that pin every horizontal direction. Neither alternative is a
-better trigger: the xy block's ratio is precise but misses most weak clouds outdoors,
-and the length-normalised ratio flags almost nothing.
+would drop (75 % indoors, 89 % outdoors). Outdoors the probe ran at the resolution the
+outdoor tracking below uses; at 0.5 m the trigger fires on 36 % of the outdoor clouds
+(precision 9 %, recall 14 %). `weak_ratio` divides eigenvalues of translation (m) and
+rotation (rad), and far points make the rotation ones large, so the ratio is small on
+clouds that pin every horizontal direction. Neither alternative is a better trigger:
+outdoors neither flags a single cloud on the map, and indoors the xy block's ratio misses
+half of the weak clouds and the length-normalised one nearly all.
 
 What a misfire costs depends on the seed. With an exact odometry it drops a correction
 the seed did not need. With an odometry that reads long it keeps the error along the
 dropped direction. Tracking `outdoor_hard_01a` with `replay.c` (`NDT_RES=1.0`, inlier
-gate 0.2 m / 0.6), position RMSE, m:
+gate 0.2 m / 0.6), position RMSE, m, until the drive leaves the map at 188 s and over
+the whole sequence:
 
-| odometry | remapping off | on (`weak_ratio` 0.05) |
-|---|---|---|
-| 5 % long (`SCALE` 1.05) | 2.93 | 8.69 |
-| 10 % long (`SCALE` 1.10) | 5.87 | 17.21 |
+| odometry | off, to 188 s | on (`weak_ratio` 0.05), to 188 s | off, whole | on, whole |
+|---|---|---|---|---|
+| 5 % long (`SCALE` 1.05) | 0.12 | 4.92 | 2.93 | 8.69 |
+| 10 % long (`SCALE` 1.10) | 0.19 | 9.82 | 5.87 | 17.21 |
+
+With remapping off, the last accepted scan is at 184 s (5 % long) and 183 s (10 %), just
+before the map ends. With it on, tracking is lost on the map: the last one is at 68 s and
+43 s. After its last accepted scan each run follows the odometry alone, so most of the
+whole-sequence error with remapping off comes from the part off the map.
 
 ```bash
 NDT_RES=1.0 INLIER_DISTANCE_M=0.2 MIN_INLIER_RATIO=0.6 \

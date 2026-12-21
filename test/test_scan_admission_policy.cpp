@@ -61,6 +61,12 @@ void test_min_scan_interval_throttles_without_time_update()
 
   input.elapsed_since_last_process_sec = 0.1;
   assert(ll::decideScanAdmission(input).accepted);
+
+  // The node's clock was set back 30 s: do not drop scans until it has caught up.
+  input.elapsed_since_last_process_sec = -30.0;
+  const auto clock_set_back = ll::decideScanAdmission(input);
+  assert(clock_set_back.accepted);
+  assert(clock_set_back.should_update_last_process_time);
 }
 
 void test_crop_failure_guard_updates_time_and_only_activates_once()

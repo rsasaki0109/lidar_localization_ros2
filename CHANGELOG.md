@@ -24,6 +24,60 @@
   for the replay.
 - `tools/benchmark/istanbul_dropout_replay.py`: `--supervisor-set KEY=VALUE`,
   `--gate-set KEY:=VALUE`, and `gate_resumed_after_kidnap_sec` in the report.
+- `check_map_for_localization.py`: along/across and the forward, backward, left and
+  right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
+  mounted turned by 90 degrees the names were swapped, even with the right
+  `--sensor-pose` (#432).
+- A clock that goes back (a looped bag, a clock corrected while the node runs) no longer
+  blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
+  `use_odom` dropped every odometry message, and the twist history kept the samples of
+  the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
+- A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
+  now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
+  next scan cropped the file's map again and the topic's map was never used.
+- **Behaviour change:** an invalid `registration_method` or `ndt_neighbor_search_method`
+  (or a small_gicp method without small_gicp) makes the configure transition fail, as
+  other rejected settings do, instead of ending the process. The error is logged, the
+  node stays unconfigured, and configure works again after the parameter is corrected.
+  In a component container the other nodes keep running.
+- `publish_odom_from_localization.py` (`publish_localizer_pose_odom` in
+  `nav2_navigation.launch.py`) publishes `twist.linear` in the base frame, as
+  nav_msgs/Odometry defines it. It was in the odom frame: a robot driving straight ahead
+  after a 90 degree left turn read as `linear.x` 0 and `linear.y` 1.
+- `generate_occupancy_map_from_pcd` refuses an option it does not know (exit code 2 and
+  the usage) instead of ignoring it: `--inflate-radius 0.2` for `--inflate-radius-m 0.2`
+  wrote a map with the default radius.
+- **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
+  (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
+  node logs an error at startup and every query answers no candidates and a
+  `search_error` naming both, instead of returning unrefined lattice poses (#401). The
+  node's default for `enable_registration_scoring` is false, so running the node
+  directly with bbs3d needs `-p enable_registration_scoring:=true`; the quickstart and
+  the launch files already turn it on, and quickstart refuses `--global-search-engine
+  bbs3d --no-global-registration-scoring` (docs/global_localization.md).
+- **Behaviour change:** `nav2_lidar_localization.launch.py` no longer overwrites the
+  parameter YAML with the defaults of its frame, `use_sim_time`, deskew and
+  `imu_preintegration_use_base_frame_transform` arguments, as the two other localization
+  launch files since #144. It takes `map_path`, which the troubleshooting guide already
+  passed and the node never got. Its `enable_map_odom_tf` (true) and
+  `use_imu_preintegration` (false) still override the YAML unless given (docs/runtime.md).
+- `param/localization.yaml` starts from a valid quaternion (`initial_pose_qw: 1.0`); all
+  zeros gave an invalid first `/pcl_pose` and TF. The command in docs/site_setup.md uses
+  the converter's real options.
+- `lidar_localization_core` is installed and exported by the ROS 2 package as well:
+  `find_package(lidar_localization_ros2)` and link
+  `lidar_localization_ros2::lidar_localization_core` (headers under
+  `include/lidar_localization`). The C API's `lidarloc_config` gains
+  `local_map_async_rebuild` (default 0, as the node's parameter): with the local map
+  crop, the next crop is built in the background instead of inside the alignment that
+  needs it. On the Istanbul map (18.7 M points) a synchronous rebuild cost two scans
+  every 10 m of driving.
+- experiments/easynav_localizer: an EasyNav localizer plugin on the core
+  (`easynav_lidar_localization/LidarLocalizer`), with replay tools for the Istanbul
+  windows. Its tracking matches the node's on the same inputs (window A/B/C horizontal
+  RMSE 0.46/0.84/0.47 m against 0.46/0.80/0.48 m, median of three runs). A Jazzy CI job builds it against the
+  exported core and runs its tests.
+
 - G2 C++ BBS search (`bbs_cpp`): a FIFO queue per hit count replaces the binary heap
   (same pop order), and the new `bbs_num_threads` (launch `g2_bbs_num_threads`, default
   1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The
@@ -59,14 +113,15 @@
   Tracked As If It Were Right".
 - experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
   whether NDT can correct a seed along the direction remapping drops, and score
-  detectors against that (#412); `replay.c` takes `NDT_RES`. troubleshooting.md now
-  states the NDT resolution of the 39 % / 66 % trigger rates (66 % is at 1.0 m; 32 % at
+  detectors against that (#412; `--on-map` leaves out clouds off the map); `replay.c`
+  takes `NDT_RES`. troubleshooting.md now
+  states the NDT resolution of the 40 % / 81 % trigger rates (81 % is at 1.0 m; 36 % at
   0.5 m).
 - docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
-  that pin the dropped direction (on Koide 39 % of `indoor_hard_01`'s scans and 66 % of
-  `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it raised
-  `outdoor_hard_01a`'s RMSE about threefold: turn it on only with an odometry whose
-  scale you trust.
+  that pin the dropped direction (on Koide 40 % of `indoor_hard_01`'s scans on the map
+  and 81 % of `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it
+  raised `outdoor_hard_01a`'s RMSE from 0.1-0.2 m to 5-10 m before the drive leaves the
+  map: turn it on only with an odometry whose scale you trust.
 - New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
   `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
   `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
@@ -86,6 +141,10 @@
 - `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
   probability of the registration (its score divided by the number of source points),
   NaN for the other backends.
+- `/alignment_status` adds `initial_pose_generation`: the number of pose resets since the
+  node started, by an accepted `/initialpose` or a local reacquisition. A refused
+  `/initialpose` does not count. `initialpose_received` stays true after the first one,
+  so a monitor that keeps a history of the status could not see a later reset.
 - The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
   of its scan when `use_twist_prediction` is on, instead of the motion tracked since
   the reset (zero at first), and the localizer keeps about 80 s of twist (8192

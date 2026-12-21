@@ -319,13 +319,15 @@ computers, and where queries must return in a second or two.
 ```bash
 ros2 run lidar_localization_ros2 quickstart.py --map site.pcd --global-search-engine bbs3d
 # or: ros2 launch ... g2_global_search_engine:=bbs3d   (quickstart / global_localization_recovery launch)
-# or: global_localization_node.py --ros-args -p global_search_engine:=bbs3d -p map_path:=site.pcd ...
+# or: global_localization_node.py --ros-args -p global_search_engine:=bbs3d -p map_path:=site.pcd \
+#       -p enable_registration_scoring:=true ...
 ```
 
 What changes: the map-wide search runs over a 3D voxel hierarchy of `map_path` instead
 of the 2D grid and returns x, y, z and yaw. Its `bbs3d_top_k` best poses, each at least
 `bbs3d_min_separation_m` from a better one, go through the same NDT refinement (always
-on for bbs3d) and fitness ranking as the 2D candidates, so the startup's consensus and
+on for bbs3d: it needs `enable_registration_scoring` and the `g2_ndt_score` module, see
+below) and fitness ranking as the 2D candidates, so the startup's consensus and
 nearby-alternative checks work unchanged. The answer JSON gains `global_search_engine`
 and `search_info` (`elapsed_ms`, `timed_out`, `queue_capped`, `answers`, ...).
 
@@ -352,6 +354,15 @@ is empty or does not load), the node logs an **error** at startup, answers with 
 and every answer carries `global_search_engine: bbs2d` and
 `global_search_engine_error`. Invalid `bbs3d_*` values (k < 1, a time limit <= 0, ...)
 refuse to start the node. An occupancy grid is still required, for that fallback.
+
+bbs3d answers lie on its voxel and angle lattice, so they are always NDT-refined. If no
+registration scorer is loaded (`enable_registration_scoring` is false, which is the
+node's default, or `g2_ndt_score` was not built or failed to load), the node logs an
+**error** at startup and every query answers no candidates with a `search_error` that
+names `enable_registration_scoring` and `g2_ndt_score`. Raw lattice answers landed
+further from the truth and tied more often than refined ones (#401). The quickstart and
+the recovery launch turn scoring on by default; quickstart refuses
+`--global-search-engine bbs3d` with `--no-global-registration-scoring`.
 
 **Build.** No new dependency: the module `bbs3d_cpp` is built whenever pybind11 is
 found (like `bbs_cpp`), from three unmodified files of 3D-BBS vendored in

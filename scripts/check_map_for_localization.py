@@ -138,14 +138,23 @@ def interpolate_pose(trajectory: np.ndarray, stamp: float, max_gap_sec: float):
     return pose_matrix(position, quaternion)
 
 
-def heading(pose: np.ndarray) -> float:
-    return math.atan2(pose[1, 0], pose[0, 0])
+def heading(pose: np.ndarray, sensor_pose: np.ndarray) -> float:
+    """The body's heading in the map, from the scan frame's pose there and its
+    mounting in the body: a LiDAR's own x axis need not point forward."""
+    body = pose @ np.linalg.inv(sensor_pose)
+    return math.atan2(body[1, 0], body[0, 0])
 
 
-def perturbed_guess(pose: np.ndarray, name: str, offset_m: float, yaw_deg: float):
-    """pose moved along its heading in the map's horizontal plane, or turned
+def perturbed_guess(
+    pose: np.ndarray,
+    name: str,
+    offset_m: float,
+    yaw_deg: float,
+    sensor_pose: np.ndarray,
+):
+    """pose moved along the body's heading in the map's horizontal plane, or turned
     about the map's vertical axis."""
-    h = heading(pose)
+    h = heading(pose, sensor_pose)
     forward = np.array([math.cos(h), math.sin(h), 0.0])
     left = np.array([-math.sin(h), math.cos(h), 0.0])
     guess = pose.copy()
@@ -219,6 +228,7 @@ def select_samples(
                 "stamp": stamp,
                 "distance_m": float(np.interp(stamp, trajectory[:, 0], distance)),
                 "pose": body @ sensor_pose,
+                "sensor_pose": sensor_pose,
             }
         )
     return samples
@@ -227,11 +237,11 @@ def select_samples(
 # --- judging ---
 
 
-def horizontal_pinning(information, pose: np.ndarray):
+def horizontal_pinning(information, pose: np.ndarray, sensor_pose: np.ndarray):
     """The eigenvalues (ascending) of the horizontal constraint and how the weaker
     direction lies to the heading: "along" or "across" the route."""
     values, vectors = np.linalg.eigh(np.asarray(information, dtype=float).reshape(2, 2))
-    h = heading(pose)
+    h = heading(pose, sensor_pose)
     along = abs(vectors[0, 0] * math.cos(h) + vectors[1, 0] * math.sin(h))
     return (
         float(values[0]),
@@ -285,7 +295,9 @@ def judge_sample(
     )
     if aligned and reference["horizontal_constraint"] is not None:
         weak, strong, direction = horizontal_pinning(
-            reference["horizontal_constraint"], reference["pose"]
+            reference["horizontal_constraint"],
+            reference["pose"],
+            sample["sensor_pose"],
         )
         row.update(
             {"pin_weak": weak, "pin_strong": strong, "pin_weak_direction": direction}
@@ -715,7 +727,11 @@ def jobs_for(samples: list[dict], scan_paths: dict[int, Path], args) -> list[str
         guesses = {"ref": sample["pose"]}
         for name in PERTURBATIONS:
             guesses[name] = perturbed_guess(
-                sample["pose"], name, args.offset_m, args.offset_yaw_deg
+                sample["pose"],
+                name,
+                args.offset_m,
+                args.offset_yaw_deg,
+                sample["sensor_pose"],
             )
         for name, guess in guesses.items():
             values = " ".join(f"{v:.9f}" for v in guess.ravel())

@@ -1156,6 +1156,8 @@ def _validate(args) -> str | None:
         return "--bbs3d-timeout-sec must be a finite time above 0."
     if args.bbs3d_threads < 1:
         return "--bbs3d-threads must be 1 or more."
+    if args.global_search_engine == "bbs3d" and not args.global_registration_scoring:
+        return "--global-search-engine bbs3d needs --global-registration-scoring."
     if not 0 <= args.global_search_nice <= 19:
         return "--global-search-nice must be 0-19."
     if (

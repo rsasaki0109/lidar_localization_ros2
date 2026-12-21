@@ -208,6 +208,65 @@ jobs:
           colcon test-result --verbose
         shell: bash
 
+  easynav_plugin:
+    name: EasyNav plugin (experiments, Jazzy)
+    # experiments/easynav_localizer is a package nested in this one, which colcon
+    # does not discover: link it into the workspace, build lidar_localization_ros2
+    # without its tests, then build and test the plugin against the exported core.
+    runs-on: ubuntu-24.04
+    container: ros:jazzy
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: true
+      - name: Copy repository
+        run: |
+          mkdir -p ~/ros2_ws/src/lidar_localization_ros2
+          cp -rf . ~/ros2_ws/src/lidar_localization_ros2
+          ln -s lidar_localization_ros2/experiments/easynav_localizer \
+            ~/ros2_ws/src/easynav_lidar_localization
+      - name: Install dependencies
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          sudo apt-get update
+          sudo apt-get install -y python3-rosdep python3-colcon-common-extensions ccache libomp-dev
+          rosdep update
+          cd ~/ros2_ws/src
+          git clone https://github.com/rsasaki0109/ndt_omp_ros2.git -b humble
+          rosdep install -r -y --from-paths . --ignore-src
+        shell: bash
+      - name: Restore compiler cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.ccache
+          key: ccache-g0-easynav-${{ github.sha }}
+          restore-keys: ccache-g0-easynav-
+      - name: Build packages
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          export CCACHE_DIR="$HOME/.ccache" CCACHE_MAXSIZE=1G
+          ccache -z
+          cd ~/ros2_ws
+          colcon build --packages-up-to lidar_localization_ros2 \
+            --cmake-args -DCMAKE_CXX_FLAGS=-g0 -DBUILD_TESTING=OFF \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          colcon build --packages-select easynav_lidar_localization \
+            --event-handlers console_direct+ \
+            --cmake-args -DCMAKE_CXX_FLAGS=-g0 \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            | tee "${RUNNER_TEMP}/easynav_build.log"
+          # The plugin must link the exported core, not fall back to its sources.
+          grep -q "linking lidar_localization_ros2's exported core" "${RUNNER_TEMP}/easynav_build.log"
+          ccache --show-stats
+        shell: bash
+      - name: Run plugin tests
+        run: |
+          source /opt/ros/jazzy/setup.bash
+          cd ~/ros2_ws
+          colcon test --packages-select easynav_lidar_localization
+          colcon test-result --verbose
+        shell: bash
+
   clang_tidy:
     name: Static analysis (clang-tidy, Jazzy)
     # Its own job so it runs alongside the builds: it needs only a configured

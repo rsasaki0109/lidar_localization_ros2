@@ -27,6 +27,7 @@ ros2 run lidar_localization_ros2 check_map_for_localization.py \
   Repeat it to check several files as one map.
 - `--trajectory`: TUM poses (`t x y z qx qy qz qw`) of a body frame in the map frame.
 - `--sensor-pose`: the scan frame's pose in that body frame (identity by default).
+  The body's x axis is taken as forward for the directions in the report.
   lidar_slam's trajectory is in its backend's base frame; give the LiDAR's mounting.
   A wrong value shows up as a frame offset (below), not as a bad map.
 - `--bag` and `--topic` read `sensor_msgs/PointCloud2` scans with ROS 2 sourced.

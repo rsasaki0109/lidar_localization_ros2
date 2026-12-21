@@ -273,6 +273,7 @@ def test_bbs3d_drops_a_query_while_a_search_runs():
             global_search_engine="bbs3d", map_path="/maps/stairs.pcd"
         )
         engine = glq.GlobalLocalizationEngine(config, write_occupancy_map(Path(tmp)))
+        engine.registration_scorer = RefiningScorer([2.0, 0.5])
         searcher = FakeMapSearcher.instances[0]
         searcher.block = threading.Event()
         first = {}
@@ -292,6 +293,27 @@ def test_bbs3d_drops_a_query_while_a_search_runs():
         assert len(first["result"].candidates) == 2
         # Free again afterwards.
         assert len(engine.query(np.ones((4, 3))).candidates) == 2
+
+
+def test_bbs3d_without_a_registration_scorer_refuses_the_query():
+    with tempfile.TemporaryDirectory() as tmp, FakeModule(fake_module()):
+        config = glq.GlobalLocalizationConfig(
+            global_search_engine="bbs3d", map_path="/maps/stairs.pcd"
+        )
+        engine = glq.GlobalLocalizationEngine(config, write_occupancy_map(Path(tmp)))
+        assert engine.global_search_engine == "bbs3d"
+        assert engine.registration_scorer is None
+        result = engine.query(np.ones((4, 3)))
+        assert result.candidates == []
+        assert "enable_registration_scoring" in result.search_error
+        assert "g2_ndt_score" in result.search_error
+        assert "enable_registration_scoring is false" in result.search_error
+        assert FakeMapSearcher.instances[0].searches == [], (
+            "no search without refinement"
+        )
+        # A scorer that failed to load names its own error.
+        engine.registration_scoring_error = "No module named 'g2_ndt_score'"
+        assert "No module named" in engine.query(np.ones((4, 3))).search_error
 
 
 def test_bbs3d_refuses_answers_from_too_few_scan_points():
@@ -404,6 +426,7 @@ if __name__ == "__main__":
     test_bbs3d_candidates_conversion()
     test_bbs3d_answers_are_searched_once_per_map_and_refined()
     test_bbs3d_drops_a_query_while_a_search_runs()
+    test_bbs3d_without_a_registration_scorer_refuses_the_query()
     test_bbs3d_refuses_answers_from_too_few_scan_points()
     test_bbs3d_cpp_finds_the_upper_floor()
     print("test_global_localization_bbs3d: all tests passed")

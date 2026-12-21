@@ -83,11 +83,12 @@ ros2 launch lidar_localization_ros2 nav2_lidar_localization.launch.py \
 
 # other terminal
 ros2 topic echo /alignment_status --once
-ros2 topic echo /pcl_pose --once
+ros2 topic echo /localization/pose_with_covariance --once
 ros2 run tf2_ros tf2_echo map base_link
 ```
 
-If `/pcl_pose` never updates, inspect `/alignment_status` next.
+It needs an initial pose (RViz "2D Pose Estimate" on `/initialpose`) and an
+`odom -> base_link` TF. If the pose never updates, inspect `/alignment_status` next.
 
 `/alignment_status` stays silent while no scan is processed; the runtime health
 watchdog says which input is missing or whether a callback is stuck:
@@ -758,13 +759,14 @@ looks good; previous-delta prediction then extrapolates the jump.
   IMU or the previous motion) then carries the pose along it until the walls end.
   The trigger can also fire where the scan does pin that direction: the ratio mixes
   translation and rotation eigenvalues, so far points make it small. A user's replay of
-  Koide (#412) found it firing on 39 % of `indoor_hard_01`'s scans (NDT 0.5 m) and 66 % of
-  `outdoor_hard_01a`'s (NDT 1.0 m; 32 % at 0.5 m), and most of those outdoor scans corrected a 0.3 m offset along
-  the dropped direction. With an exact odometry seed this costs little, but an odometry
-  that reads a few percent long then carries its error along the dropped direction: on
-  `outdoor_hard_01a` (inlier gate 0.2 m / 0.6), 5 % long went from 2.93 to 8.69 m RMSE
-  and 10 % long from 5.87 to 17.21 m. Turn it on only with an odometry whose scale you
-  trust.
+  Koide (#412) found it firing on 40 % of `indoor_hard_01`'s scans (NDT 0.5 m) and 81 % of
+  `outdoor_hard_01a`'s (NDT 1.0 m; 36 % at 0.5 m), counting only scans on the map, and
+  most of those outdoor scans corrected a 0.3 m offset along the dropped direction. With
+  an exact odometry seed this costs little, but an odometry that reads a few percent long
+  then carries its error along the dropped direction: on `outdoor_hard_01a` (inlier gate
+  0.2 m / 0.6), 5 % long went from 0.12 to 4.92 m RMSE and 10 % long from 0.19 to 9.82 m,
+  over the 188 s before the drive leaves the map. Turn it on only with an odometry whose
+  scale you trust.
   `degeneracy_remapping_min_horizontal_constraint` (e.g. `0.02`) does the same by the
   map's surfaces under the scan, along every horizontal direction fewer than that share
   of the scan's points face: also on open ground (a field, a car park), where NDT's

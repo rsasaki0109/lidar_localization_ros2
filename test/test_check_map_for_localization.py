@@ -41,9 +41,23 @@ def result(pose, **values):
     return base
 
 
-def sample_at(x=0.0, y=0.0, yaw=0.0):
-    pose = check.pose_matrix([x, y, 1.0], [0, 0, math.sin(yaw / 2), math.cos(yaw / 2)])
-    return {"sample": 0, "stamp": 1.0, "distance_m": 0.0, "pose": pose}
+def turned_by(yaw, position=(0.0, 0.0, 0.0)):
+    return check.pose_matrix(position, [0, 0, math.sin(yaw / 2), math.cos(yaw / 2)])
+
+
+# A LiDAR whose x axis points to the body's right.
+TURNED_LIDAR = turned_by(-math.pi / 2)
+
+
+def sample_at(x=0.0, y=0.0, yaw=0.0, sensor_pose=None):
+    sensor_pose = np.eye(4) if sensor_pose is None else sensor_pose
+    return {
+        "sample": 0,
+        "stamp": 1.0,
+        "distance_m": 0.0,
+        "pose": turned_by(yaw, [x, y, 1.0]) @ sensor_pose,
+        "sensor_pose": sensor_pose,
+    }
 
 
 def all_back(pose):
@@ -164,15 +178,34 @@ class TestJudging(unittest.TestCase):
         )
         self.assertEqual(row["reasons"], "unconstrained_horizontal")
 
+    def test_directions_follow_the_body_with_a_turned_lidar(self):
+        # Driving along the map's x in a corridor along it.
+        sample = sample_at(sensor_pose=TURNED_LIDAR)
+        pose = sample["pose"]
+        row = check.judge_sample(
+            sample,
+            result(pose, horizontal_constraint=[0.0, 0.0, 0.0, 0.4]),
+            all_back(pose),
+            check.Thresholds(),
+        )
+        self.assertEqual(row["reasons"], "unconstrained_along")
+        for name, shift in (("forward", [0.5, 0, 0]), ("left", [0, 0.5, 0])):
+            guess = check.perturbed_guess(pose, name, 0.5, 5.0, TURNED_LIDAR)
+            np.testing.assert_allclose(guess[:3, 3] - pose[:3, 3], shift, atol=1e-9)
+            np.testing.assert_allclose(guess[:3, :3], pose[:3, :3])
+
     def test_perturbed_guesses_follow_the_heading(self):
-        pose = sample_at(yaw=math.pi / 2)["pose"]
-        forward = check.perturbed_guess(pose, "forward", 0.5, 5.0)
+        pose, mounting = sample_at(yaw=math.pi / 2)["pose"], np.eye(4)
+        forward = check.perturbed_guess(pose, "forward", 0.5, 5.0, mounting)
         np.testing.assert_allclose(forward[:3, 3] - pose[:3, 3], [0, 0.5, 0], atol=1e-9)
-        left = check.perturbed_guess(pose, "left", 0.5, 5.0)
+        left = check.perturbed_guess(pose, "left", 0.5, 5.0, mounting)
         np.testing.assert_allclose(left[:3, 3] - pose[:3, 3], [-0.5, 0, 0], atol=1e-9)
-        turned = check.perturbed_guess(pose, "yaw_left", 0.5, 5.0)
+        turned = check.perturbed_guess(pose, "yaw_left", 0.5, 5.0, mounting)
         self.assertAlmostEqual(
-            math.degrees(check.heading(turned) - check.heading(pose)), 5.0
+            math.degrees(
+                check.heading(turned, mounting) - check.heading(pose, mounting)
+            ),
+            5.0,
         )
         np.testing.assert_allclose(turned[:3, 3], pose[:3, 3])
 
@@ -281,6 +314,7 @@ class TestWholeCheck(unittest.TestCase):
         check.write_pcd(root / "map.pcd", world)
         check.write_pcd(root / "shifted.pcd", world + np.array([1.5, 0.0, 0.0]))
         (root / "scans").mkdir()
+        (root / "scans_turned").mkdir()
         rows = []
         for k, x in enumerate(np.arange(-10.0, 66.0, 1.0)):
             stamp = 100.0 + 0.1 * k
@@ -293,9 +327,11 @@ class TestWholeCheck(unittest.TestCase):
             seen = local[
                 (np.linalg.norm(local, axis=1) < 25.0) & (rng.random(len(local)) < 0.5)
             ]
+            seen += rng.normal(0, 0.02, seen.shape)
+            check.write_pcd(root / "scans" / f"{stamp:.6f}.pcd", seen)
+            # The same scan from a LiDAR mounted turned.
             check.write_pcd(
-                root / "scans" / f"{stamp:.6f}.pcd",
-                seen + rng.normal(0, 0.02, seen.shape),
+                root / "scans_turned" / f"{stamp:.6f}.pcd", seen @ TURNED_LIDAR[:3, :3]
             )
         np.savetxt(root / "traj.tum", np.array(rows), fmt="%.6f")
         cls.root = root
@@ -304,7 +340,7 @@ class TestWholeCheck(unittest.TestCase):
     def tearDownClass(cls):
         cls.directory.cleanup()
 
-    def run_check(self, map_name, out_name):
+    def run_check(self, map_name, out_name, scans="scans", extra=()):
         out = self.root / out_name
         process = subprocess.run(
             [
@@ -315,13 +351,14 @@ class TestWholeCheck(unittest.TestCase):
                 "--trajectory",
                 str(self.root / "traj.tum"),
                 "--scans-dir",
-                str(self.root / "scans"),
+                str(self.root / scans),
                 "--out",
                 str(out),
                 "--every-m",
                 "10",
                 "--align-batch",
                 align_batch(),
+                *extra,
             ],
             capture_output=True,
             text=True,
@@ -348,6 +385,28 @@ class TestWholeCheck(unittest.TestCase):
         self.assertTrue((self.root / "good" / "report.md").is_file())
         self.assertTrue((self.root / "good" / "places.ply").is_file())
         self.assertEqual(process.returncode, 1 if summary["verdict"] == "FAIL" else 0)
+
+    def test_a_turned_lidar_gives_the_same_directions(self):
+        half = math.sqrt(0.5)
+        _process, _summary, rows = self.run_check("map.pcd", "straight")
+        _process, _summary, turned_rows = self.run_check(
+            "map.pcd",
+            "turned",
+            scans="scans_turned",
+            extra=("--sensor-pose", "0", "0", "0", "0", "0", str(-half), str(half)),
+        )
+        header = rows[0].split(",")
+        places = [dict(zip(header, line.split(","))) for line in rows[1:]]
+        turned = [dict(zip(header, line.split(","))) for line in turned_rows[1:]]
+        self.assertEqual(
+            [p["pin_weak_direction"] for p in places],
+            [p["pin_weak_direction"] for p in turned],
+        )
+        corridor = [p for p in turned if float(p["x"]) > 40.0]
+        self.assertTrue(corridor)
+        for place in corridor:
+            self.assertIn("unconstrained_along", place["reasons"], place)
+            self.assertIn("no_return_forward", place["reasons"], place)
 
     def test_a_shifted_map_is_a_frame_mismatch(self):
         process, summary, _rows = self.run_check("shifted.pcd", "shifted")
