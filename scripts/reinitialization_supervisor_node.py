@@ -597,7 +597,7 @@ class ReinitializationSupervisorNode(Node):
         array.header.stamp = self.get_clock().now().to_msg()
         status = DiagnosticStatus()
         status.name = f"{self.get_name()}: reset verification"
-        status.hardware_id = self.get_fully_qualified_name()
+        status.hardware_id = f"{self.get_namespace().rstrip('/')}/{self.get_name()}"
         status.level = DiagnosticStatus.OK if verified else DiagnosticStatus.ERROR
         status.message = why
         status.values = [

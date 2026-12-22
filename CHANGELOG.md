@@ -18,6 +18,8 @@
   31.4 s in one earlier replay. Its cost in the 18 kidnaps: driving resumed a median of
   18.1 s after tracking was back instead of 2.1 s, once 63.9 s, and in four late cases
   not before the replay ended.
+- The safety gate no longer ends at startup on Foxy, whose rclpy has no
+  `Node.get_fully_qualified_name`.
 - New opt-in supervisor parameter `max_walk_answer_age_sec` (default 0, off; launch
   `supervisor_max_walk_answer_age_sec`): after a settle timeout, an answer older than
   this is queried again instead of publishing its next candidate, which would be too old

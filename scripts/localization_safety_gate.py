@@ -103,7 +103,8 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
     allowed_pub = node.create_publisher(Bool, "~/allowed", latched_qos)
     diag_pub = node.create_publisher(DiagnosticArray, "/diagnostics", 10)
     status_name = f"{node.get_name()}: safety gate"
-    hardware_id = node.get_fully_qualified_name()
+    # Foxy's rclpy has no Node.get_fully_qualified_name.
+    hardware_id = f"{node.get_namespace().rstrip('/')}/{node.get_name()}"
 
     current = {"decision": None, "last_zero": 0.0, "last_diag": 0.0}
 

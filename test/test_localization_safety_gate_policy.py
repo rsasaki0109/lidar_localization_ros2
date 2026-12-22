@@ -243,5 +243,15 @@ class TestScaled(unittest.TestCase):
         self.assertEqual(out.header.frame_id, "base_link")
 
 
+def test_scripts_do_not_call_the_node_name_method_foxy_lacks():
+    scripts = Path(__file__).resolve().parents[1] / "scripts"
+    users = [
+        p.name
+        for p in scripts.glob("*.py")
+        if ".get_fully_qualified_name(" in p.read_text()
+    ]
+    assert users == []
+
+
 if __name__ == "__main__":
     unittest.main()
