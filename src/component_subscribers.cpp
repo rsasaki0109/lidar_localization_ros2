@@ -688,8 +688,19 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   {
     return;
   }
-  double scan_stamp_sec = 0.0;
+  // Refused, it is set only by the crop failure guard.
+  double scan_stamp_sec = std::numeric_limits<double>::quiet_NaN();
   if (!admitScanMessage(msg, &scan_stamp_sec)) {
+    if (lidar_localization::keepRefusedScanForStaleReset(
+        stale_reset_replay_params_, scan_stamp_sec,
+        stale_reset_scans_.empty() ? std::numeric_limits<double>::quiet_NaN() :
+        stale_reset_scans_.back().first))
+    {
+      const PreparedScanCloud refused_scan = prepareScanForRegistration(msg, scan_stamp_sec);
+      if (lidar_localization::isPreparedScanReady(refused_scan.status)) {
+        keepScanForStaleReset(scan_stamp_sec, refused_scan.cloud);
+      }
+    }
     return;
   }
   health_monitor_.noteScanProcessingStarted(steadyNowSec());

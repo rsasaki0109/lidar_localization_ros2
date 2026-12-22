@@ -10,6 +10,7 @@ diverge if its bounds can be reset by the very acts they bound.
 
 import math
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -869,6 +870,38 @@ def test_walk_is_bounded_by_max_walk_candidates():
     assert actions(events).count(rsp.ACTION_QUERY) == 1
     assert rsp.ACTION_GIVE_UP in actions(events)
     assert events[-1][3] == rsp.STATE_EXHAUSTED
+
+
+def test_an_answer_too_old_to_replay_is_queried_again_instead_of_walked():
+    # Each settle takes 3 s: the second candidate is published 4 s after the query,
+    # inside a 5 s answer age, the third would be 7 s after it. With the age limit the
+    # supervisor queries again instead (spending an attempt), as it would after the
+    # whole list; without it the walk goes on.
+    def run(max_age):
+        params = rsp.SupervisorParams(
+            request_debounce_sec=1.0,
+            min_candidate_score=0.6,
+            settle_timeout_sec=3.0,
+            min_seconds_between_attempts=2.0,
+            max_attempts=2,
+            max_walk_answer_age_sec=max_age,
+        )
+        return run_ranked(
+            params,
+            60,
+            requested=True,
+            candidate_scores=[0.99] * 4,
+            recover_on_index=None,
+        )
+
+    walked = run(0.0)
+    assert published_indices(walked)[:4] == [0, 1, 2, 3]
+    limited = run(5.0)
+    reasons = [r for (_, _, r, _, _) in limited]
+    assert "stale_answer_requery" in reasons
+    assert published_indices(limited) == [0, 1, 0, 1]
+    assert actions(limited).count(rsp.ACTION_QUERY) == 2
+    assert limited[-1][3] == rsp.STATE_EXHAUSTED
 
 
 def test_high_max_walk_candidates_restores_full_list_walk():
@@ -1921,3 +1954,29 @@ def test_reply_while_an_alias_is_confirmed_is_still_used():
     )
     assert dec.action == rsp.ACTION_PUBLISH_RESET
     assert dec.reason == "reset_published"
+
+
+def test_a_published_reset_is_unverified_until_the_episode_confirms_or_ends():
+    state = rsp.initial_state()
+    assert rsp.reset_verification(state)[0]
+    # Before any reset, the localizer's own watchdog stops the robot.
+    assert rsp.reset_verification(replace(state, name=rsp.STATE_AWAIT_QUERY))[0]
+    for name in (
+        rsp.STATE_SETTLING,
+        rsp.STATE_VERIFYING,
+        rsp.STATE_COOLDOWN,
+        rsp.STATE_AWAIT_QUERY,
+        rsp.STATE_AWAIT_CANDIDATES,
+        rsp.STATE_EXHAUSTED,
+    ):
+        verified, why = rsp.reset_verification(
+            replace(state, name=name, last_reset_sec=10.0)
+        )
+        assert not verified and name in why
+    # A cross-check mismatch keeps it unverified until the next reset confirms.
+    assert not rsp.reset_verification(
+        replace(state, name=rsp.STATE_COOLDOWN, alias_confirmed=True)
+    )[0]
+    settling = replace(state, name=rsp.STATE_SETTLING, last_reset_sec=10.0)
+    assert rsp.reset_verification(rsp._standdown_confirmed(settling))[0]
+    assert rsp.reset_verification(rsp._reset_to_idle(settling, last_reset_sec=None))[0]

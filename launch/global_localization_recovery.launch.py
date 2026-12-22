@@ -240,6 +240,12 @@ def generate_launch_description():
                         'can return a full list none of whose poses lock '
                         '(g3_live_closed_loop.md). Set high to walk the whole list.'),
         DeclareLaunchArgument(
+            'supervisor_max_walk_answer_age_sec', default_value='0.0',
+            description='Walk to the next candidate only while the answer is at most '
+                        'this old (s, from its query); an older one queries again on '
+                        'a fresh scan. 0 = off. Set it to the localizer '
+                        'stale_reset_replay_max_age_sec with enable_stale_reset_replay.'),
+        DeclareLaunchArgument(
             'supervisor_confirm_cross_check', default_value='true',
             description='After post-reset recovery evidence, issue one more G2 query '
                         'and compare the fresh fix to the localizer pose to reject '
@@ -591,6 +597,9 @@ def generate_launch_description():
                 value_type=float),
             'max_walk_candidates': ParameterValue(
                 supervisor_max_walk_candidates, value_type=int),
+            'max_walk_answer_age_sec': ParameterValue(
+                LaunchConfiguration('supervisor_max_walk_answer_age_sec'),
+                value_type=float),
             'confirm_cross_check': ParameterValue(
                 supervisor_confirm_cross_check, value_type=bool),
             'cross_check_mismatch_m': ParameterValue(

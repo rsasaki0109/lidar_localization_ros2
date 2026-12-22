@@ -150,6 +150,14 @@ class SupervisorParams:
     # the walk and spend the time on a new scan instead. Set very high to restore
     # walking the entire list.
     max_walk_candidates: int = 4
+    # Walk to the next candidate only while the answer is at most this old (from its
+    # query, s); an older one queries again on a fresh scan. 0 = off. A candidate is
+    # posed at the scan of its query: on a moving vehicle it is behind by the speed
+    # times its age, and the localizer's stale-reset replay brings it up to the newest
+    # scan only within stale_reset_replay_max_age_sec. On the Istanbul kidnap sweep
+    # (2026-12-21) walks 20 and 40 s after the answer re-published the same place,
+    # too old to replay, while G2's first answer had been right.
+    max_walk_answer_age_sec: float = 0.0
     # After post-reset recovery evidence is met, issue one more G2 query and compare
     # the fresh global fix to the localizer pose (catches along-corridor alias locks
     # that pass the fitness gate alone).
@@ -179,6 +187,9 @@ class SupervisorState:
     request_since_sec: float | None = None
     # When the in-flight query was issued (for query_timeout).
     query_issued_sec: float | None = None
+    # When the query whose candidates are being walked was issued (for
+    # max_walk_answer_age_sec).
+    answer_query_issued_sec: float | None = None
     # When the most recent reset was published (for settle/cooldown spacing).
     last_reset_sec: float | None = None
     # When the current cooldown began.
@@ -283,6 +294,7 @@ def initial_state() -> SupervisorState:
 # a later, unrelated episode always starts with a clean slate -- the odom-bridge
 # budget included, exactly like alias_confirmed and the recovery-evidence counters.
 _EPISODE_RESET_FIELDS = {
+    "answer_query_issued_sec": None,
     "recovery_evidence_count": 0,
     "last_recovery_fitness_observed_sec": None,
     "alias_confirmed": False,
@@ -523,6 +535,7 @@ def decide(
                         name=STATE_SETTLING,
                         last_reset_sec=now,
                         query_issued_sec=None,
+                        answer_query_issued_sec=state.query_issued_sec,
                         attempts=state.attempts + 1,
                         candidate_scores=tuple(reply_scores),
                         candidate_index=0,
@@ -644,8 +657,14 @@ def decide(
             # same query (the localizer's fitness is the registration oracle) before
             # spending another attempt -- only re-querying consumes max_attempts.
             next_index = state.candidate_index + 1
+            answer_too_old = (
+                params.max_walk_answer_age_sec > 0.0
+                and state.answer_query_issued_sec is not None
+                and now - state.answer_query_issued_sec > params.max_walk_answer_age_sec
+            )
             if (
-                next_index < len(state.candidate_scores)
+                not answer_too_old
+                and next_index < len(state.candidate_scores)
                 and next_index < params.max_walk_candidates
                 and state.candidate_scores[next_index] >= params.min_candidate_score
             ):
@@ -678,7 +697,7 @@ def decide(
                     last_recovery_fitness_observed_sec=None,
                 ),
                 now,
-                "recovery_unconfirmed",
+                "stale_answer_requery" if answer_too_old else "recovery_unconfirmed",
             )
         return SupervisorDecision(ACTION_NONE, "settling", state_with_evidence)
 
@@ -802,6 +821,21 @@ def decide(
         return SupervisorDecision(ACTION_NONE, "exhausted", state)
 
     raise ValueError(f"unknown supervisor state: {name!r}")
+
+
+def reset_verification(state: SupervisorState) -> tuple[bool, str]:
+    """(verified, why) for the supervisor's last reset, for the safety gate.
+
+    Unverified from the first reset an episode publishes until the episode
+    confirms it (the cross-check, or the fitness with the cross-check off) or ends
+    (an external /initialpose, a request that cleared, a give-up that cleared). A
+    reset can put the localizer on a pose a few metres off along a road that it
+    then tracks with good fitness; only the cross-check tells it apart.
+    """
+    in_episode = state.name in _EPISODE_STATES or state.name == STATE_EXHAUSTED
+    if in_episode and (state.last_reset_sec is not None or state.alias_confirmed):
+        return False, f"reset not verified yet ({state.name})"
+    return True, "no unverified reset"
 
 
 # --- seed motion compensation --------------------------------------------------

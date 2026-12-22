@@ -2,6 +2,30 @@
 
 ## Unreleased
 
+- Stale-reset replay (`enable_stale_reset_replay`): scans the crop failure guard refuses
+  (a lost pose that left the map) are now prepared and kept for the replay. Before, the
+  replay met a gap of seconds before the reset and lost track there. In 18 Istanbul
+  kidnaps (10-100 m, up to 90 deg, one run each, interleaved with main, 4 vCPUs)
+  tracking came back within the 120 s window in 18 of 18 cases instead of 14; the four
+  gained are the ones where main's guard was active. The fix side also ran the two
+  options below; where both recovered, the times are the same (median 42.1 s against
+  41.5 s).
+- New opt-in safety gate argument `hold_until_reset_verified` (default false): after an
+  automatic reset the robot stays stopped until the supervisor's cross-check confirmed
+  the pose. The supervisor publishes `reinitialization_supervisor_node: reset
+  verification` on `/diagnostics` (`reset_verification_topic`). It covers a reset that
+  tracks a few metres off along a road with good fitness, which passed commands for
+  31.4 s in one earlier replay. Its cost in the 18 kidnaps: driving resumed a median of
+  18.1 s after tracking was back instead of 2.1 s, once 63.9 s, and in four late cases
+  not before the replay ended.
+- The safety gate no longer ends at startup on Foxy, whose rclpy has no
+  `Node.get_fully_qualified_name`.
+- New opt-in supervisor parameter `max_walk_answer_age_sec` (default 0, off; launch
+  `supervisor_max_walk_answer_age_sec`): after a settle timeout, an answer older than
+  this is queried again instead of publishing its next candidate, which would be too old
+  for the replay.
+- `tools/benchmark/istanbul_dropout_replay.py`: `--supervisor-set KEY=VALUE`,
+  `--gate-set KEY:=VALUE`, and `gate_resumed_after_kidnap_sec` in the report.
 - `check_map_for_localization.py`: along/across and the forward, backward, left and
   right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
   mounted turned by 90 degrees the names were swapped, even with the right

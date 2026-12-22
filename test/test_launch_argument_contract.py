@@ -345,6 +345,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "supervisor_cross_check_mismatch_m",
             "supervisor_max_seed_speed_mps",
             "supervisor_max_seed_latency_sec",
+            "supervisor_max_walk_answer_age_sec",
             "supervisor_odometry_confirmation_mode",
             "g2_nms_radius_m",
             "g2_z_min_m",

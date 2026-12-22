@@ -45,6 +45,17 @@ struct StaleResetReplayParams
   double budget_sec{0.2};
 };
 
+// Whether a scan the crop failure guard refused is still kept for the replay. The guard
+// refuses every scan once the lost pose left the map, but the reset that ends it is
+// older than the scans since: without them the replay met a gap of seconds and lost
+// track there. refused_stamp_sec is NaN for a scan refused for another reason.
+inline bool keepRefusedScanForStaleReset(
+  const StaleResetReplayParams & params, double refused_stamp_sec, double newest_kept_stamp_sec)
+{
+  return params.enable && std::isfinite(refused_stamp_sec) &&
+         !(refused_stamp_sec <= newest_kept_stamp_sec);
+}
+
 struct StaleResetReplayPlan
 {
   bool replay{false};

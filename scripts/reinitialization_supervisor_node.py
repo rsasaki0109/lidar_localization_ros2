@@ -38,7 +38,7 @@ import localization_status_model
 import quickstart_model
 import rclpy
 import reinitialization_supervisor_policy as rsp
-from diagnostic_msgs.msg import DiagnosticArray
+from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from geometry_msgs.msg import PoseWithCovarianceStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -102,6 +102,9 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("query_service", "/global_localization_node/query")
         self.declare_parameter("global_frame_id", "map")
         self.declare_parameter("tick_period_sec", 0.5)
+        # Where the "<node>: reset verification" status goes (every tick), for the
+        # safety gate's hold_until_reset_verified. "" publishes none.
+        self.declare_parameter("reset_verification_topic", "/diagnostics")
         # Localizer pose output, used to carry z / roll / pitch onto a 2D candidate.
         self.declare_parameter("pose_topic", "/pcl_pose")
         # Fallback z if no pose has been observed yet (e.g. a cold kidnapped start).
@@ -121,6 +124,7 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("recovery_confirmation_samples", 3)
         self.declare_parameter("request_clear_confirms_recovery", False)
         self.declare_parameter("max_walk_candidates", 4)
+        self.declare_parameter("max_walk_answer_age_sec", 0.0)
         self.declare_parameter("confirm_cross_check", True)
         self.declare_parameter("cross_check_mismatch_m", 5.0)
         # Before publishing any BBS reset, require successive BBS fixes to
@@ -215,6 +219,9 @@ class ReinitializationSupervisorNode(Node):
                 self.get_parameter("recovery_confirmation_samples").value
             ),
             max_walk_candidates=int(self.get_parameter("max_walk_candidates").value),
+            max_walk_answer_age_sec=float(
+                self.get_parameter("max_walk_answer_age_sec").value
+            ),
             enable_confirm_cross_check=bool(
                 self.get_parameter("confirm_cross_check").value
             ),
@@ -490,6 +497,18 @@ class ReinitializationSupervisorNode(Node):
         self.create_timer(
             float(self.get_parameter("tick_period_sec").value), self._tick
         )
+        verification_topic = str(
+            self.get_parameter("reset_verification_topic").value
+        ).strip()
+        self._verification_pub = None
+        if verification_topic:
+            self._verification_pub = self.create_publisher(
+                DiagnosticArray, verification_topic, 10
+            )
+            self.create_timer(
+                float(self.get_parameter("tick_period_sec").value),
+                self._publish_reset_verification,
+            )
         self.get_logger().info(
             f"reinitialization supervisor ready (opt-in); guards={self.params}"
         )
@@ -571,6 +590,22 @@ class ReinitializationSupervisorNode(Node):
             self.get_logger().info("localizer inputs healthy again")
         self._input_holding = not decision.allowed
         return decision.allowed
+
+    def _publish_reset_verification(self) -> None:
+        verified, why = rsp.reset_verification(self.state)
+        array = DiagnosticArray()
+        array.header.stamp = self.get_clock().now().to_msg()
+        status = DiagnosticStatus()
+        status.name = f"{self.get_name()}: reset verification"
+        status.hardware_id = f"{self.get_namespace().rstrip('/')}/{self.get_name()}"
+        status.level = DiagnosticStatus.OK if verified else DiagnosticStatus.ERROR
+        status.message = why
+        status.values = [
+            KeyValue(key="verified", value=str(verified).lower()),
+            KeyValue(key="state", value=self.state.name),
+        ]
+        array.status = [status]
+        self._verification_pub.publish(array)
 
     def _wall_now_sec(self) -> float:
         """Wall clock for supervisor policy timing and G2 query latency."""
@@ -878,6 +913,7 @@ class ReinitializationSupervisorNode(Node):
             "query_timeout",
             "weak_candidate_rejected",
             "recovery_unconfirmed",
+            "stale_answer_requery",
             "standdown_cleared",
             "confirm_cross_check_query",
             "self_clear_cross_check_query",

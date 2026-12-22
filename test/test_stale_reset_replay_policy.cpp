@@ -115,9 +115,24 @@ void testProgress()
   assert(ll::staleResetReplayFailure(params, progress) == "lost_track");
 }
 
+void testKeepRefusedScan()
+{
+  ll::StaleResetReplayParams params;
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  assert(!ll::keepRefusedScanForStaleReset(params, 10.0, 9.9));  // replay off
+  params.enable = true;
+  assert(ll::keepRefusedScanForStaleReset(params, 10.0, 9.9));
+  assert(ll::keepRefusedScanForStaleReset(params, 10.0, nan));  // none kept yet
+  assert(!ll::keepRefusedScanForStaleReset(params, nan, 9.9));  // refused otherwise
+  // The guard refuses before the stamp order is recorded: keep the scans in order.
+  assert(!ll::keepRefusedScanForStaleReset(params, 9.9, 9.9));
+  assert(!ll::keepRefusedScanForStaleReset(params, 9.8, 9.9));
+}
+
 int main()
 {
   testPlan();
+  testKeepRefusedScan();
   testScanSelection();
   testStepAcceptance();
   testProgress();

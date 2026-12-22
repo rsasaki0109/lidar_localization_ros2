@@ -7,7 +7,8 @@ usage: istanbul_dropout_replay.py --ws WS --fixture DIR --bag BAG --map PCD
                                   --start SEC --duration SEC --out DIR
                                   [--dropout AT:LEN ...] [--kidnap AT:DX:DY:DYAW]
                                   [--recovery GRID_YAML] [--preset FILE]
-                                  [--set KEY=VALUE ...]
+                                  [--set KEY=VALUE ...] [--g2-set KEY=VALUE ...]
+                                  [--supervisor-set KEY=VALUE ...] [--gate-set KEY:=VALUE ...]
 
 A relay sits between the bag's cloud topic and the localizer and drops the scans
 of each dropout (AT seconds into the window, LEN seconds long, by header stamp).
@@ -284,6 +285,9 @@ def run(args):
                 event_log_csv=str(out / "supervisor_events.csv"),
                 use_sim_time=True,
             )
+            for item in args.supervisor_set:
+                key, _, value = item.partition("=")
+                supervisor[key] = value
             procs.append(
                 start(
                     args.ws,
@@ -311,7 +315,8 @@ def run(args):
             start(
                 args.ws,
                 f"{ir.PYTHON} {lib}/localization_safety_gate.py --ros-args "
-                f"-p cmd_vel_in:={CMD_IN} -p cmd_vel_out:={CMD_OUT}",
+                f"-p cmd_vel_in:={CMD_IN} -p cmd_vel_out:={CMD_OUT}"
+                + "".join(f" -p {item}" for item in args.gate_set),
                 env,
                 out / "gate.log",
             )
@@ -492,11 +497,26 @@ def analyze_kidnap(out, kidnap, ref, t_start, duration, near_m=2.0, hold_sec=10.
         for e, later in zip(cmds, cmds[1:])
         if stop and e["wall"] > stop["wall"] and e["vx"] > 0.1
     )
+    # When the gate first let commands through again, recovered or not.
+    resumed = next(
+        (
+            e
+            for e in after
+            if stop
+            and e["kind"] == "cmd"
+            and e["wall"] > stop["wall"]
+            and e["vx"] > 0.1
+        ),
+        None,
+    )
     return {
         "gate_zero_after_kidnap_sec": (
             round(stop["wall"] - mark["wall"], 1) if stop else None
         ),
         "gate_passed_after_stopping_sec": round(passed, 1),
+        "gate_resumed_after_kidnap_sec": (
+            round(resumed["wall"] - mark["wall"], 1) if resumed else None
+        ),
         "at": kidnap[0],
         "offset_m": round(float(np.hypot(kidnap[1], kidnap[2])), 1),
         "offset_yaw_deg": kidnap[3],
@@ -549,6 +569,20 @@ if __name__ == "__main__":
         default=[],
         metavar="KEY=VALUE",
         help="a global_localization_node parameter (with --recovery)",
+    )
+    parser.add_argument(
+        "--supervisor-set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="a reinitialization_supervisor_node parameter (with --recovery)",
+    )
+    parser.add_argument(
+        "--gate-set",
+        action="append",
+        default=[],
+        metavar="KEY:=VALUE",
+        help="a localization_safety_gate parameter, e.g. hold_until_reset_verified:=true",
     )
     args = parser.parse_args()
     if args.probe is not None:
