@@ -6,6 +6,9 @@
   accepted scan with a smaller share of its points on the map does not count as localized
   for `health_localization_warn_sec` and `health_localization_error_sec`. A wrong pose can
   keep passing `score_threshold`, which held the ERROR back. Tracking does not change.
+  With it at 0.5 and `health_localization_error_sec: 1.5`, the safety gate stopped 1.6 s
+  (median, at most 1.7 s) after 18 kidnaps on the Istanbul drive instead of 5.1 s (at most
+  13.2 s), at the price of more stops (docs/runtime.md, "Stopping sooner").
 - Stale-reset replay (`enable_stale_reset_replay`): scans the crop failure guard refuses
   (a lost pose that left the map) are now prepared and kept for the replay. Before, the
   replay met a gap of seconds before the reset and lost track there. In 18 Istanbul
