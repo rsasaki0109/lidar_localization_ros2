@@ -434,6 +434,48 @@ The defaults stay as they are, because the ratio depends on the map and the sens
 `inlier_ratio`; a map that lacks much of what the sensor sees needs a lower one. The
 settings were chosen on the drive they were measured on.
 
+### Recovering sooner
+
+With the defaults the localizer asks for a new pose after 30 s without an accepted scan
+and 200 rejected ones in a row, or after 20 s when the registration fitness has exploded.
+That wait is most of a recovery's time, and a vehicle that moves meanwhile also leaves
+the replay of the reset more scans to catch up. Two existing parameters shorten it (for a
+10 Hz sensor):
+
+```yaml
+reinitialization_trigger_gap_scale_sec: 5.0        # default 30
+reinitialization_trigger_reject_streak_scale: 30.0 # default 200
+```
+
+The same 18 kidnaps with the settings of "Stopping sooner", one run each, defaults and
+these settings alternating on 4 vCPUs:
+
+| | defaults | these settings |
+| --- | --- | --- |
+| request after the kidnap | median 20.1 s, at most 38.1 s (17 cases; never in one) | **median 5.1 s, at most 13.1 s** |
+| within 2 m for 10 s | 17 of 18, median 42.0 s (26.0-52.2 s) | **18 of 18, median 20.2 s (13.4-31.8 s)** |
+| the same, kidnapped at 25 s / 45 s / 65 s (medians) | 27.8 / 49.5 / 45.0 s | 28.4 / 14.5 / 20.3 s |
+| gate resumed before the window ended | 13 of 18 | 18 of 18 |
+| time to that, over the 13 cases both resumed | median 69.0 s | median 66.0 s |
+| gate passed after stopping, pose more than 2 m off | 0 s | 0 s |
+| G2 searches answered, 18 runs | 38 | 56 |
+
+- At 25 s nothing was gained: G2's first answers there were withheld as aliased, and the
+  search that found the place started at about the same time in both.
+- The pose is back sooner, but with `hold_until_reset_verified` the robot does not always
+  move sooner: at 45 s the cross-check after the reset did not confirm it (its answer was
+  withheld as aliased), which costs another search, reset and check.
+- The case without a request met a defect, fixed since: the lost pose left the map, and
+  after 100 failed crops (10 s) the crop failure guard dropped every scan until a new
+  initial pose, before the request was due. The guard now raises the request itself:
+  the same case, with the defaults, asked after 19.1 s and was back after 30.8 s.
+- Computed from the recorded scans of the 12 stretches above without a kidnap (48 min), the
+  requests rise from 5 to 6, all with the pose more than 2 m off. A vehicle that loses the
+  map for a few seconds and finds it again on its own would search more often.
+
+It is one window of one drive again. The defaults stay as they are: on a slow robot that
+passes a feature-poor stretch, waiting may be better than searching.
+
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).
 
