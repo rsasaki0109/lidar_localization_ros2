@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Local map cropping (`enable_local_map_crop`) keeps the full map in 20 m tiles at 12 bytes
+  a point instead of 32, and a crop reads the tiles it touches instead of every point of
+  the map. The points of a crop and their order within a voxel do not change.
+- `viz_downsample` now also thins a map too wide for `pcl::VoxelGrid` (2^31 voxels: a city
+  at 0.5 m), which returned it unfiltered; there it keeps the first point of each voxel.
 - New opt-in watchdog parameter `health_localization_min_inlier_ratio` (default 0, off): an
   accepted scan with a smaller share of its points on the map does not count as localized
   for `health_localization_warn_sec` and `health_localization_error_sec`. A wrong pose can

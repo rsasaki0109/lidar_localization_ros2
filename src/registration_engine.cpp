@@ -264,13 +264,14 @@ void RegistrationEngine::setMap(const Cloud::Ptr & map_cloud_ptr, const MapBound
     }
   }
   if (use_local_map_crop_) {
-    // Keep the raw full map and only voxel-filter the cropped local target per scan.
-    full_map_cloud_ptr_ = map_cloud_ptr;
+    // Keep the full map unfiltered and only voxel-filter the cropped local target.
+    full_map_.reset();
+    full_map_ = std::make_shared<const TiledMap>(*map_cloud_ptr);
     log(
       LogLevel::kInfo,
       formatLog(
         "Local map cropping enabled. Full map: %zu pts, radius: %.0fm",
-        full_map_cloud_ptr_->size(), config_.local_map_radius));
+        full_map_->size(), config_.local_map_radius));
     // Avoid building a full-map NDT target here. It can overflow on city-scale maps.
     if (target_setup.create_ndt_initializer) {
       use_ndt_initializer_ = true;
@@ -291,7 +292,7 @@ void RegistrationEngine::setMap(const Cloud::Ptr & map_cloud_ptr, const MapBound
       ndt_initializer_.reset();
     }
   } else {
-    full_map_cloud_ptr_.reset();
+    full_map_.reset();
     if (target_setup.set_full_map_as_registration_target && registration_) {
       setRegistrationTarget<PointT>(
         *registration_, map_cloud_ptr, usesNdtVoxelGrid(config_.registration_method));
@@ -328,7 +329,7 @@ void RegistrationEngine::setMapFromTopic(const Cloud::Ptr & map_cloud_ptr)
   discardLocalMapRebuild();
   local_map_target_cached_ = false;
   use_local_map_crop_ = false;
-  full_map_cloud_ptr_.reset();
+  full_map_.reset();
   use_ndt_initializer_ = false;
   ndt_initializer_.reset();
   resetCropFailureGuard();
@@ -336,7 +337,7 @@ void RegistrationEngine::setMapFromTopic(const Cloud::Ptr & map_cloud_ptr)
 
 bool RegistrationEngine::setTargetForPose(const Eigen::Matrix4f & center_pose_matrix)
 {
-  if (!use_local_map_crop_ || !full_map_cloud_ptr_) {
+  if (!use_local_map_crop_ || !full_map_) {
     return true;
   }
 
@@ -448,9 +449,8 @@ bool RegistrationEngine::setTargetForPose(const Eigen::Matrix4f & center_pose_ma
     }
   }
 
-  Cloud::Ptr local_map = cropLocalMapByRadius(
-    *full_map_cloud_ptr_, crop_request.center_x, crop_request.center_y,
-    crop_request.radius_m);
+  Cloud::Ptr local_map = full_map_->cropByRadius(
+    crop_request.center_x, crop_request.center_y, crop_request.radius_m);
   const auto crop_size_validation =
     validateLocalMapCropSize(local_map->size(), crop_request.min_points);
   if (!crop_size_validation.target_ready) {
@@ -510,7 +510,7 @@ void RegistrationEngine::startLocalMapRebuild(float center_x, float center_y)
   // The task owns what it reads: a map switch or cleanup swaps the members.
   local_map_rebuild_ = std::async(
     std::launch::async,
-    [stale = std::move(stale), full_map = full_map_cloud_ptr_,
+    [stale = std::move(stale), full_map = full_map_,
     objects = spare_registration_objects_,
     radius = config_.local_map_radius, min_points = config_.local_map_min_points,
     filter_target = usesFilteredTarget(config_.registration_method),
@@ -520,7 +520,7 @@ void RegistrationEngine::startLocalMapRebuild(float center_x, float center_y)
       LocalMapRebuild rebuild;
       rebuild.center_x = center_x;
       rebuild.center_y = center_y;
-      Cloud::Ptr local_map = cropLocalMapByRadius(*full_map, center_x, center_y, radius);
+      Cloud::Ptr local_map = full_map->cropByRadius(center_x, center_y, radius);
       Cloud::Ptr filtered_local_map(new Cloud());
       if (filter_target) {
         pcl::VoxelGrid<PointT> voxel_grid_filter;
@@ -750,20 +750,18 @@ void RegistrationEngine::release(bool leak_target_clouds)
   }
   registration_source_cloud_.reset();
   recent_source_clouds_.clear();
-  // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks): the target and full-map
-  // clouds are intentionally leaked when leak_target_clouds is set. NDT_OMP can
+  // NOLINTBEGIN(clang-analyzer-cplusplus.NewDeleteLeaks): the target clouds are
+  // intentionally leaked when leak_target_clouds is set. NDT_OMP can
   // still hold shutdown-path ownership relationships to them, so freeing them
   // during process teardown crashes.
   if (leak_target_clouds) {
     auto * leaked_target_clouds = new std::deque<Cloud::Ptr>();
     leaked_target_clouds->swap(recent_target_clouds_);
     (void)leaked_target_clouds;
-    auto * leaked_full_map_cloud = new Cloud::Ptr(std::move(full_map_cloud_ptr_));
-    (void)leaked_full_map_cloud;
   } else {
     recent_target_clouds_.clear();
-    full_map_cloud_ptr_.reset();
   }
+  full_map_.reset();
   map_bounds_ = MapBounds3d{};
   consecutive_crop_failures_ = 0;
   crop_failure_guard_active_ = false;

@@ -1,4 +1,10 @@
 #include "lidar_localization/local_map_target_policy.hpp"
+#include "lidar_localization/tiled_map.hpp"
+#include <array>
+#include <cmath>
+#include <map>
+#include <random>
+#include <vector>
 
 #include <cassert>
 #include <chrono>
@@ -204,10 +210,61 @@ void test_local_map_async_rebuild_plan()
   assert(ll::planarDistance(0.0f, 0.0f, 3.0f, 4.0f) == 5.0);
 }
 
+// The tiled map crops the points the scan of the whole map does; within a 20 m tile, and so
+// within a voxel, they keep the order of the map.
+void test_tiled_map_crops_the_same_points_in_the_same_order_per_voxel()
+{
+  using Xyz = std::array<float, 3>;
+  using Voxels = std::map<std::array<int, 3>, std::vector<Xyz>>;
+  const auto voxels = [](const pcl::PointCloud<pcl::PointXYZI> & cloud) {
+      Voxels result;
+      for (const auto & p : cloud.points) {
+        result[{static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.y)),
+            static_cast<int>(std::floor(p.z))}].push_back({p.x, p.y, p.z});
+      }
+      return result;
+    };
+  // Around the origin (negative coordinates) and at map coordinates in the 10 km range.
+  for (const float origin : {0.0f, 77000.0f}) {
+    std::mt19937 random(7);
+    std::uniform_real_distribution<float> xy(-120.0f, 120.0f);
+    std::uniform_real_distribution<float> z(-3.0f, 9.0f);
+    pcl::PointCloud<pcl::PointXYZI> map;
+    for (int i = 0; i < 60000; ++i) {
+      pcl::PointXYZI p;
+      p.x = origin + xy(random);
+      p.y = xy(random) - origin / 2.0f;
+      p.z = z(random);
+      p.intensity = 3.0f;
+      map.push_back(p);
+    }
+    pcl::PointXYZI bad = map.points.front();
+    bad.x = std::numeric_limits<float>::quiet_NaN();
+    map.push_back(bad);
+    bad.x = std::numeric_limits<float>::infinity();
+    map.push_back(bad);
+
+    const ll::TiledMap tiled(map);
+    assert(tiled.size() == 60000);
+    assert(tiled.tileCount() > 100);
+    for (const double radius : {0.5, 19.0, 45.0, 400.0}) {
+      for (const float x : {0.0f, 20.0f, -33.3f, 119.0f, 150.0f}) {
+        const auto expected =
+          ll::cropLocalMapByRadius(map, origin + x, 5.0f - origin / 2.0f, radius);
+        const auto crop = tiled.cropByRadius(origin + x, 5.0f - origin / 2.0f, radius);
+        assert(crop->size() == expected->size());
+        assert(voxels(*crop) == voxels(*expected));
+      }
+    }
+  }
+  assert(ll::TiledMap(pcl::PointCloud<pcl::PointXYZI>()).cropByRadius(0.0f, 0.0f, 9.0)->empty());
+}
+
 int main()
 {
   test_crop_bounds_are_optional_and_radius_expanded();
   test_crop_local_map_by_horizontal_radius();
+  test_tiled_map_crops_the_same_points_in_the_same_order_per_voxel();
   test_min_points_and_target_choice();
   test_crop_request_validation();
   test_local_map_target_reuse_distance();

@@ -543,7 +543,8 @@ lose track.
 
 ## Symptom: The Node Is Killed for Memory
 
-The node holds the full map, 32 bytes a point, and the registration target: the crop,
+With `enable_local_map_crop` the node holds the full map at 12 bytes a point (32 before
+2026-12-23), and the registration target: the crop,
 the backend's search structure (the NDT voxel grid, about 30 bytes per target point at
 `ndt_resolution: 1.0`) and the fitness and inlier-ratio search tree (about 7 bytes per
 target point; PCL's FLANN tree took about 50 before 2026-11-18). Without a crop the
