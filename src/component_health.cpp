@@ -13,6 +13,7 @@ void PCLLocalization::declareHealthParameters()
   declare_parameter("health_processing_stuck_sec", 5.0);
   declare_parameter("health_localization_warn_sec", 2.0);
   declare_parameter("health_localization_error_sec", 5.0);
+  declare_parameter("health_localization_min_inlier_ratio", 0.0);
   declare_parameter("health_alignment_error_sec", 1.0);
   declare_parameter("health_max_scan_latency_sec", 1.0);
   declare_parameter("health_pose_consistency_window_sec", 0.0);
@@ -32,6 +33,8 @@ void PCLLocalization::loadHealthParameters()
   get_parameter("health_processing_stuck_sec", health_params_.processing_stuck_sec);
   get_parameter("health_localization_warn_sec", health_params_.localization_warn_sec);
   get_parameter("health_localization_error_sec", health_params_.localization_error_sec);
+  get_parameter(
+    "health_localization_min_inlier_ratio", health_params_.localization_min_inlier_ratio);
   get_parameter("health_alignment_error_sec", health_params_.alignment_error_sec);
   get_parameter("health_max_scan_latency_sec", health_params_.max_scan_latency_sec);
   get_parameter(
@@ -58,6 +61,12 @@ void PCLLocalization::loadHealthParameters()
   non_negative(health_params_.processing_stuck_sec);
   non_negative(health_params_.localization_warn_sec);
   non_negative(health_params_.localization_error_sec);
+  non_negative(health_params_.localization_min_inlier_ratio);
+  if (health_params_.localization_min_inlier_ratio > 1.0) {
+    RCLCPP_WARN(
+      get_logger(), "health_localization_min_inlier_ratio must be in [0, 1]; using 0 (off)");
+    health_params_.localization_min_inlier_ratio = 0.0;
+  }
   non_negative(health_params_.alignment_error_sec);
   non_negative(health_params_.max_scan_latency_sec);
   non_negative(health_params_.pose_consistency_window_sec);
@@ -96,6 +105,9 @@ void PCLLocalization::loadHealthParameters()
     health_params_.odom_timeout_sec, health_params_.processing_stuck_sec,
     health_params_.localization_warn_sec, health_params_.localization_error_sec,
     health_params_.alignment_error_sec, health_params_.max_scan_latency_sec);
+  RCLCPP_INFO(
+    get_logger(), "health_localization_min_inlier_ratio: %.2f (0 = every accepted scan counts)",
+    health_params_.localization_min_inlier_ratio);
   RCLCPP_INFO(
     get_logger(), "health pose consistency: window %.2f s (0 = off), warn %.2f m / %.2f deg",
     health_params_.pose_consistency_window_sec, health_params_.pose_consistency_warn_m,

@@ -1,6 +1,7 @@
 #include "lidar_localization/runtime_health_monitor.hpp"
 
 #include <cassert>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -564,6 +565,48 @@ void test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose()
   assert(value(report, "corrections_in_window") == "0");
 }
 
+// A wrong pose whose scans keep passing the score threshold: few points on the map.
+void test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized()
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto feed = [nan](ll::RuntimeHealthMonitor & m, double from, double to, double ratio) {
+      for (double t = from; t < to; t += 0.1) {
+        m.noteCloudReceived(t, 0.05);
+        m.noteScanAccepted(t, nan, nan, nan, ratio);
+        m.noteAlignmentStatus(t, 0, "ok");
+      }
+    };
+  ll::RuntimeHealthParams params;
+  params.localization_error_sec = 1.0;
+  for (const double minimum : {0.0, 0.5}) {
+    params.localization_min_inlier_ratio = minimum;
+    ll::RuntimeHealthMonitor monitor;
+    setup(monitor, {}, params);
+    monitor.setMapLoaded(true);
+    monitor.noteInitialPose(0.0);
+    feed(monitor, 0.0, 3.0, 0.8);
+    assert(find(monitor.evaluate(3.0), "localization").level == ll::HealthLevel::kOk);
+    feed(monitor, 3.0, 5.0, 0.2);
+    auto report = find(monitor.evaluate(5.0), "localization");
+    if (minimum == 0.0) {
+      assert(report.level == ll::HealthLevel::kOk);
+      continue;
+    }
+    assert(report.level == ll::HealthLevel::kError);
+    assert(contains(report.message, "inlier ratio 0.20, minimum 0.50"));
+    assert(value(report, "low_inlier_scan_count") != "0");
+    // A pose set while lost is a guess: poorly matching scans do not clear the ERROR.
+    monitor.noteInitialPose(5.0);
+    feed(monitor, 5.0, 6.0, 0.3);
+    assert(find(monitor.evaluate(6.0), "localization").level == ll::HealthLevel::kError);
+    // An unknown ratio does not count either; a good one clears it at once.
+    feed(monitor, 6.0, 6.5, nan);
+    assert(find(monitor.evaluate(6.5), "localization").level == ll::HealthLevel::kError);
+    feed(monitor, 6.5, 6.6, 0.8);
+    assert(find(monitor.evaluate(6.6), "localization").level == ll::HealthLevel::kOk);
+  }
+}
+
 }  // namespace
 
 // Scans that arrive but never match, as after a kidnap or a wrong reset.
@@ -647,5 +690,6 @@ int main()
   test_pose_consistency_is_off_by_default();
   test_pose_consistency_warns_on_a_one_way_slide_only();
   test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose();
+  test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized();
   return 0;
 }

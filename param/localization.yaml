@@ -82,6 +82,9 @@
       health_processing_stuck_sec: 5.0
       health_localization_warn_sec: 2.0
       health_localization_error_sec: 5.0
+      # An accepted scan with a smaller inlier_ratio does not count as localized for the
+      # two times above (tracking does not change). Site-specific; 0 = off.
+      health_localization_min_inlier_ratio: 0.0
       # Consecutive ERROR alignment statuses (empty/sparse scan, failed registration)
       # this long turn localization ERROR; shorter is a WARN. 0 = at once.
       health_alignment_error_sec: 1.0

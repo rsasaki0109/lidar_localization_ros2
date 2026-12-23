@@ -112,6 +112,7 @@ consumer such as the safety gate must not read as healthy.
 | `health_processing_stuck_sec` | 5.0 | a running scan callback this long is stuck; 0 = off |
 | `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
+| `health_localization_min_inlier_ratio` | 0.0 | an accepted scan whose `inlier_ratio` (share of its points within `inlier_ratio_distance_m` of the map) is below this, or unknown, does not count as localized for the two times above; 0 = every accepted scan counts |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
 | `health_pose_consistency_window_sec` | 0.0 | the window the `pose consistency` task sums corrections over; 0 = off |
@@ -387,6 +388,51 @@ runs did not contain: in an earlier sweep one reset tracked 6-10 m off along the
 with good fitness, and the gate without the hold passed commands for 31.4 s. The robot
 still drives on a wrong pose until the first stop. One window of one drive, one run per
 case: not a general recovery rate.
+
+### Stopping sooner
+
+With the defaults the robot drives about 5 s on a wrong pose. A shorter
+`health_localization_error_sec` alone does not fix every case: a wrong pose near the
+right one can keep passing `score_threshold`, and each accepted scan restarts the clock.
+`health_localization_min_inlier_ratio` keeps such scans from counting. On this map,
+2.5 % of the accepted scans within 2 m of the GNSS had a ratio below 0.4 and 4.2 % one
+below 0.5, against 70 % and 80 % of those more than 2 m off.
+
+The same 18 kidnaps, one run each, with these settings:
+
+```yaml
+health_localization_warn_sec: 0.75
+health_localization_error_sec: 1.5
+health_localization_min_inlier_ratio: 0.5
+```
+
+| | defaults | these settings |
+| --- | --- | --- |
+| kidnap to gate stop | median 5.1 s, at most 13.2 s | **median 1.6 s, at most 1.7 s** |
+
+The price is more stops. Computed from the recorded scans of 12 stretches of the same
+drive without a kidnap (29,080 scans, about 48 min; some overlap, and six more were left
+out because the GNSS pose they started from was wrong or no pose was tracked), with
+commands passing again 2 s after a scan counts:
+
+| `error_sec` / `min_inlier_ratio` | stops | of them, never more than 2 m off | stopped while within 2 m (of 2199 s) | driving while more than 2 m off (of 153 s) |
+| --- | --- | --- | --- | --- |
+| 5 / 0 (defaults) | 6 | 0 | 0 s | 152 s |
+| 1.5 / 0 | 9 | 0 | 0 s | 147 s |
+| 1 / 0.4 | 33 | 2 | 52 s | 57 s |
+| 2 / 0.5 | 22 | 1 | 42 s | 60 s |
+| **1.5 / 0.5** | 31 | 2 | 54 s | 46 s |
+| 1 / 0.5 | 39 | 5 | 72 s | 39 s |
+
+Run for real with the gate, three of the stretches (286 s each) stopped 7, 4 and 0 times
+before the bag ended. The settings change when the robot stops, not how it recovers: three
+of the kidnaps run with G2, defaults and these settings alternating, were back within 2 m
+after 46 and 50 s, 66 and 64 s, and in neither run of the third before the window ended.
+
+The defaults stay as they are, because the ratio depends on the map and the sensor. Record
+`/alignment_status` on a drive that tracks well and choose a value below nearly all of its
+`inlier_ratio`; a map that lacks much of what the sensor sees needs a lower one. The
+settings were chosen on the drive they were measured on.
 
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).

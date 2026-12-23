@@ -284,6 +284,9 @@ wrong seeds (2-10 m or 90-180 deg off) that were published more than 1 m off fro
 before choosing the value: where the map
 misses much of what the sensor sees, a right seed can stay below it and is then refused.
 
+To stop the robot on such a lock without changing which scans tracking accepts, set
+`health_localization_min_inlier_ratio` (docs/runtime.md, "Stopping sooner").
+
 ## Symptom: Good Alignments Rejected Where the Map Misses Structure
 
 The fitness score is a mean squared distance, so points that see something the map
