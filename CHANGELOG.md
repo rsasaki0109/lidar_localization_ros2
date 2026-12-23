@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- New opt-in supervisor parameter `cross_check_ambiguous_retries` (default 0, off; launch
+  argument `supervisor_cross_check_ambiguous_retries`): a cross-check after a reset whose
+  answer names no place is repeated instead of dropping the reset and searching again. With
+  3 repeats and `hold_until_reset_verified`, the robot moved again at most 52.9 s after 18
+  Istanbul kidnaps instead of 71.4 s; the median (42.6 against 42.5 s) did not change
+  (docs/runtime.md, "Recovering sooner").
 - Fixed: a lost pose that left the map could never be recovered. After 100 failed local map
   crops in a row (10 s at 10 Hz) the crop failure guard drops every scan until a new initial
   pose, but by default the reinitialization request comes later than that, so nothing asked
