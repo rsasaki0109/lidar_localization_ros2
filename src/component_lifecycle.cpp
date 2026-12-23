@@ -199,6 +199,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("pose_publish_frequency", 10.0);
   declare_parameter(
     "path_max_poses", static_cast<int>(lidar_localization::kDefaultPathMaxPoses));
+  declare_parameter("publish_initial_map", true);
   declare_parameter("viz_downsample", false);
   declare_parameter("viz_voxel_leaf_size", 0.5);
 }
@@ -292,13 +293,12 @@ bool PCLLocalization::loadMapFromPath(const std::string & path, bool reject_empt
     RCLCPP_WARN(get_logger(), "%s", warning->c_str());
   }
 
-  {
+  // The publisher keeps the message for late subscribers: a second copy of the map.
+  if (publish_initial_map_ && initial_map_pub_) {
     const auto map_msg = lidar_localization::makeInitialMapMessage(
       raw_map_cloud, global_frame_id_, viz_downsample_, viz_voxel_leaf_size_);
-    if (initial_map_pub_) {
-      initial_map_pub_->publish(map_msg);
-      RCLCPP_INFO(get_logger(), "Initial Map Published");
-    }
+    initial_map_pub_->publish(map_msg);
+    RCLCPP_INFO(get_logger(), "Initial Map Published");
   }
   // The file as read and the message are not needed any more: free them before the
   // registration target is built, the node's memory peak (24 MB for a 2.0M-point map).

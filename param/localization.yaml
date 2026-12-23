@@ -19,6 +19,8 @@
       scan_period: 0.1
       use_pcd_map: true
       map_path: ""
+      # /initial_map for RViz; the publisher holds a second copy of the map. false = off.
+      publish_initial_map: true
       set_initial_pose: true
       initial_pose_x: 0.0
       initial_pose_y: 0.0

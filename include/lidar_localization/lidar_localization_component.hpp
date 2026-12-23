@@ -487,6 +487,7 @@ public:
   // prediction state, etc.), so it cannot change what the next scan seeds
   // from. Off by default.
   bool publish_bridge_pose_when_lost_{false};
+  bool publish_initial_map_{true};
   bool viz_downsample_{false};
   double viz_voxel_leaf_size_{0.5};
   bool predict_pose_from_previous_delta_{true};

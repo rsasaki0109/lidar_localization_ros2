@@ -16,6 +16,7 @@
 #include <deque>
 #include <functional>
 #include <future>
+#include <memory>
 #include <mutex>
 #include <limits>
 #include <optional>
@@ -38,6 +39,7 @@
 #include "lidar_localization/map_initialization_policy.hpp"
 #include "lidar_localization/registration_backend_policy.hpp"
 #include "lidar_localization/registration_cloud_keep_alive_policy.hpp"
+#include "lidar_localization/tiled_map.hpp"
 #include "lidar_localization/registration_fitness.hpp"
 #include "lidar_localization/registration_localizability_policy.hpp"
 
@@ -264,7 +266,8 @@ private:
   Cloud::Ptr registration_source_cloud_;
   pcl::VoxelGrid<PointT> voxel_grid_filter_;
 
-  Cloud::Ptr full_map_cloud_ptr_;
+  // Set with local map cropping only; the background rebuild shares it.
+  std::shared_ptr<const TiledMap> full_map_;
   MapBounds3d map_bounds_{};
   std::deque<Cloud::Ptr> recent_source_clouds_;
   std::deque<Cloud::Ptr> recent_target_clouds_;

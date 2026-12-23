@@ -194,6 +194,7 @@ inline double planarDistance(float ax, float ay, float bx, float by)
     static_cast<double>(ay) - static_cast<double>(by));
 }
 
+// The reference for TiledMap::cropByRadius (tiled_map.hpp), which the engine crops with.
 // The points are counted before they are copied: grown point by point, a crop of the
 // dense Boreas map (up to 1.4 million points) kept 2.5 million points' worth of memory.
 inline pcl::PointCloud<pcl::PointXYZI>::Ptr cropLocalMapByRadius(
