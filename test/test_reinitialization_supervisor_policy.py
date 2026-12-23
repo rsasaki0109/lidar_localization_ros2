@@ -1186,6 +1186,68 @@ def test_verifying_mismatch_weak_verify_fix_cooldown():
     assert dec.state.attempts == 1
 
 
+def _ambiguous_answer(now_sec, **kwargs):
+    fields = {
+        "now_sec": now_sec,
+        "reinitialization_requested": False,
+        "candidate_scores": (0.0, 0.0),
+        "cross_check_mismatch_m": 40.0,
+        "stable_tracking": True,
+    }
+    fields.update(kwargs)
+    return rsp.SupervisorObservation(**fields)
+
+
+def test_verifying_ambiguous_answer_repeats_the_check_and_keeps_the_reset():
+    params = rsp.SupervisorParams(cross_check_ambiguous_retries=2, max_attempts=3)
+    state = _verifying_state(attempts=1, last_reset_sec=95.0)
+    for retry in (1, 2):
+        dec = rsp.decide(params, state, _ambiguous_answer(100.0 + 10.0 * retry))
+        assert dec.action == rsp.ACTION_QUERY
+        assert dec.reason == "cross_check_retry_query"
+        state = dec.state
+        assert state.name == rsp.STATE_VERIFYING
+        assert state.cross_check_retries == retry
+        assert state.query_issued_sec == 100.0 + 10.0 * retry
+        assert state.attempts == 1  # no reset was published
+        # The robot stays held: nothing confirmed the reset yet.
+        assert not rsp.reset_verification(state)[0]
+
+    # An answer near the localizer's pose confirms after a repeat.
+    near = _ambiguous_answer(125.0, candidate_scores=(0.9,), cross_check_mismatch_m=1.0)
+    dec = rsp.decide(params, state, near)
+    assert dec.reason == "recovery_confirmed"
+    assert dec.state.cross_check_retries == 0
+
+    # The repeats are bounded: then the episode resumes as it does without them, and
+    # the next reset gets its own.
+    dec = rsp.decide(params, state, _ambiguous_answer(130.0))
+    assert dec.reason == "cross_check_mismatch"
+    assert dec.state.name == rsp.STATE_COOLDOWN
+    assert dec.state.cross_check_retries == 0
+
+
+def test_verifying_repeats_the_check_only_when_nothing_speaks_against_the_reset():
+    params = rsp.SupervisorParams(cross_check_ambiguous_retries=2, max_attempts=3)
+    state = _verifying_state(attempts=1, last_reset_sec=95.0)
+    cases = (
+        # A distinct answer somewhere else is a mismatch, not an ambiguity.
+        ({"candidate_scores": (0.9,)}, "cross_check_reseed"),
+        ({"reinitialization_requested": True}, "cross_check_mismatch"),
+        ({"stable_tracking": False}, "cross_check_mismatch"),
+        ({"stable_tracking": None}, "cross_check_mismatch"),
+        ({"inputs_healthy": False}, "cross_check_mismatch"),
+    )
+    for change, reason in cases:
+        dec = rsp.decide(params, state, _ambiguous_answer(110.0, **change))
+        assert dec.reason == reason, change
+    # Off by default.
+    dec = rsp.decide(
+        rsp.SupervisorParams(max_attempts=3), state, _ambiguous_answer(110.0)
+    )
+    assert dec.reason == "cross_check_mismatch"
+
+
 def test_verifying_mismatch_at_max_attempts_exhausted():
     params = rsp.SupervisorParams(cross_check_mismatch_m=5.0, max_attempts=3)
     dec = rsp.decide(

@@ -255,6 +255,11 @@ def generate_launch_description():
             description='Euclidean xy distance (m) above which the verify query is '
                         'treated as an alias and recovery is rejected.'),
         DeclareLaunchArgument(
+            'supervisor_cross_check_ambiguous_retries', default_value='0',
+            description='Repeat the verify query up to this many times when its answer '
+                        'names no place (empty, weak or aliased) and the localizer '
+                        'tracks stably, instead of searching for a new reset at once.'),
+        DeclareLaunchArgument(
             'supervisor_enable_bbs_shadow_motion_gate', default_value='false',
             description='Withhold BBS resets until successive global fixes have '
                         'relative SE(2) motion consistent with the odom bridge.'),
@@ -604,6 +609,9 @@ def generate_launch_description():
                 supervisor_confirm_cross_check, value_type=bool),
             'cross_check_mismatch_m': ParameterValue(
                 supervisor_cross_check_mismatch_m, value_type=float),
+            'cross_check_ambiguous_retries': ParameterValue(
+                LaunchConfiguration('supervisor_cross_check_ambiguous_retries'),
+                value_type=int),
             'enable_bbs_shadow_motion_gate': ParameterValue(
                 supervisor_enable_bbs_shadow_motion_gate, value_type=bool),
             'bbs_shadow_required_samples': ParameterValue(
