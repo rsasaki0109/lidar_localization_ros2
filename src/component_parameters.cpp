@@ -327,6 +327,7 @@ void PCLLocalization::initializeParameters()
   loadImuPreintegrationParameters();
   loadHealthParameters();
   get_parameter("enable_debug", enable_debug_);
+  get_parameter("publish_initial_map", publish_initial_map_);
   get_parameter("viz_downsample", viz_downsample_);
   get_parameter("viz_voxel_leaf_size", viz_voxel_leaf_size_);
   get_parameter("predict_pose_from_previous_delta", predict_pose_from_previous_delta_);

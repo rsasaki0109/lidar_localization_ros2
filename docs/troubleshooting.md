@@ -521,6 +521,9 @@ lose track.
   seed (`use_odom_tf_prediction`), the odometry must keep its motion across dropped
   scans: an odometry that loses it makes every later seed miss, and at the higher rate
   the localization then follows the error instead of recovering between updates
+  Each rebuild costs CPU: on Istanbul (150 m radius, 100 m scans, built in the
+  background) 20 m instead of 10 m took a scan from 34-39 to 28-32 ms on three stretches,
+  with the same RMSE to the millimetre
 - set `local_map_async_rebuild: true` (any backend) to build the next target in the
   background while scans keep aligning against the cached one. The cached target is used
   until the crop center has moved `local_map_radius - scan_max_range` (at least
@@ -574,6 +577,22 @@ dense stretch; under 1 GB it ran an hour, 890 MiB at most
 - **`viz_downsample: true`** publishes `/initial_map` at `viz_voxel_leaf_size` (0.5 m).
   The publisher keeps the last map for late subscribers, so the full map is held a
   second time: 62 MiB less on Boreas.
+  `pcl::VoxelGrid` cannot index a map whose box holds more than 2^31 voxels and publishes
+  it unfiltered, with a warning on the console: a city needs a leaf of metres.
+- **`publish_initial_map: false`** leaves `/initial_map` out, for a vehicle nobody watches
+  in RViz.
+- **The Istanbul city map** (18.7 million points, `istanbul_gtsam_smoother.yaml` with
+  `use_gtsam_smoother: false` and the twist prediction, 150 m crops, 4 vCPUs), 45-60 s
+  replays, one run each:
+
+  | | CPU per scan | anonymous memory, steady | peak resident |
+  | --- | --- | --- | --- |
+  | full map at 32 bytes a point, every crop reads all of it (before 2026-12-23) | 69-82 ms | 916-927 MB | 1208 MB |
+  | full map in tiles, 12 bytes a point | 34-39 ms | 560-574 MB | 1208 MB |
+  | and `publish_initial_map: false`, `local_map_update_distance: 20` | 35 ms | 289 MB | 923 MB |
+
+  A crop took 2.3 ms instead of 199 ms, and alignments to the two crops at 24 places of
+  the map gave bit-identical poses. Sorting the map into tiles adds 1-2 s to loading it.
 - **A coarser map costs accuracy.** At a 0.5 m leaf (1.07 million points) the peak fell
   to 452 MiB, but the RMSE rose from 0.127 to 0.187 m. At 0.8 m (415 000 points) the
   preset's score threshold rejected most scans and tracking stopped.

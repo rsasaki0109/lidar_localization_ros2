@@ -4,9 +4,12 @@
 
 - Local map cropping (`enable_local_map_crop`) keeps the full map in 20 m tiles at 12 bytes
   a point instead of 32, and a crop reads the tiles it touches instead of every point of
-  the map. The points of a crop and their order within a voxel do not change.
-- `viz_downsample` now also thins a map too wide for `pcl::VoxelGrid` (2^31 voxels: a city
-  at 0.5 m), which returned it unfiltered; there it keeps the first point of each voxel.
+  the map. The points of a crop and their order within a voxel do not change: alignments
+  at 24 places of the Istanbul map (18.7 million points) were bit-identical. There the
+  node's CPU fell from 69-82 to 34-39 ms per scan and its steady anonymous memory from
+  about 925 to 570 MB, 289 MB with the parameter below off (docs/troubleshooting.md).
+- New parameter `publish_initial_map` (default true): false leaves `/initial_map` out, which
+  the publisher holds for late subscribers.
 - New opt-in watchdog parameter `health_localization_min_inlier_ratio` (default 0, off): an
   accepted scan with a smaller share of its points on the map does not count as localized
   for `health_localization_warn_sec` and `health_localization_error_sec`. A wrong pose can
