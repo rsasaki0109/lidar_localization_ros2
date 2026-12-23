@@ -845,7 +845,7 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
       steadyNowSec(),
       static_cast<double>(accepted.final_transformation(0, 3) - accepted.init_guess(0, 3)),
       static_cast<double>(accepted.final_transformation(1, 3) - accepted.init_guess(1, 3)),
-      std::atan2(delta(1, 0), delta(0, 0)));
+      std::atan2(delta(1, 0), delta(0, 0)), accepted.inlier_ratio);
   }
 
   printAlignmentDebugInfo(init_guess, pipeline_result.selected_attempt, filtered_point_count);

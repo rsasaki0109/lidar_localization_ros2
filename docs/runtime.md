@@ -112,6 +112,7 @@ consumer such as the safety gate must not read as healthy.
 | `health_processing_stuck_sec` | 5.0 | a running scan callback this long is stuck; 0 = off |
 | `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
+| `health_localization_min_inlier_ratio` | 0.0 | an accepted scan whose `inlier_ratio` (share of its points within `inlier_ratio_distance_m` of the map) is below this, or unknown, does not count as localized for the two times above; 0 = every accepted scan counts |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
 | `health_pose_consistency_window_sec` | 0.0 | the window the `pose consistency` task sums corrections over; 0 = off |

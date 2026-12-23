@@ -72,6 +72,11 @@ struct RuntimeHealthParams
   // No accepted scan (or initial pose) for this long while scans arrive.
   double localization_warn_sec{2.0};
   double localization_error_sec{5.0};
+  // An accepted scan with a smaller share of its points on the map (inlier ratio, or
+  // an unknown one) does not count as localized for the two times above. A wrong pose
+  // can keep passing the score threshold; far fewer of its points land on the map.
+  // The pose is still published and tracking does not change. 0 = every accepted scan.
+  double localization_min_inlier_ratio{0.0};
   // An alignment status at ERROR (the scan could not be prepared or registered)
   // turns localization ERROR only once consecutive ERROR statuses have lasted
   // this long; a shorter run is a WARN, so one empty or sparse scan does not
@@ -308,17 +313,27 @@ public:
     s_.last_localized_sec_ = std::numeric_limits<double>::quiet_NaN();
   }
   // correction_*: the accepted pose minus its seed in the map frame (x, y in m,
-  // yaw in rad), for the pose consistency task; NaN when unknown.
+  // yaw in rad), for the pose consistency task; NaN when unknown. inlier_ratio: the
+  // share of the scan's points on the map, for localization_min_inlier_ratio.
   void noteScanAccepted(
     double now_sec,
     double correction_x_m = std::numeric_limits<double>::quiet_NaN(),
     double correction_y_m = std::numeric_limits<double>::quiet_NaN(),
-    double correction_yaw_rad = std::numeric_limits<double>::quiet_NaN())
+    double correction_yaw_rad = std::numeric_limits<double>::quiet_NaN(),
+    double inlier_ratio = std::numeric_limits<double>::quiet_NaN())
   {
     std::lock_guard<std::mutex> lock(mutex_);
-    s_.last_localized_sec_ = now_sec;
-    s_.reset_while_lost_ = false;
     ++s_.accepted_total_;
+    s_.last_inlier_ratio_ = inlier_ratio;
+    s_.last_accepted_low_inlier_ =
+      s_.params_.localization_min_inlier_ratio > 0.0 &&
+      !(inlier_ratio >= s_.params_.localization_min_inlier_ratio);
+    if (s_.last_accepted_low_inlier_) {
+      ++s_.low_inlier_total_;
+    } else {
+      s_.last_localized_sec_ = now_sec;
+      s_.reset_while_lost_ = false;
+    }
     if (
       s_.params_.pose_consistency_window_sec > 0.0 && std::isfinite(correction_x_m) &&
       std::isfinite(correction_y_m) && std::isfinite(correction_yaw_rad))
@@ -488,6 +503,9 @@ private:
     bool reset_while_lost_{false};
     double last_localized_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint64_t accepted_total_{0};
+    std::uint64_t low_inlier_total_{0};
+    double last_inlier_ratio_{std::numeric_limits<double>::quiet_NaN()};
+    bool last_accepted_low_inlier_{false};
     double last_alignment_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint8_t last_alignment_level_{0};
     std::string last_alignment_message_;
@@ -725,6 +743,8 @@ private:
     report.values.emplace_back(
       "initial_pose_received", s_.initial_pose_received_ ? "true" : "false");
     report.values.emplace_back("accepted_scan_count", std::to_string(s_.accepted_total_));
+    report.values.emplace_back("low_inlier_scan_count", std::to_string(s_.low_inlier_total_));
+    report.values.emplace_back("last_inlier_ratio", formatHealthNumber(s_.last_inlier_ratio_));
     report.values.emplace_back("reset_while_lost", s_.reset_while_lost_ ? "true" : "false");
     report.values.emplace_back("since_last_accepted_sec", formatHealthNumber(since_localized));
     report.values.emplace_back(
@@ -757,12 +777,17 @@ private:
       return report;
     }
     if (std::isfinite(since_localized)) {
+      const std::string what = s_.last_accepted_low_inlier_ ?
+        "no scan matched the map well (last accepted inlier ratio " +
+        formatHealthNumber(s_.last_inlier_ratio_, 2) + ", minimum " +
+        formatHealthNumber(s_.params_.localization_min_inlier_ratio, 2) + ") for " :
+        "no scan accepted for ";
       if (
         s_.params_.localization_error_sec > 0.0 &&
         since_localized >= s_.params_.localization_error_sec)
       {
         report.level = HealthLevel::kError;
-        report.message = "no scan accepted for " + formatHealthNumber(since_localized, 1) +
+        report.message = what + formatHealthNumber(since_localized, 1) +
           (s_.reset_while_lost_ ?
           " s: a pose was set since, and no scan has matched it yet" :
           " s: localization is lost or carried by odometry only");
@@ -773,7 +798,7 @@ private:
         since_localized >= s_.params_.localization_warn_sec)
       {
         report.level = HealthLevel::kWarn;
-        report.message = "no scan accepted for " + formatHealthNumber(since_localized, 1) + " s";
+        report.message = what + formatHealthNumber(since_localized, 1) + " s";
         return report;
       }
     }
