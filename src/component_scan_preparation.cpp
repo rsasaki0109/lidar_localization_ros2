@@ -72,6 +72,16 @@ bool PCLLocalization::admitScanMessage(
         "dropping subsequent scans until a new initial pose arrives.",
         registration_engine_.consecutiveCropFailures());
     }
+    // Only a new initial pose ends this, and no scan is evaluated until then: ask for the
+    // pose here, whatever the request's score was when the guard came.
+    if (msg) {
+      ReinitializationRequestDecision request;
+      request.requested = true;
+      request.reason = "crop_failure_guard_reinit_requested";
+      request.score = std::max(1.0, reinitialization_trigger_config_.threshold);
+      publishReinitializationRequest(
+        msg->header.stamp, applyReinitializationRequestLatch(msg->header.stamp, request, false));
+    }
   }
 
   if (admission.status == lidar_localization::ScanAdmissionStatus::kOutOfOrderStamp) {

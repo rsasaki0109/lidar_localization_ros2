@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Fixed: a lost pose that left the map could never be recovered. After 100 failed local map
+  crops in a row (10 s at 10 Hz) the crop failure guard drops every scan until a new initial
+  pose, but by default the reinitialization request comes later than that, so nothing asked
+  for one. The guard now raises `/reinitialization_requested` itself (reason
+  `crop_failure_guard_reinit_requested`).
+- docs/runtime.md, "Recovering sooner": with `reinitialization_trigger_gap_scale_sec: 5.0`
+  and `reinitialization_trigger_reject_streak_scale: 30.0`, tracking was back 20.2 s
+  (median) after 18 Istanbul kidnaps instead of 42.0 s. The defaults do not change.
 - Local map cropping (`enable_local_map_crop`) keeps the full map in 20 m tiles at 12 bytes
   a point instead of 32, and a crop reads the tiles it touches instead of every point of
   the map. The points of a crop and their order within a voxel do not change: alignments
