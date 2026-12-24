@@ -62,19 +62,17 @@ bool PCLLocalization::applyGtsamPoseBackend(const PoseBackendApplyContext & cont
   if (context.gate_result.reject_measurement) {
     return applyRawRegistrationPoseBackend(context);
   }
-  updateBackendRollPitch(context.observation);
+  updateBackendRollPitch(context.observation, context.attempt.fitness_score);
   return applyPlanarSmootherPoseBackendUpdate(
     updateGtsamPoseBackend(context.observation, context.attempt, context.stamp_sec),
     context);
 }
 
 void PCLLocalization::updateBackendRollPitch(
-  const lidar_localization::RegistrationObservation & observation)
+  const lidar_localization::RegistrationObservation & observation, double fitness_score)
 {
-  last_ndt_roll_ = static_cast<float>(
-    gtsam_smoother_.blendAttitude(last_ndt_roll_, observation.roll));
-  last_ndt_pitch_ = static_cast<float>(
-    gtsam_smoother_.blendAttitude(last_ndt_pitch_, observation.pitch));
+  gtsam_smoother_.updateAttitude(
+    last_ndt_roll_, last_ndt_pitch_, observation.roll, observation.pitch, fitness_score);
 }
 
 PCLLocalization::PlanarSmootherBackendUpdate

@@ -803,7 +803,7 @@ public:
     const PoseBackendApplyContext & context);
   bool applyGtsamPoseBackend(const PoseBackendApplyContext & context);
   void updateBackendRollPitch(
-    const lidar_localization::RegistrationObservation & observation);
+    const lidar_localization::RegistrationObservation & observation, double fitness_score);
   PlanarSmootherBackendUpdate updateGtsamPoseBackend(
     const lidar_localization::RegistrationObservation & observation,
     const lidar_localization::AlignmentAttempt & attempt,

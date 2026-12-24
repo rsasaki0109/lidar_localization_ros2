@@ -212,30 +212,45 @@ void test_an_odd_measurement_hardly_moves_an_uncertain_start_later()
   assert(std::abs(smoother.px() - 120.0) < 0.3);
 }
 
-// With gains below 1 one odd z, roll or pitch moves the track by its share only, and the
-// slope of the twist motion carries z between the measurements.
+// With gains below 1 one odd z, roll or pitch moves the track by its share only, a badly
+// fitting one by less, and the slope of the twist motion carries z between measurements.
 void test_gains_hold_z_and_attitude_against_an_odd_measurement()
 {
-  TwistGtsamSmoother::Params params;
-  params.z_gain = 0.2;
-  params.roll_pitch_gain = 0.2;
-  TwistGtsamSmoother smoother;
-  smoother.setParams(params);
-  smoother.initialize(0.0, 0.0, 5.0, 0.0, 0.0);
   const double pitch = deg(-5.0);  // nose up: climbing
   const double climb = 2.0 * std::tan(-pitch);
-  // The first measurement is taken as it is, whatever the start said.
-  assert(near(smoother.blendAttitude(deg(4.0), deg(1.0)), deg(1.0), 1e-9));
-  for (int scan = 1; scan <= 30; ++scan) {
-    drive(smoother, 20.0 / std::cos(pitch), 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
-    assert(smoother.update(2.0 * scan, 0.0, climb * scan, 0.0, 0.2, 0.1 * scan + 0.005));
-    if (scan == 1) {assert(near(smoother.pz(), climb, 1e-6));}
+  double moved_z[2];
+  double moved_roll[2];
+  for (const bool bad_fit : {false, true}) {
+    TwistGtsamSmoother::Params params;
+    params.z_gain = 0.2;
+    params.roll_pitch_gain = 0.2;
+    params.fitness_nominal = 0.2;
+    TwistGtsamSmoother smoother;
+    smoother.setParams(params);
+    smoother.initialize(0.0, 0.0, 5.0, 0.0, 0.0);
+    float roll = static_cast<float>(deg(4.0));
+    float level = 0.0F;
+    for (int scan = 1; scan <= 60; ++scan) {
+      drive(smoother, 20.0 / std::cos(pitch), 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
+      smoother.updateAttitude(roll, level, deg(1.0), 0.0, 0.2);
+      assert(smoother.update(2.0 * scan, 0.0, climb * scan, 0.0, 0.2, 0.1 * scan + 0.005));
+      if (scan == 1) {  // the first measurement is taken as it is, whatever the start said
+        assert(near(smoother.pz(), climb, 1e-6));
+        assert(near(roll, deg(1.0), 1e-6));
+      }
+    }
+    assert(near(smoother.pz(), climb * 60, 1e-3));
+    drive(smoother, 20.0 / std::cos(pitch), 0.0, 6.0, 6.1, 0.0, pitch);
+    const double fitness = bad_fit ? 2.0 : 0.2;
+    smoother.updateAttitude(roll, level, deg(6.0), 0.0, fitness);
+    assert(smoother.update(122.0, 0.0, climb * 61 - 1.0, 0.0, fitness, 6.105));
+    moved_z[bad_fit] = climb * 61 - smoother.pz();
+    moved_roll[bad_fit] = roll - deg(1.0);
   }
-  assert(near(smoother.pz(), climb * 30, 1e-3));
-  drive(smoother, 20.0 / std::cos(pitch), 0.0, 3.0, 3.1, 0.0, pitch);
-  assert(smoother.update(62.0, 0.0, climb * 31 - 1.0, 0.0, 0.2, 3.105));
-  assert(near(smoother.pz(), climb * 31 - 0.2, 1e-3));
-  assert(near(smoother.blendAttitude(deg(1.0), deg(6.0)), deg(2.0), 1e-9));
+  assert(near(moved_z[0], 0.2, 5e-3));
+  assert(near(moved_roll[0], deg(1.0), deg(0.03)));
+  assert(moved_z[1] > 0.0 && moved_z[1] < 0.01);
+  assert(moved_roll[1] > 0.0 && moved_roll[1] < deg(0.05));
 }
 
 }  // namespace

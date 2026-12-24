@@ -52,8 +52,10 @@ public:
     double initial_sigma_yaw = 0.0;
 
     // Share of the difference between the measured and the predicted z, and between the
-    // measured and the previous roll and pitch, that one update takes. 1: the NDT value as
-    // it is. The first updates after initialize() take more (1, 1/2, 1/3, ...).
+    // measured and the previous roll and pitch, that one update takes in steady tracking.
+    // 1: the NDT value as it is. Below 1 it is a scalar Kalman filter: the first updates
+    // after initialize() take more, and a scan with a fitness above fitness_nominal less
+    // (its variance grows with (fitness / fitness_nominal) ^ fitness_scale_factor).
     double z_gain = 1.0;
     double roll_pitch_gain = 1.0;
 
@@ -73,7 +75,8 @@ public:
     folded_ = Motion{};
     pending_steps_.clear();
     latest_z_ = 0.0;
-    updates_ = 0;
+    z_filter_ = ScalarFilter{};
+    attitude_filter_ = ScalarFilter{};
   }
 
   bool isInitialized() const { return initialized_; }
@@ -185,21 +188,30 @@ public:
     if (params_.z_gain >= 1.0) {
       latest_z_ = pz;
     } else {
-      const double predicted_z = latest_z_ + odom.dz;
-      latest_z_ = predicted_z +
-        (accept_ndt ? updateGain(params_.z_gain) * (pz - predicted_z) : 0.0);
+      latest_z_ += odom.dz;
+      if (accept_ndt) {
+        latest_z_ += z_filter_.gain(params_.z_gain, measurementVariance(fitness_score)) *
+          (pz - latest_z_);
+      }
     }
-    if (accept_ndt) {++updates_;}
 
     return accept_ndt;
   }
 
-  // Roll or pitch (rad) for the coming update() from the PREVIOUS and the MEASURED one.
-  double blendAttitude(double previous, double measured) const
+  // Move ROLL and PITCH (rad) towards the measured ones, once per scan.
+  void updateAttitude(
+    float & roll, float & pitch, double measured_roll, double measured_pitch,
+    double fitness_score)
   {
-    if (params_.roll_pitch_gain >= 1.0) {return measured;}
-    return previous +
-           updateGain(params_.roll_pitch_gain) * normalizeAngle(measured - previous);
+    double gain = 1.0;
+    if (params_.roll_pitch_gain < 1.0) {
+      gain = attitude_filter_.gain(
+        params_.roll_pitch_gain, measurementVariance(fitness_score));
+    }
+    roll = static_cast<float>(
+      gain >= 1.0 ? measured_roll : roll + gain * normalizeAngle(measured_roll - roll));
+    pitch = static_cast<float>(
+      gain >= 1.0 ? measured_pitch : pitch + gain * normalizeAngle(measured_pitch - pitch));
   }
 
   double px() const
@@ -272,10 +284,29 @@ private:
 
   static constexpr std::size_t kMaxPendingSteps = 4000;
 
-  // The start pose may be off, so the first updates average the measurements.
-  double updateGain(double gain) const
+  // Variances are in units of a well fitting measurement's.
+  struct ScalarFilter
   {
-    return std::max(gain, 1.0 / (static_cast<double>(updates_) + 1.0));
+    double variance{-1.0};  // < 0: nothing measured yet
+
+    // The share of the innovation to take; STEADY_GAIN is what it settles at.
+    double gain(double steady_gain, double measurement_variance)
+    {
+      if (variance < 0.0) {
+        variance = measurement_variance;
+        return 1.0;
+      }
+      variance += steady_gain * steady_gain / (1.0 - steady_gain);
+      const double k = variance / (variance + measurement_variance);
+      variance *= 1.0 - k;
+      return k;
+    }
+  };
+
+  double measurementVariance(double fitness_score) const
+  {
+    return std::pow(
+      std::max(fitness_score / params_.fitness_nominal, 1.0), params_.fitness_scale_factor);
   }
 
   Motion motionThrough(double stamp_sec) const
@@ -521,7 +552,8 @@ private:
   std::deque<TwistStep> pending_steps_;
 
   double latest_z_{0.0};
-  std::size_t updates_{0};  // accepted since initialize()
+  ScalarFilter z_filter_;
+  ScalarFilter attitude_filter_;
 };
 
 #endif  // TWIST_GTSAM_SMOOTHER_HPP_
