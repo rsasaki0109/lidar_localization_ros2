@@ -164,6 +164,11 @@ class SupervisorParams:
     enable_confirm_cross_check: bool = True
     # Euclidean xy distance (m) above which the verify query is treated as an alias.
     cross_check_mismatch_m: float = 5.0
+    # A verify answer that names no place (empty, weak, or withheld as aliased) says
+    # nothing about the reset. Query again for the check up to this many times, keeping
+    # the reset, while the localizer tracks stably and requests nothing; then resume
+    # the episode as for a mismatch. 0 = resume at the first such answer.
+    cross_check_ambiguous_retries: int = 0
     # Odom bridge: try a candidate built from map -> odom(last accepted) x
     # odom -> base_link(now) -- see the node's TF lookup -- before spending a G2
     # BBS query. An external LIO front end (e.g. GLIM) with low relative odom
@@ -205,6 +210,8 @@ class SupervisorState:
     # Set when a cross-check objectively detected the localizer is off; while True
     # the episode proceeds even if reinitialization_requested is de-asserted.
     alias_confirmed: bool = False
+    # Verify queries repeated for the reset under check (cross_check_ambiguous_retries).
+    cross_check_retries: int = 0
     # Which source the reset currently being settled came from: "bbs" (a G2
     # candidate, possibly walked) or "odom_bridge" (see SupervisorParams).
     # Determines which failure-handling branch STATE_SETTLING takes.
@@ -298,6 +305,7 @@ _EPISODE_RESET_FIELDS = {
     "recovery_evidence_count": 0,
     "last_recovery_fitness_observed_sec": None,
     "alias_confirmed": False,
+    "cross_check_retries": 0,
     "active_source": "bbs",
     "odom_bridge_attempts": 0,
     "odom_bridge_exhausted": False,
@@ -711,6 +719,26 @@ def decide(
                 return SupervisorDecision(
                     ACTION_NONE, "recovery_confirmed", _standdown_confirmed(state)
                 )
+            answer_names_a_place = bool(
+                reply_scores and reply_scores[0] >= params.min_candidate_score
+            )
+            if (
+                not answer_names_a_place
+                and state.cross_check_retries < params.cross_check_ambiguous_retries
+                and obs.stable_tracking is True
+                and not requested
+                and not inputs_unhealthy
+            ):
+                # Still VERIFYING: the safety gate keeps holding the robot.
+                return SupervisorDecision(
+                    ACTION_QUERY,
+                    "cross_check_retry_query",
+                    replace(
+                        state,
+                        query_issued_sec=now,
+                        cross_check_retries=state.cross_check_retries + 1,
+                    ),
+                )
             # The reset this verify query is checking already paid an attempt at
             # publish time; the mismatch is only the honest detection of its
             # failure. Charging it again would halve the effective ceiling
@@ -722,12 +750,13 @@ def decide(
                 candidate_index=0,
                 recovery_evidence_count=0,
                 last_recovery_fitness_observed_sec=None,
+                cross_check_retries=0,
             )
             if state.attempts >= params.max_attempts:
                 return SupervisorDecision(
                     ACTION_GIVE_UP, "recovery_failed_exhausted", _to_exhausted(cleared)
                 )
-            if reply_scores and reply_scores[0] >= params.min_candidate_score:
+            if answer_names_a_place:
                 # The verify reply is itself the freshest trustworthy fix (and it
                 # just updated the fix-to-fix velocity pair), so reseed from it
                 # immediately: a cooldown + re-query would add a full query

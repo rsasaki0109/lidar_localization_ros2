@@ -464,7 +464,8 @@ these settings alternating on 4 vCPUs:
   search that found the place started at about the same time in both.
 - The pose is back sooner, but with `hold_until_reset_verified` the robot does not always
   move sooner: at 45 s the cross-check after the reset did not confirm it (its answer was
-  withheld as aliased), which costs another search, reset and check.
+  withheld as aliased), which costs another search, reset and check. Repeating only
+  the check is cheaper, see below.
 - The case without a request met a defect, fixed since: the lost pose left the map, and
   after 100 failed crops (10 s) the crop failure guard dropped every scan until a new
   initial pose, before the request was due. The guard now raises the request itself:
@@ -472,6 +473,24 @@ these settings alternating on 4 vCPUs:
 - Computed from the recorded scans of the 12 stretches above without a kidnap (48 min), the
   requests rise from 5 to 6, all with the pose more than 2 m off. A vehicle that loses the
   map for a few seconds and finds it again on its own would search more often.
+
+`supervisor_cross_check_ambiguous_retries:=3` (default 0, `global_localization_recovery.launch.py`)
+keeps the reset when the cross-check's answer names no place, and repeats only the check.
+The 18 kidnaps with the settings above, with and without it alternating (three of the runs
+with it were made just before):
+
+| | without | with 3 repeats |
+| --- | --- | --- |
+| gate resumed | 18 of 18, median 42.5 s, at most 71.4 s | 18 of 18, median 42.6 s, **at most 52.9 s** |
+| first check ambiguous | 1 of 18, resumed after 71.4 s | 3 of 18, resumed after 49.9-52.9 s |
+| gate passed after stopping, pose more than 2 m off | 0 s | 0 s |
+
+- It shortens the bad case, not the usual one. How often the first check is ambiguous varies
+  from run to run: in the 18 runs of the first table it was 7, resumed after 66.0-74.8 s.
+- In all three cases one repeat confirmed the pose. No reset here was wrong while its
+  checks were ambiguous; such a reset is dropped later than without the repeats.
+- Use it with `hold_until_reset_verified`: without that the robot drives while the checks
+  repeat.
 
 It is one window of one drive again. The defaults stay as they are: on a slow robot that
 passes a feature-poor stretch, waiting may be better than searching.
