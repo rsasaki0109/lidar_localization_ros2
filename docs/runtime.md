@@ -536,7 +536,7 @@ In all the replays above the recorded vehicle drives on while the gate holds the
 and shows G2 new places. `istanbul_dropout_replay.py --obey-gate` replays a vehicle that
 does as the gate says: it brakes at 3 m/s2, stands (6.7-8.8 s after the kidnap), and drives
 again when the gate opens. A standing robot asks G2 about the same place every time and gets
-the same answer. Two opt-in settings help it:
+the same answer. Three opt-in settings help it:
 
 ```yaml
 reinitialization_trigger_min_inlier_ratio: 0.5     # localizer, default 0 (off)
@@ -544,7 +544,9 @@ reinitialization_trigger_min_inlier_ratio: 0.5     # localizer, default 0 (off)
 
 ```bash
 ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
-    g2_near_search_radius_m:=150.0                 # default 0 (off)
+    g2_near_search_radius_m:=150.0 \
+    supervisor_seed_refined_pose:=true
+# defaults: 0 (off) and false
 ```
 
 - `reinitialization_trigger_min_inlier_ratio`: a standing robot can hold a wrong pose that
@@ -555,28 +557,37 @@ ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
   `reinitialization_trigger_reject_streak_scale` scans (reason
   `low_inlier_ratio_reinit_requested`). Use the same value as for the watchdog.
 - `g2_near_search_radius_m`: G2 also searches around the last trusted pose when the map-wide
-  answer names no place ([details](global_localization.md#g2-on-demand-relocalization-service)).
+  answer names no place, and finer around a map-wide answer that registers poorly
+  ([details](global_localization.md#g2-on-demand-relocalization-service)).
+- `supervisor_seed_refined_pose`: a reset starts where G2's registration converged, with its
+  roll and pitch, instead of level at the search cell.
 
 The 18 kidnaps with the settings of "Recovering sooner", the faster search and the 3 repeats,
-without and with both, one run each, groups alternating, 75 s after the kidnap:
+one run each, 75 s after the kidnap. "Two settings" is the ratio and the near search as they
+were before the finer search around a poor map-wide answer:
 
-| kidnapped at | without | with both | why not |
+| kidnapped at | without | two settings, no finer search | all three |
 | --- | --- | --- | --- |
-| 25 s | 0 of 6 resumed | **6 of 6**, after 14.9-19.0 s | the true place is not among the map-wide candidates |
-| 45 s | 6 of 6, after 13.5-15.0 s | 6 of 6, after 13.4-15.0 s | |
-| 65 s | 1 of 6, after 16.3 s | **4 of 6**, after 15.3-24.5 s | see below |
-| all | **7 of 18** | **16 of 18** | |
+| 25 s | 0 of 6 resumed | 6 of 6, after 14.9-19.0 s | 6 of 6, after 15.9-21.0 s |
+| 45 s | 6 of 6, after 13.5-15.0 s | 6 of 6, after 13.4-15.0 s | 6 of 6, after 13.8-15.5 s |
+| 65 s | 1 of 6, after 16.3 s | 4 of 6, after 15.3-24.5 s | **6 of 6**, after 17.9-21.5 s |
+| all | **7 of 18** | **16 of 18** | **18 of 18** |
 
-- No robot moved while its pose was more than 2 m off, with or without. After resuming the
-  pose was at most 1.5 m off, 0.4 m on average.
-- **2 of 18 still stayed where they stopped** (65 s) and need an operator. G2's place was
-  right, but registration settled 0.7-1.8 m off with the attitude wrong by up to 4 deg and
-  27-32% of the points on the map, so the reset was not confirmed. It fails to the
-  safe side, and repeating the same reset ends the same way. Three of the five that stayed at 65 s without the
-  settings ended so, too; one had its answers withheld as aliased, and in one nothing asked
-  for a search.
+- In none of these runs did the robot move while its pose was more than 2 m off. After
+  resuming the pose was at most 1.5 m off, 0.4 m on average.
+- At 25 s the true place is not among the map-wide candidates; the near search finds it.
+- At 65 s G2's place was right, but its coarse search left the registration a metre and some
+  degrees off, and the reset was level on a road banked by about 3 deg. Two of six settled
+  there with 27-32% of the points on the map, were not confirmed and stayed.
+- **The finer search did most of this**: with it but without `supervisor_seed_refined_pose`,
+  6 of 6 resumed at 65 s too, after 19.0-21.8 s, from resets 2.1-2.3 m off instead of
+  0.1-0.5 m. A second run of the six with all three settings gave 6 of 6 after 16.3-22.3 s.
+  `supervisor_seed_refined_pose` alone, without the finer search, gave 4 of 6.
+- The cases were found and the fix was tuned on these same 18 kidnaps; there is no separate
+  test set.
 - When the vehicle drives on instead, the settings do no harm: 18 of 18 resumed, median
-  18.0 s (19.7 s in earlier runs without them), none with the pose more than 2 m off.
+  18.3 s, at most 32.5 s (19.7 and 30.0 s in earlier runs without them), none with the pose
+  more than 2 m off.
 - Computed from the recorded scans of the 12 stretches without a kidnap (48 min), a ratio of
   0.5 raises the requests from 6 to 12, all with the pose more than 2 m off.
 - The six kidnaps at one time stop at about one place, so these are three places, not
