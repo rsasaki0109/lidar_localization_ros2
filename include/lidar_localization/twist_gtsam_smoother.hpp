@@ -76,6 +76,7 @@ public:
     folded_ = Motion{};
     pending_steps_.clear();
     latest_z_ = 0.0;
+    disagreeing_scans_ = 0;
     z_filter_ = ScalarFilter{};
     attitude_filter_ = ScalarFilter{};
   }
@@ -90,7 +91,7 @@ public:
     entry.x = px;
     entry.y = py;
     entry.yaw = yaw;
-    entry.uncertain_start = params_.initial_sigma_xy > 0.0 && params_.initial_sigma_yaw > 0.0;
+    entry.uncertain_start = startIsUncertain();
     entry.has_ndt = !entry.uncertain_start;
     entry.ndt_x = px;
     entry.ndt_y = py;
@@ -176,6 +177,16 @@ public:
     entry.x = prev.x + c * odom.dx - s * odom.dy;
     entry.y = prev.y + s * odom.dx + c * odom.dy;
     entry.yaw = normalizeAngle(prev.yaw + odom.dyaw);
+    if (accept_ndt && startIsUncertain() && disagreementPersists(entry)) {
+      // The track settled wrong (say at a standstill after a bad reset) and the scans
+      // know better: start again from this one.
+      entry.x = px;
+      entry.y = py;
+      entry.yaw = yaw_meas;
+      entry.has_ndt = false;
+      entry.uncertain_start = true;
+      poses_.clear();
+    }
     poses_.push_back(entry);
 
     // Trim sliding window
@@ -299,6 +310,8 @@ private:
   static constexpr double kSlopeOffsetGain = 0.02;
   static constexpr double kMinSlopeTravel = 0.2;
   static constexpr double kMaxSlopeOffset = 0.1;
+  static constexpr double kDisagreementM = 1.0;
+  static constexpr int kDisagreeingScans = 10;
 
   // The z motion of MOTION. A body does not point exactly where it drives (on the Istanbul
   // vehicle about 1 deg nose down), which adds up to 0.35 m/s at 20 m/s.
@@ -385,6 +398,37 @@ private:
     // The start pose (ndt_x, ndt_y, ndt_yaw) with initial_sigma_xy and _yaw.
     bool uncertain_start{false};
   };
+
+  bool startIsUncertain() const
+  {
+    return params_.initial_sigma_xy > 0.0 && params_.initial_sigma_yaw > 0.0;
+  }
+
+  // Whether the last kDisagreeingScans well fitting scans all put the vehicle more than
+  // kDisagreementM from the track, at about the same place beside it. ENTRY holds the
+  // predicted pose and the measured one. Scans that fit badly do not count either way.
+  bool disagreementPersists(const PoseEntry & entry)
+  {
+    if (entry.ndt_fitness > 2.0 * params_.fitness_nominal) {return false;}
+    const double dx = entry.ndt_x - entry.x;
+    const double dy = entry.ndt_y - entry.y;
+    const double c = std::cos(entry.yaw);
+    const double s = std::sin(entry.yaw);
+    const double along = c * dx + s * dy;
+    const double across = -s * dx + c * dy;
+    if (std::hypot(along, across) < kDisagreementM) {
+      disagreeing_scans_ = 0;
+      return false;
+    }
+    const bool same_place = disagreeing_scans_ > 0 &&
+      std::hypot(along - disagreement_along_, across - disagreement_across_) < kDisagreementM;
+    disagreeing_scans_ = same_place ? disagreeing_scans_ + 1 : 1;
+    disagreement_along_ = along;
+    disagreement_across_ = across;
+    if (disagreeing_scans_ < kDisagreeingScans) {return false;}
+    disagreeing_scans_ = 0;
+    return true;
+  }
 
   static double normalizeAngle(double a)
   {
@@ -581,6 +625,9 @@ private:
   ScalarFilter z_filter_;
   double slope_offset_{0.0};  // a property of the vehicle: kept over reset()
   double slope_updates_{0.0};
+  int disagreeing_scans_{0};
+  double disagreement_along_{0.0};
+  double disagreement_across_{0.0};
   ScalarFilter attitude_filter_;
 };
 
