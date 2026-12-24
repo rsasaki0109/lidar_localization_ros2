@@ -372,14 +372,33 @@ def test_obedient_drive_brakes_stands_and_speeds_up_again():
     assert drive.drive_time(30.0) == pytest.approx(12.5, abs=0.05)
     assert drive.ratio == 1.0
     assert drive.drive_time(40.0) == pytest.approx(22.5, abs=0.05)
-    assert drive.reached(6.0) == pytest.approx(6.1, abs=0.1)
-    assert drive.reached(30.0) is None
 
 
 def test_obedient_drive_follows_the_recording_until_told_to_stop():
     drive = _obedient_drive(100.0, 100.0, 10.0)
     assert drive.drive_time(7.0) == pytest.approx(7.0)
-    assert drive.reached(7.0) == pytest.approx(7.0)
+
+
+def test_drive_time_goes_on_from_the_latest_step():
+    drive = _obedient_drive(5.0, 20.0, 25.0)
+    assert drive.ratio == pytest.approx(0.5, abs=0.01)  # 10 of 20 m/s
+    ahead = drive.drive_time(25.02) - drive.drive_time(25.0)
+    assert ahead == pytest.approx(0.01, abs=1e-3)
+
+
+def test_seen_from_moves_a_scan_along_the_twist():
+    points = np.array([[10.0, 0.0, 1.0], [0.0, 5.0, 2.0]])
+    ahead = dropout_replay.seen_from(points, (20.0, 0.0, 0.0), 0.05)
+    assert ahead == pytest.approx(np.array([[9.0, 0.0, 1.0], [-1.0, 5.0, 2.0]]))
+    # A quarter turn to the left: what was ahead is now on the right.
+    turned = dropout_replay.seen_from(points, (0.0, 0.0, np.pi), 0.5)
+    assert turned == pytest.approx(np.array([[0.0, -10.0, 1.0], [5.0, 0.0, 2.0]]))
+    # There and back again on a curve.
+    twist = (8.0, 0.5, 0.4)
+    back = dropout_replay.seen_from(
+        dropout_replay.seen_from(points, twist, 0.05), twist, -0.05
+    )
+    assert back == pytest.approx(points)
 
 
 def test_driven_reference_holds_the_place_of_a_standing_vehicle():

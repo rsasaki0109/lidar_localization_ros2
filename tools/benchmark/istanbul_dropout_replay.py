@@ -135,18 +135,23 @@ class ObedientDrive:
         return self.places[-1]
 
     def drive_time(self, t):
-        return float(np.interp(t, self.times, self.places)) if self.times else t
+        if not self.times:
+            return t
+        # The latest step may be a little older than T.
+        ahead = max(0.0, t - self.times[-1]) * self.ratio
+        return float(np.interp(t, self.times, self.places)) + ahead
 
-    def reached(self, place):
-        """The first time the vehicle was at PLACE, None if it is not there yet."""
-        i = int(np.searchsorted(self.places, place))
-        if i == len(self.places):
-            return None
-        if i == 0:
-            return self.times[0]
-        a, b = self.places[i - 1], self.places[i]
-        share = (place - a) / (b - a)
-        return self.times[i - 1] + share * (self.times[i] - self.times[i - 1])
+
+def seen_from(points, twist, dt):
+    """POINTS (N x 3, vehicle frame) as seen DT s further along TWIST (vx, vy, wz)."""
+    vx, vy, wz = twist
+    # Halfway of the turn is the direction of the chord.
+    half = 0.5 * wz * dt
+    c, s = np.cos(half), np.sin(half)
+    x = points[:, 0] - (c * vx - s * vy) * dt
+    y = points[:, 1] - (s * vx + c * vy) * dt
+    c, s = np.cos(wz * dt), np.sin(wz * dt)
+    return np.stack([c * x + s * y, -s * x + c * y, points[:, 2]], axis=1)
 
 
 def driven_reference(ref, scans):
@@ -198,10 +203,6 @@ def probe(t_start, dropouts, out, kidnap=None, obey=None):
     def sec(stamp):
         return stamp.sec + stamp.nanosec * 1e-9
 
-    def restamp(msg, t):
-        msg.header.stamp.sec = int(t)
-        msg.header.stamp.nanosec = int((t - int(t)) * 1e9)
-
     def on_twist(msg):
         t = sec(msg.header.stamp)
         twists.append((t, msg))
@@ -225,25 +226,41 @@ def probe(t_start, dropouts, out, kidnap=None, obey=None):
 
     def on_cloud_obeying(msg):
         t = sec(msg.header.stamp)
+        place = drive.drive_time(t)
         clouds.append((t, msg))
-        if not drive.times:
-            drive.step(t, 0.0, False)
-        reached = [c for c in clouds if c[0] <= drive.places[-1]]
-        # The clouds passed since the last call, each stamped when the vehicle passed it.
-        for place, cloud in reached:
-            if place > gate.get("place", -1.0):
-                at = max(drive.reached(place), gate.get("last", 0.0) + 1e-3)
-                relay_scan(cloud, place, at)
-        if reached:
-            del clouds[: len(reached) - 1]
-            # Standing or crawling: the sensor keeps its rate, the scene is the same.
-            if t - gate["last"] > 0.25 or (drive.ratio == 0.0 and t > gate["last"]):
-                relay_scan(clouds[0][1], clouds[0][0], t)
-
-    def relay_scan(msg, place, t):
-        gate["place"], gate["last"] = place, t
-        restamp(msg, t)
-        on_cloud(msg, place)
+        if t - place < 1.0e-3:  # it has never braked
+            del clouds[:-1]
+            on_cloud(msg, t)
+            return
+        # The sensor keeps its rate. The vehicle is between two recorded clouds: the
+        # nearer one, moved by the way between. Unmoved, a crawling vehicle would see
+        # the scene jump by a whole recorded step (2 m at 20 m/s) at a speed of 0.
+        while len(clouds) > 1 and abs(clouds[1][0] - place) <= abs(
+            clouds[0][0] - place
+        ):
+            clouds.pop(0)
+        at, cloud = clouds[0]
+        recorded = twists[0][1].twist.twist
+        twist = (recorded.linear.x, recorded.linear.y, recorded.angular.z)
+        offsets = {field.name: field.offset for field in cloud.fields}
+        data = np.frombuffer(cloud.data, np.uint8).reshape(-1, cloud.point_step).copy()
+        columns = [slice(offsets[axis], offsets[axis] + 4) for axis in "xyz"]
+        points = np.concatenate([data[:, c] for c in columns], axis=1)
+        points = seen_from(points.copy().view(np.float32), twist, place - at)
+        for column, values in zip(columns, points.T):
+            data[:, column] = values.astype(np.float32).view(np.uint8).reshape(-1, 4)
+        moved = PointCloud2(
+            header=msg.header,
+            height=cloud.height,
+            width=cloud.width,
+            fields=cloud.fields,
+            is_bigendian=cloud.is_bigendian,
+            point_step=cloud.point_step,
+            row_step=cloud.row_step,
+            is_dense=cloud.is_dense,
+        )
+        moved.data = data.tobytes()
+        on_cloud(moved, place)
 
     def on_cloud(msg, place=None):
         rel = sec(msg.header.stamp) - t_start
