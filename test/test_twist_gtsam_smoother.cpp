@@ -162,6 +162,56 @@ void test_roll_and_pitch_scale_the_heading_rate()
   assert(near(yaw_of(pitched.predictedPoseMatrix(0, 0)), 0.1 / std::cos(deg(30.0)), 1e-5));
 }
 
+// The start pose can be off (a /initialpose, a G2 reset). Held as exact, it bends the
+// whole window; with a start sigma the measurements correct it within a second.
+void test_a_wrong_start_is_corrected_only_with_a_start_sigma()
+{
+  const double start_yaw = deg(3.0);
+  double error_exact = 0.0;
+  double error_uncertain = 0.0;
+  for (const bool uncertain : {false, true}) {
+    TwistGtsamSmoother::Params params;
+    params.ndt_sigma_x = params.ndt_sigma_y = 0.3;
+    params.fitness_scale_factor = 0.0;
+    if (uncertain) {
+      params.initial_sigma_xy = 1.0;
+      params.initial_sigma_yaw = 0.1;
+    }
+    TwistGtsamSmoother smoother;
+    smoother.setParams(params);
+    smoother.initialize(-1.0, 0.5, 0.0, start_yaw, 0.0);
+    for (int scan = 1; scan <= 10; ++scan) {
+      drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+      assert(smoother.update(2.0 * scan, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+    }
+    const double error = std::hypot(smoother.px() - 20.0, smoother.py()) +
+      20.0 * std::abs(smoother.yaw());
+    (uncertain ? error_uncertain : error_exact) = error;
+  }
+  assert(error_uncertain < 0.2);
+  assert(error_exact > 2.0 * error_uncertain);
+}
+
+// The start sigma leaves one odd measurement a small say, as before.
+void test_an_odd_measurement_hardly_moves_an_uncertain_start_later()
+{
+  TwistGtsamSmoother::Params params;
+  params.odom_sigma_x = 0.02;
+  params.ndt_sigma_x = params.ndt_sigma_y = 0.3;
+  params.fitness_scale_factor = 0.0;
+  params.initial_sigma_xy = 1.0;
+  params.initial_sigma_yaw = 0.1;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(0.0, 0.0, 0.0, 0.0, 0.0);
+  for (int scan = 1; scan <= 60; ++scan) {
+    drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+    const double off = scan == 60 ? 1.3 : 0.0;
+    assert(smoother.update(2.0 * scan + off, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+  }
+  assert(std::abs(smoother.px() - 120.0) < 0.3);
+}
+
 }  // namespace
 
 int main()
@@ -174,5 +224,7 @@ int main()
   test_climbing_moves_the_predicted_seed_up();
   test_update_takes_z_from_ndt_and_keeps_the_later_climb();
   test_roll_and_pitch_scale_the_heading_rate();
+  test_a_wrong_start_is_corrected_only_with_a_start_sigma();
+  test_an_odd_measurement_hardly_moves_an_uncertain_start_later();
   return 0;
 }

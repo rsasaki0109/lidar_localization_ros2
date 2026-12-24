@@ -45,6 +45,11 @@ public:
 
     double huber_k = 1.345;
 
+    // How far off the pose given to initialize() may be. 0: it is taken as exact and
+    // held for the whole window, so measurements cannot correct a wrong start.
+    double initial_sigma_xy = 0.0;
+    double initial_sigma_yaw = 0.0;
+
     int window_size = 50;
   };
 
@@ -73,7 +78,8 @@ public:
     entry.x = px;
     entry.y = py;
     entry.yaw = yaw;
-    entry.has_ndt = true;
+    entry.uncertain_start = params_.initial_sigma_xy > 0.0 && params_.initial_sigma_yaw > 0.0;
+    entry.has_ndt = !entry.uncertain_start;
     entry.ndt_x = px;
     entry.ndt_y = py;
     entry.ndt_yaw = yaw;
@@ -290,6 +296,8 @@ private:
     bool has_ndt{false};
     double ndt_x{0.0}, ndt_y{0.0}, ndt_yaw{0.0};
     double ndt_fitness{0.0};
+    // The start pose (ndt_x, ndt_y, ndt_yaw) with initial_sigma_xy and _yaw.
+    bool uncertain_start{false};
   };
 
   static double normalizeAngle(double a)
@@ -334,9 +342,24 @@ private:
       }
 
       // Anchor first pose in window
-      double anchor_weight = 1e6;
-      for (int k = 0; k < 3; ++k)
-        H(k, k) += anchor_weight;
+      const auto & first = poses_.front();
+      if (first.uncertain_start) {
+        const double w_xy = 1.0 / (params_.initial_sigma_xy * params_.initial_sigma_xy);
+        const double w_yaw = 1.0 / (params_.initial_sigma_yaw * params_.initial_sigma_yaw);
+        const Eigen::Vector3d weight(w_xy, w_xy, w_yaw);
+        const Eigen::Vector3d err(
+          first.x - first.ndt_x, first.y - first.ndt_y,
+          normalizeAngle(first.yaw - first.ndt_yaw));
+        for (int k = 0; k < 3; ++k) {
+          H(k, k) += weight(k);
+          b(k) += weight(k) * err(k);
+        }
+      } else {
+        const double anchor_weight = 1e6;
+        for (int k = 0; k < 3; ++k) {
+          H(k, k) += anchor_weight;
+        }
+      }
 
       // Odometry between factors
       for (int i = 1; i < n; ++i) {
