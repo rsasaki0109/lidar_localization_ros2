@@ -4,7 +4,9 @@
 
 - New opt-in settings for a robot that stops after losing its place and so asks G2 about the
   same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
-  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7:
+  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7;
+  at 18 other places of the drive, not used for tuning, 16 moved again instead of 9, and 13 were
+  still moving at the end instead of 8:
   - G2 `near_search_radius_m` (default 0, off; launch argument `g2_near_search_radius_m`) also
     searches around the last trusted pose when the map-wide answer names no place. The
     supervisor uses that answer only then, up to a registration fitness of

@@ -583,8 +583,8 @@ were before the finer search around a poor map-wide answer:
   6 of 6 resumed at 65 s too, after 19.0-21.8 s, from resets 2.1-2.3 m off instead of
   0.1-0.5 m. A second run of the six with all three settings gave 6 of 6 after 16.3-22.3 s.
   `supervisor_seed_refined_pose` alone, without the finer search, gave 4 of 6.
-- The cases were found and the fix was tuned on these same 18 kidnaps; there is no separate
-  test set.
+- The cases were found and the fix was tuned on these same 18 kidnaps. See below for places
+  it was not tuned on.
 - When the vehicle drives on instead, the settings do no harm: 18 of 18 resumed, median
   18.3 s, at most 32.5 s (19.7 and 30.0 s in earlier runs without them), none with the pose
   more than 2 m off.
@@ -595,6 +595,32 @@ were before the finer search around a poor map-wide answer:
   traffic. The vehicle was not carried away: only its pose was changed, and the search
   near the last trusted pose relies on that. A robot really carried off is left to the
   map-wide search (see the 63 scans in the G2 section).
+
+**At 18 places not used for tuning**, spread over the whole drive by a rule fixed before the
+runs (over 5 m/s, no GNSS outage, 150 m or more from each other and from the stretch above,
+one of the six offset sizes each in a random direction, a G2 grid of the same 1.15 x 1.95 km
+around each), one run each on 2026-12-24, the result was weaker:
+
+| | without | all three |
+| --- | --- | --- |
+| moved again | 9 of 18, median 16.5 s | **16 of 18**, median 17.7 s, at most 26.4 s |
+| and still moving 71-74 s after the kidnap | 8 of 18 | **13 of 18** |
+
+- The first reset of 15 of the 16 was 0.1-1.1 m from the reference. The other was 4.8 m to
+  the side, at a place where the reference itself is in doubt: the scan fits the map (mostly
+  60-90% of its points) while the offset shrinks smoothly to nothing in 35 s of driving.
+- Two never moved. At one, the near search found the place (1.1 m off) but its registration
+  fitness of 3.35 is above `near_answer_max_fitness` (3.0), three runs of three. At the
+  other, no answer was near the place; there tracking had already been lost without a kidnap.
+- Three moved and then stopped for good, two after about 4 s and one after 40 s. The same
+  recorded stretches without a kidnap show tracking that is weak (two) or lost (one) as well.
+- **Recovering is not the end of the risk.** Not counting the place with the doubtful
+  reference, the gate was open for 0.3-7.2 s with the pose more than 2 m off (at most 10 m) at
+  5 of the other 15, 10 s or more after the first reset (without the settings: 0.2-2.4 s at 3 of 9).
+  At three of the five the replay without a kidnap is as far off at the same place, and at a
+  fourth it is off by less. At the fifth it is not (0.9 m at most), while three runs of three after a
+  recovery were more than 2 m off there, for 0.3-3.4 s; the cause is not known.
+- One drive and one vehicle still, and one run per place.
 
 An earlier version of this section said 6 of 18 without the settings, and that no robot moved
 with a wrong pose. Both came from a replay that repeated a recorded cloud until the vehicle
