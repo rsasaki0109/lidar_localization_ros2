@@ -188,10 +188,21 @@ public:
     if (params_.z_gain >= 1.0) {
       latest_z_ = pz;
     } else {
-      latest_z_ += odom.dz;
+      latest_z_ += climb(odom);
       if (accept_ndt) {
-        latest_z_ += z_filter_.gain(params_.z_gain, measurementVariance(fitness_score)) *
-          (pz - latest_z_);
+        const double innovation = pz - latest_z_;
+        const bool settled = z_filter_.variance >= 0.0 && z_filter_.variance < 1.0;
+        const double gain =
+          z_filter_.gain(params_.z_gain, measurementVariance(fitness_score));
+        latest_z_ += gain * innovation;
+        if (settled && std::abs(odom.dx) > kMinSlopeTravel) {
+          // Faster at first: 1/10, 1/11, ... down to the steady gain.
+          const double offset_gain = std::max(kSlopeOffsetGain, 1.0 / (10.0 + slope_updates_));
+          ++slope_updates_;
+          slope_offset_ = std::min(
+            kMaxSlopeOffset, std::max(
+              -kMaxSlopeOffset, slope_offset_ + offset_gain * gain * innovation / odom.dx));
+        }
       }
     }
 
@@ -283,6 +294,17 @@ private:
   };
 
   static constexpr std::size_t kMaxPendingSteps = 4000;
+  // The slope offset settles in 1 / gain scans; no scan with less travel (m) counts.
+  static constexpr double kSlopeOffsetGain = 0.02;
+  static constexpr double kMinSlopeTravel = 0.2;
+  static constexpr double kMaxSlopeOffset = 0.1;
+
+  // The z motion of MOTION. A body does not point exactly where it drives (on the Istanbul
+  // vehicle about 1 deg nose down), which adds up to 0.35 m/s at 20 m/s.
+  double climb(const Motion & motion) const
+  {
+    return params_.z_gain < 1.0 ? motion.dz + slope_offset_ * motion.dx : motion.dz;
+  }
 
   // Variances are in units of a well fitting measurement's.
   struct ScalarFilter
@@ -328,7 +350,7 @@ private:
     double pred_x = p.x + c * motion.dx - s * motion.dy;
     double pred_y = p.y + s * motion.dx + c * motion.dy;
     double pred_yaw = p.yaw + motion.dyaw;
-    return buildMatrix(pred_x, pred_y, latest_z_ + motion.dz, pred_yaw, roll, pitch);
+    return buildMatrix(pred_x, pred_y, latest_z_ + climb(motion), pred_yaw, roll, pitch);
   }
 
   Eigen::Matrix4f buildMatrix(double px, double py, double pz, double yaw_val,
@@ -553,6 +575,8 @@ private:
 
   double latest_z_{0.0};
   ScalarFilter z_filter_;
+  double slope_offset_{0.0};  // a property of the vehicle: kept over reset()
+  double slope_updates_{0.0};
   ScalarFilter attitude_filter_;
 };
 

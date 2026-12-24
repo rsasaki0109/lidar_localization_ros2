@@ -253,6 +253,26 @@ void test_gains_hold_z_and_attitude_against_an_odd_measurement()
   assert(moved_roll[1] > 0.0 && moved_roll[1] < deg(0.05));
 }
 
+// A body that points 1 deg below its way must not sink while no scan can be trusted.
+void test_the_slope_offset_of_the_body_is_learned()
+{
+  TwistGtsamSmoother::Params params;
+  params.z_gain = 0.2;
+  params.fitness_nominal = 0.2;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(0.0, 0.0, 0.0, 0.0, 0.0);
+  const double pitch = deg(1.0);
+  for (int scan = 1; scan <= 400; ++scan) {
+    drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
+    assert(smoother.update(2.0 * scan, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+  }
+  assert(std::abs(smoother.pz()) < 0.01);
+  // 5 s without a scan: 1.7 m down without the offset.
+  drive(smoother, 20.0, 0.0, 40.0, 45.0, 0.0, pitch);
+  assert(std::abs(smoother.predictedPoseMatrix(0, 0)(2, 3)) < 0.1);
+}
+
 }  // namespace
 
 int main()
@@ -268,5 +288,6 @@ int main()
   test_a_wrong_start_is_corrected_only_with_a_start_sigma();
   test_an_odd_measurement_hardly_moves_an_uncertain_start_later();
   test_gains_hold_z_and_attitude_against_an_odd_measurement();
+  test_the_slope_offset_of_the_body_is_learned();
   return 0;
 }
