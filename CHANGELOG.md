@@ -3,14 +3,18 @@
 ## Unreleased
 
 - New opt-in settings for a robot that stops after losing its place and so asks G2 about the
-  same scene every time (docs/runtime.md, "When the robot really stops"). With both, 16 of 18
-  Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7:
+  same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
+  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7:
   - G2 `near_search_radius_m` (default 0, off; launch argument `g2_near_search_radius_m`) also
     searches around the last trusted pose when the map-wide answer names no place. The
     supervisor uses that answer only then, up to a registration fitness of
-    `near_answer_max_fitness` (3.0).
+    `near_answer_max_fitness` (3.0). A map-wide answer that registers worse than
+    `near_search_sharpen_fitness` (0.5) is searched again, finer, around its own place.
   - `reinitialization_trigger_min_inlier_ratio` (default 0, off): scans accepted with a
     smaller share of their points on the map also count towards a reinitialization request.
+  - Supervisor `seed_refined_pose` (default false; launch argument
+    `supervisor_seed_refined_pose`): a reset starts where G2's registration converged, with
+    its roll and pitch, instead of level at the search cell.
 - `istanbul_dropout_replay.py --obey-gate` replays a vehicle that brakes, stands and drives
   again as the safety gate says.
 - The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same

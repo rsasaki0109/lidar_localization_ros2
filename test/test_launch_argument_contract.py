@@ -364,6 +364,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_near_search_radius_m",
             "g2_near_search_min_inlier_ratio",
             "supervisor_near_answer_max_fitness",
+            "supervisor_seed_refined_pose",
             "g2_search_nice",
         ):
             with self.subTest(key=key):

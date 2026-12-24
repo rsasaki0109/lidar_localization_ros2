@@ -136,6 +136,11 @@ class ReinitializationSupervisorNode(Node):
         # similar, mediocre poses, and walking them resets onto a wrong place.
         self.declare_parameter("max_registration_fitness_ratio", 0.5)
         self.declare_parameter("registration_alternative_min_separation_m", 5.0)
+        # Seed the reset where G2's registration of the candidate converged (its
+        # "refined" pose, with roll and pitch) instead of the search cell, level: the
+        # candidate's fitness is that pose's, and the localizer may not get there from
+        # the cell. Ranking and the checks still use the cell.
+        self.declare_parameter("seed_refined_pose", False)
         # G2's answer around the last trusted pose (near_search_radius_m there) is used
         # when the map-wide one names no place, up to this registration fitness; it has
         # not been compared with the rest of the map, hence below G2's own gate. 0 = never.
@@ -264,6 +269,7 @@ class ReinitializationSupervisorNode(Node):
                 self.get_parameter("registration_alternative_min_separation_m").value
             ),
         )
+        self.seed_refined_pose = bool(self.get_parameter("seed_refined_pose").value)
         self.near_answer_max_fitness = float(
             self.get_parameter("near_answer_max_fitness").value
         )
@@ -1137,13 +1143,11 @@ class ReinitializationSupervisorNode(Node):
         return tuple(restricted)
 
     def _near_answer_if_needed(self, summary, candidates, scores):
-        """G2's answer near the last trusted pose, if the map-wide one names no place.
+        """Use the finer G2 search around a place, where the map-wide answer falls short.
 
-        Only its top is kept: walking to another one near the same place says nothing
-        the top did not.
+        If the map-wide answer names no place, the one near the last trusted pose
+        stands in for it. If it names one, a better fit at that place goes first.
         """
-        if any(score >= self.params.min_candidate_score for score in scores):
-            return candidates, scores
         near = summary.get("near") or {}
         top = quickstart_model.distinct_near_answer(
             near.get("candidates") or [],
@@ -1152,11 +1156,35 @@ class ReinitializationSupervisorNode(Node):
         )
         if top is None or float(top["score"]) < self.params.min_candidate_score:
             return candidates, scores
+        fitness = float(top["registration_fitness"])
+        found = (
+            f"({float(top['x']):.2f}, {float(top['y']):.2f}) registration fitness "
+            f"{fitness:.3f}"
+        )
+        if any(score >= self.params.min_candidate_score for score in scores):
+            wide = candidates[0]
+            apart = math.hypot(
+                float(top["x"]) - float(wide["x"]), float(top["y"]) - float(wide["y"])
+            )
+            wide_fitness = wide.get("registration_fitness")
+            if (
+                apart
+                > self.registration_params.registration_alternative_min_separation_m
+                or wide_fitness is None
+                or fitness >= float(wide_fitness)
+            ):
+                return candidates, scores
+            self.get_logger().info(
+                f"the finer search around the map-wide G2 answer fits better: {found} "
+                f"instead of {float(wide_fitness):.3f}"
+            )
+            return [top, *candidates], (float(top["score"]), *scores)
+        # Around an answer that was withheld, the search only finds the same again.
+        if near.get("around", "trusted_pose") != "trusted_pose":
+            return candidates, scores
         self.get_logger().info(
             "the map-wide G2 answer names no place; using the one within "
-            f"{float(near.get('radius_m', 0.0)):.0f} m of the last trusted pose: "
-            f"({float(top['x']):.2f}, {float(top['y']):.2f}) registration fitness "
-            f"{float(top['registration_fitness']):.3f}"
+            f"{float(near.get('radius_m', 0.0)):.0f} m of the last trusted pose: {found}"
         )
         return [top], (float(top["score"]),)
 
@@ -1596,6 +1624,8 @@ class ReinitializationSupervisorNode(Node):
             )
             return
         top = self._candidates[candidate_index]
+        if self.seed_refined_pose and isinstance(top.get("refined"), dict):
+            top = {**top, **top["refined"]}
         yaw = math.radians(top["yaw_deg"])
         raw_x, raw_y = float(top["x"]), float(top["y"])
         seed_x, seed_y = self._compensate_seed(raw_x, raw_y, candidate_index)

@@ -12,6 +12,7 @@ Run: source scripts/setup_local_env.sh && python3 -m pytest \
 """
 
 import json
+import math
 import sys
 import threading
 import time
@@ -626,6 +627,20 @@ def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
                 {"error": "no_trusted_pose"},
             ):
                 assert answer(sup, map_wide, useless)[0] == 0.0
+        # An answer around a withheld map-wide one repeats it: not a second opinion.
+        around_wide = {**block(near), "around": "map_wide_answer"}
+        assert answer(sup, aliased, around_wide)[0] == 0.0
+        # At the place the map-wide answer names, the better fit goes first.
+        rough = [_candidate(500.0, 0.0, 1.5), _candidate(0.0, 0.0, 5.0)]
+        finer = {**block([_candidate(501.0, 1.0, 0.2)]), "around": "map_wide_answer"}
+        score, x = answer(sup, rough, finer)
+        assert score > 0.9 and x == 501.0
+        assert [c["x"] for c in sup._candidates] == [501.0, 500.0, 0.0]
+        for useless in (
+            [_candidate(501.0, 1.0, 1.6)],  # no better
+            [_candidate(510.0, 0.0, 0.2)],  # another place
+        ):
+            assert answer(sup, rough, block(useless))[1] == 500.0
         # The check of a reset compares the localizer with the near answer, too.
         sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_VERIFYING)
         sup._pose_history.append((100.0, 11.0, 0.0))
@@ -970,6 +985,58 @@ def test_bbs_reset_preserves_source_scan_stamp():
         stamp = published[0].header.stamp
         assert stamp.sec == 1693922514
         assert abs(stamp.nanosec - 499840498) <= 1
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
+def test_reset_is_seeded_where_the_registration_converged_if_asked():
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    published = []
+    candidate = {
+        "x": 10.0,
+        "y": 20.0,
+        "z": 1.0,
+        "yaw_deg": -130.0,
+        "roll_deg": 0.0,
+        "pitch_deg": 0.0,
+        "score": 0.9,
+        "registration_fitness": 0.2,
+        "registration_converged": True,
+        "refined": {
+            "x": 10.7,
+            "y": 20.4,
+            "z": 1.2,
+            "yaw_deg": -127.5,
+            "roll_deg": -3.0,
+            "pitch_deg": -1.0,
+        },
+    }
+
+    class Publisher:
+        def publish(self, message):
+            published.append(message.pose.pose)
+
+    def seeded():
+        sup._publish_reset()
+        p, q = published[-1].position, published[-1].orientation
+        yaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y**2 + q.z**2))
+        angles = (*rsn._roll_pitch_from_quat(q.x, q.y, q.z, q.w), yaw)
+        return (p.x, p.y, p.z, *map(math.degrees, angles))
+
+    try:
+        sup.initialpose_pub = Publisher()
+        sup._candidates = [candidate]
+        cell = (10.0, 20.0, 1.0, 0.0, 0.0, -130.0)
+        assert seeded() == pytest.approx(cell)
+        sup.seed_refined_pose = True
+        assert seeded() == pytest.approx((10.7, 20.4, 1.2, -3.0, -1.0, -127.5))
+        # The checks go on comparing the cell.
+        assert sup._candidates[0]["x"] == 10.0
+        # Without a converged registration there is only the cell.
+        sup._candidates = [{k: v for k, v in candidate.items() if k != "refined"}]
+        assert seeded() == pytest.approx(cell)
     finally:
         sup.destroy_node()
         rclpy.shutdown()

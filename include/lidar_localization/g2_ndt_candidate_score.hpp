@@ -59,11 +59,13 @@ struct G2NdtScoreResult
   std::size_t target_point_count{0};
   std::size_t source_point_count{0};
   // Pose from ndt.getFinalTransformation() when converged; otherwise the seed
-  // pose passed to score() (x, y, z, yaw).
+  // pose passed to score() (x, y, z, yaw; level). Angles are ZYX.
   double refined_x{std::numeric_limits<double>::quiet_NaN()};
   double refined_y{std::numeric_limits<double>::quiet_NaN()};
   double refined_z{std::numeric_limits<double>::quiet_NaN()};
   double refined_yaw{std::numeric_limits<double>::quiet_NaN()};
+  double refined_pitch{0.0};
+  double refined_roll{0.0};
 };
 
 inline bool has_point_field(
@@ -414,6 +416,11 @@ private:
       result.refined_yaw = std::atan2(
         static_cast<double>(final(1, 0)),
         static_cast<double>(final(0, 0)));
+      result.refined_pitch = -std::asin(
+        std::max(-1.0, std::min(1.0, static_cast<double>(final(2, 0)))));
+      result.refined_roll = std::atan2(
+        static_cast<double>(final(2, 1)),
+        static_cast<double>(final(2, 2)));
     }
   }
 

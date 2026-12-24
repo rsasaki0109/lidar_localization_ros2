@@ -46,6 +46,7 @@ from global_localization_query import (
     GlobalLocalizationEngine,
     SearchRunner,
     TrustedPose,
+    base_pose_of_levelled,
     bbs3d_scorer_error,
     level_attitude,
     quaternion_matrix,
@@ -139,6 +140,10 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("near_search_min_inlier_ratio", 0.5)
         self.declare_parameter("near_search_angular_resolution_deg", 3.0)
         self.declare_parameter("near_search_max_scan_points", 1024)
+        # A map-wide answer that names a place but registers worse than this is
+        # searched again around that place: the coarse search can start the
+        # registration where it ends a metre and some degrees off.
+        self.declare_parameter("near_search_sharpen_fitness", 0.5)
         self.declare_parameter("pose_topic", "/pcl_pose")
         self.declare_parameter("alignment_status_topic", "/alignment_status")
         # Opt-in NDT registration scoring against a 3D map (g2_ndt_score).
@@ -367,6 +372,9 @@ class GlobalLocalizationNode(Node):
         )
         self.trusted_pose = None
         if config.near_search_radius_m > 0.0:
+            self.near_search_sharpen_fitness = float(
+                self.get_parameter("near_search_sharpen_fitness").value
+            )
             self.trusted_pose = TrustedPose(
                 float(self.get_parameter("near_search_min_inlier_ratio").value)
             )
@@ -454,12 +462,15 @@ class GlobalLocalizationNode(Node):
         gate = 0.5 * self.engine.config.registration_score_gate
         return quickstart_model.distinct_near_answer(ranked, params, gate) is not None
 
-    def _query_near(self, points_xyz, scan_stamp_sec, prior, roll, pitch):
-        """The answer around the last trusted pose, for the summary's "near"."""
+    def _query_near(
+        self, points_xyz, scan_stamp_sec, prior, roll, pitch, around="trusted_pose"
+    ):
+        """The answer around PRIOR (stamp, x, y), for the summary's "near"."""
         if prior is None:
-            return {"error": "no_trusted_pose"}
+            return {"around": around, "error": "no_trusted_pose"}
         stamp_sec, x, y = prior
         near = {
+            "around": around,
             "x": round(x, 3),
             "y": round(y, 3),
             "radius_m": self.engine.config.near_search_radius_m,
@@ -495,6 +506,16 @@ class GlobalLocalizationNode(Node):
                 entry["registration_converged"] = candidate.registration_converged
             if candidate.registration_refined:
                 entry["registration_refined"] = True
+            if candidate.refined_pose is not None:
+                *xyz, r, p, yaw = base_pose_of_levelled(
+                    candidate.refined_pose, roll, pitch
+                )
+                entry["refined"] = {
+                    **{key: round(value, 3) for key, value in zip("xyz", xyz)},
+                    "roll_deg": round(math.degrees(r), 2),
+                    "pitch_deg": round(math.degrees(p), 2),
+                    "yaw_deg": round(math.degrees(yaw), 2),
+                }
             ranked.append(entry)
         return ranked
 
@@ -600,10 +621,21 @@ class GlobalLocalizationNode(Node):
             )
         ranked = self._ranked_entries(result, roll, pitch)
         near = None
-        if self.trusted_pose is not None and not self._names_a_place(ranked):
-            near = self._query_near(
-                points_xyz, scan_stamp_sec, self.trusted_pose.pose, roll, pitch
-            )
+        if self.trusted_pose is not None:
+            if not self._names_a_place(ranked):
+                near = self._query_near(
+                    points_xyz, scan_stamp_sec, self.trusted_pose.pose, roll, pitch
+                )
+            elif ranked[0]["registration_fitness"] > self.near_search_sharpen_fitness:
+                top = result.candidates[0]
+                near = self._query_near(
+                    points_xyz,
+                    scan_stamp_sec,
+                    (scan_stamp_sec, top.x_m, top.y_m),
+                    roll,
+                    pitch,
+                    around="map_wide_answer",
+                )
         publish_progress("done")
         runtime_sec = time.monotonic() - started
         query_end_ros_sec = _stamp_to_sec(self.get_clock().now().to_msg())

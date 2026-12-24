@@ -27,6 +27,9 @@ class RankedG2Candidate:
     registration_converged: bool | None = None
     # Whether x/y/z/yaw are the NDT-refined pose rather than the BBS cell's.
     registration_refined: bool = False
+    # Where NDT converged from this candidate: x, y, z, roll, pitch, yaw (ZYX, of the
+    # levelled scan). The fitness is this pose's; None if it did not converge.
+    refined_pose: tuple[float, float, float, float, float, float] | None = None
 
 
 def registration_fitness_to_supervisor_score(
@@ -97,6 +100,7 @@ def apply_registration_ranking(
                 point_count=candidate.point_count,
                 registration_converged=candidate.registration_converged,
                 registration_refined=candidate.registration_refined,
+                refined_pose=candidate.refined_pose,
             )
         )
     return rank_candidates_by_registration(updated)

@@ -246,6 +246,11 @@ def generate_launch_description():
                         'a fresh scan. 0 = off. Set it to the localizer '
                         'stale_reset_replay_max_age_sec with enable_stale_reset_replay.'),
         DeclareLaunchArgument(
+            'supervisor_seed_refined_pose', default_value='false',
+            description='Publish a reset at the pose where the G2 registration of the '
+                        'candidate converged, with its roll and pitch, instead of at '
+                        'the search cell (needs g2_enable_registration_scoring).'),
+        DeclareLaunchArgument(
             'supervisor_near_answer_max_fitness', default_value='3.0',
             description='Use the G2 answer around the last trusted pose '
                         '(g2_near_search_radius_m) up to this registration fitness when '
@@ -625,6 +630,9 @@ def generate_launch_description():
             'max_walk_answer_age_sec': ParameterValue(
                 LaunchConfiguration('supervisor_max_walk_answer_age_sec'),
                 value_type=float),
+            'seed_refined_pose': ParameterValue(
+                LaunchConfiguration('supervisor_seed_refined_pose'),
+                value_type=bool),
             'near_answer_max_fitness': ParameterValue(
                 LaunchConfiguration('supervisor_near_answer_max_fitness'),
                 value_type=float),

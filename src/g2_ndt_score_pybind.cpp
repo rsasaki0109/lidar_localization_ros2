@@ -26,6 +26,8 @@ struct ScoreResultPy
   double refined_y;
   double refined_z;
   double refined_yaw;
+  double refined_pitch;
+  double refined_roll;
 };
 
 class MapNdtScorerPy
@@ -110,6 +112,8 @@ public:
         result.refined_y,
         result.refined_z,
         result.refined_yaw,
+        result.refined_pitch,
+        result.refined_roll,
       });
     }
     return results;
@@ -136,7 +140,9 @@ PYBIND11_MODULE(g2_ndt_score, m)
     .def_readonly("refined_x", &ScoreResultPy::refined_x)
     .def_readonly("refined_y", &ScoreResultPy::refined_y)
     .def_readonly("refined_z", &ScoreResultPy::refined_z)
-    .def_readonly("refined_yaw", &ScoreResultPy::refined_yaw);
+    .def_readonly("refined_yaw", &ScoreResultPy::refined_yaw)
+    .def_readonly("refined_pitch", &ScoreResultPy::refined_pitch)
+    .def_readonly("refined_roll", &ScoreResultPy::refined_roll);
 
   py::class_<MapNdtScorerPy>(m, "MapNdtScorer")
     .def(
