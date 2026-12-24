@@ -121,6 +121,22 @@ search, not the scoring, is most of the query. On the Istanbul grid (5750 x 9750
 
 The threads run at the search thread's nice value (`search_nice`).
 
+The C++ search has since become faster, again with the same candidates: one pass over the
+scan counts the four children of a node, a leaf is not counted twice, and the service keeps
+the map's search pyramid between queries. 16 scans spread over the Istanbul drive (256
+points, whole query without registration scoring, 4 vCPUs, otherwise idle):
+
+| | Before | Now |
+|---|---|---|
+| 1 thread | median 23.1 s (2.4-40.6 s) | median 5.1 s (1.1-7.0 s) |
+| 4 threads | median 6.2 and 7.8 s in two runs (1.0-11.6 s) | median 1.9 s in both runs (0.5-2.4 s) |
+
+All 256 candidates were identical. Between queries the process holds about
+15-40 MB more (215-240 to 253 MB in this test, without the scoring map); the node's peak,
+scoring included, fell from about 1640 to 1470 MB in a recovery replay
+(two runs each). The effect on a recovery is in
+[Recovering sooner](runtime.md#recovering-sooner). The Python search does not change.
+
 In the [Istanbul kidnap replay](runtime.md#a-kidnap-on-a-public-dataset) (29.7 m and
 20 deg, the safety gate and the stale-reset replay on), `g2_bbs_num_threads:=4` cut
 the query that placed the robot from 21.0 s to 8.8 s. The reset was published 30.9 s

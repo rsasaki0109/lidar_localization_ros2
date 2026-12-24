@@ -33,11 +33,43 @@ namespace bbs = lidar_localization::bbs;
 
 namespace {
 
-// occupancy: 2D boolean/uint8 grid (row-major). scan_xy_m: (N, 2) float64 in the
-// sensor frame, metres. The remaining args mirror the Python signature exactly.
+using OccupancyArray = py::array_t<uint8_t, py::array::c_style | py::array::forcecast>;
+using ScanArray = py::array_t<double, py::array::c_style | py::array::forcecast>;
+
+// occupancy: 2D boolean/uint8 grid (row-major).
+bbs::Grid grid_from_array(const OccupancyArray & occupancy)
+{
+  const auto info = occupancy.request();
+  if (info.ndim != 2) {
+    throw std::invalid_argument("occupancy must be a 2D array");
+  }
+  bbs::Grid grid(static_cast<int>(info.shape[0]), static_cast<int>(info.shape[1]));
+  const auto * cells = static_cast<const uint8_t *>(info.ptr);
+  for (size_t i = 0; i < grid.data.size(); ++i) {
+    grid.data[i] = cells[i] ? 1 : 0;
+  }
+  return grid;
+}
+
+// scan_xy_m: (N, 2) float64 in the sensor frame, metres.
+std::vector<std::array<double, 2>> scan_from_array(const ScanArray & scan_xy_m)
+{
+  const auto info = scan_xy_m.request();
+  if (info.ndim != 2 || info.shape[1] != 2) {
+    throw std::invalid_argument("scan_xy_m must have shape (N, 2)");
+  }
+  std::vector<std::array<double, 2>> scan(static_cast<size_t>(info.shape[0]));
+  const auto * values = static_cast<const double *>(info.ptr);
+  for (size_t i = 0; i < scan.size(); ++i) {
+    scan[i] = {values[2 * i], values[2 * i + 1]};
+  }
+  return scan;
+}
+
+// The remaining args mirror the Python signature exactly.
 std::vector<bbs::BbsGridCandidate> branch_and_bound_candidates_py(
-  py::array_t<uint8_t, py::array::c_style | py::array::forcecast> occupancy,
-  py::array_t<double, py::array::c_style | py::array::forcecast> scan_xy_m,
+  const OccupancyArray & occupancy,
+  const ScanArray & scan_xy_m,
   double resolution_m,
   double angular_resolution_rad,
   int pyramid_depth,
@@ -45,40 +77,36 @@ std::vector<bbs::BbsGridCandidate> branch_and_bound_candidates_py(
   int nms_radius_cells,
   int num_threads)
 {
-  const auto occ_info = occupancy.request();
-  if (occ_info.ndim != 2) {
-    throw std::invalid_argument("occupancy must be a 2D array");
-  }
-  const int height = static_cast<int>(occ_info.shape[0]);
-  const int width = static_cast<int>(occ_info.shape[1]);
-  bbs::Grid grid(height, width);
-  const auto * occ_ptr = static_cast<const uint8_t *>(occ_info.ptr);
-  const size_t cells = static_cast<size_t>(height) * static_cast<size_t>(width);
-  for (size_t i = 0; i < cells; ++i) {
-    grid.data[i] = occ_ptr[i] ? 1 : 0;
-  }
-
-  const auto scan_info = scan_xy_m.request();
-  if (scan_info.ndim != 2 || scan_info.shape[1] != 2) {
-    throw std::invalid_argument("scan_xy_m must have shape (N, 2)");
-  }
-  const size_t n_points = static_cast<size_t>(scan_info.shape[0]);
-  std::vector<std::array<double, 2>> scan(n_points);
-  const auto * scan_ptr = static_cast<const double *>(scan_info.ptr);
-  for (size_t i = 0; i < n_points; ++i) {
-    scan[i] = {scan_ptr[2 * i], scan_ptr[2 * i + 1]};
-  }
-
+  const bbs::Grid grid = grid_from_array(occupancy);
+  const auto scan = scan_from_array(scan_xy_m);
   // Release the GIL for the search itself; no Python objects are touched here.
-  std::vector<bbs::BbsGridCandidate> result;
-  {
-    py::gil_scoped_release release;
-    result = bbs::branch_and_bound_candidates(
-      grid, scan, resolution_m, angular_resolution_rad, pyramid_depth,
-      max_candidates, nms_radius_cells, 0.0, M_PI, num_threads);
-  }
-  return result;
+  py::gil_scoped_release release;
+  return bbs::branch_and_bound_candidates(
+    grid, scan, resolution_m, angular_resolution_rad, pyramid_depth,
+    max_candidates, nms_radius_cells, 0.0, M_PI, num_threads);
 }
+
+// One map, searched repeatedly: its pyramid is built once, here.
+class BbsMapSearcher
+{
+public:
+  BbsMapSearcher(const OccupancyArray & occupancy, int pyramid_depth)
+  : pyramid_(bbs::build_search_pyramid(grid_from_array(occupancy), pyramid_depth)) {}
+
+  std::vector<bbs::BbsGridCandidate> search(
+    const ScanArray & scan_xy_m, double resolution_m, double angular_resolution_rad,
+    int max_candidates, int nms_radius_cells, int num_threads) const
+  {
+    const auto scan = scan_from_array(scan_xy_m);
+    py::gil_scoped_release release;
+    return bbs::branch_and_bound_candidates(
+      pyramid_, scan, resolution_m, angular_resolution_rad, max_candidates,
+      nms_radius_cells, 0.0, M_PI, num_threads);
+  }
+
+private:
+  bbs::SearchPyramid pyramid_;
+};
 
 }  // namespace
 
@@ -112,4 +140,16 @@ PYBIND11_MODULE(bbs_cpp, m)
     "Run the BBS_2D search and return ranked BbsGridCandidate objects "
     "identical to the Python reference; num_threads > 1 gathers the bounds in "
     "parallel and returns the same candidates.");
+
+  py::class_<BbsMapSearcher>(
+    m, "BbsMapSearcher",
+    "The same search for a map that is searched repeatedly: what depends only on the "
+    "map is built once, by the constructor.")
+    .def(
+      py::init<const OccupancyArray &, int>(), py::arg("occupancy"), py::arg("pyramid_depth"))
+    .def(
+      "search", &BbsMapSearcher::search, py::arg("scan_xy_m"), py::arg("resolution_m"),
+      py::arg("angular_resolution_rad"), py::arg("max_candidates"),
+      py::arg("nms_radius_cells") = 0, py::arg("num_threads") = 1,
+      "The candidates branch_and_bound_candidates returns for this map.");
 }

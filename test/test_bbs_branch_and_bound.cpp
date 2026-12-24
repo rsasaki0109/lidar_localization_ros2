@@ -14,7 +14,9 @@
 #include <cassert>
 #include <cmath>
 #include <cstdio>
+#include <random>
 #include <string>
+#include <vector>
 
 #include "bbs_golden_fixtures.inc"
 
@@ -121,6 +123,84 @@ void test_yaw_window_matches_filtered_full_search(const GoldenFixture & gf)
   std::printf("  [%s] yaw window matches the filtered full search\n", gf.name);
 }
 
+// The four sums of a block gather must be the four one-cell gathers, off the grid
+// too, and in both variants (the packed one holds up to 65535 points).
+void test_block_gather_matches_one_cell_gathers()
+{
+  std::mt19937 rng(7);
+  std::uniform_int_distribution<int> percent(0, 99), offset(-9, 9), count(1, 5), base(-6, 14);
+  for (int round = 0; round < 200; ++round) {
+    bbs::Grid grid(7, 10);
+    for (auto & cell : grid.data) cell = percent(rng) < 40 ? 1 : 0;
+    const bbs::Grid blocks = bbs::pack_blocks_2x2(grid);
+    std::vector<bbs::OffsetCell> offsets;
+    int points = 0;
+    for (int i = 0; i < 40; ++i) {
+      offsets.push_back({offset(rng), offset(rng), count(rng)});
+      points += offsets.back().count;
+    }
+    const int y0 = base(rng), x0 = base(rng);
+    const auto packed = bbs::detail::gather_block_hits(blocks, offsets, y0, x0, points);
+    const auto plain = bbs::detail::gather_block_hits(blocks, offsets, y0, x0, 1 << 16);
+    for (int k = 0; k < 4; ++k) {
+      int expected = 0;
+      for (const auto & o : offsets) {
+        const int y = o.qy + y0 + k / 2, x = o.qx + x0 + k % 2;
+        if (y < 0 || x < 0 || y >= grid.height || x >= grid.width) continue;
+        if (grid.at(y, x)) expected += o.count;
+      }
+      assert(packed[k] == expected);
+      assert(plain[k] == expected);
+    }
+  }
+}
+
+// Every point repeated: past 65535 points the same places win, with larger counts.
+void test_more_points_than_a_packed_sum_holds(const GoldenFixture & gf)
+{
+  const bbs::Grid occ = grid_from_string(gf.height, gf.width, gf.occ);
+  const int repeats = 65536 / static_cast<int>(gf.scan.size()) + 1;
+  std::vector<std::array<double, 2>> scan;
+  for (int i = 0; i < repeats; ++i) scan.insert(scan.end(), gf.scan.begin(), gf.scan.end());
+  const auto got = bbs::branch_and_bound_candidates(
+    occ, scan, gf.resolution_m, gf.ares_rad, gf.depth, gf.max_c, gf.nms);
+  assert(got.size() == gf.expected.size());
+  for (size_t i = 0; i < got.size(); ++i) {
+    assert(got[i].tx_cell == gf.expected[i].tx);
+    assert(got[i].ty_cell == gf.expected[i].ty);
+    assert(got[i].yaw_index == gf.expected[i].yaw_index);
+    assert(got[i].hit_count == gf.expected[i].hit * repeats);
+  }
+}
+
+// A pyramid kept between searches must give each scan the candidates of a search
+// that builds its own: whatever was searched before, and with any thread count.
+void test_kept_pyramid_matches_one_shot_searches(const GoldenFixture & gf)
+{
+  const bbs::Grid occ = grid_from_string(gf.height, gf.width, gf.occ);
+  const auto kept = bbs::build_search_pyramid(occ, gf.depth);
+  auto shorter = gf.scan;
+  shorter.resize((shorter.size() + 1) / 2);
+  for (const auto & scan : {gf.scan, shorter, gf.scan}) {
+    for (const int threads : {1, 4}) {
+      const auto expected = bbs::branch_and_bound_candidates(
+        occ, scan, gf.resolution_m, gf.ares_rad, gf.depth, gf.max_c, gf.nms);
+      const auto got = bbs::branch_and_bound_candidates(
+        kept, scan, gf.resolution_m, gf.ares_rad, gf.max_c, gf.nms, 0.0, M_PI, threads);
+      assert(!got.empty());
+      assert(got.size() == expected.size());
+      for (size_t i = 0; i < got.size(); ++i) {
+        assert(got[i].tx_cell == expected[i].tx_cell);
+        assert(got[i].ty_cell == expected[i].ty_cell);
+        assert(got[i].yaw_index == expected[i].yaw_index);
+        assert(got[i].hit_count == expected[i].hit_count);
+        assert(got[i].score == expected[i].score);
+      }
+    }
+  }
+  std::printf("  [%s] a kept pyramid matches one-shot searches\n", gf.name);
+}
+
 }  // namespace
 
 int main()
@@ -132,8 +212,11 @@ int main()
   for (const auto & gf : fixtures) {
     check_fixture(gf, 1);
     check_fixture(gf, 4);
+    test_kept_pyramid_matches_one_shot_searches(gf);
   }
   std::printf("all %zu golden fixtures bit-exact\n", fixtures.size());
+  test_block_gather_matches_one_cell_gathers();
+  test_more_points_than_a_packed_sum_holds(fixtures.back());
   test_yaw_window_matches_filtered_full_search(fixtures.back());  // 12 yaws
   return 0;
 }

@@ -153,6 +153,47 @@ def test_threaded_cpp_search_returns_the_python_candidates():
         assert candidates(use_cpp_backend=True, bbs_num_threads=4) == expected
 
 
+def test_cpp_engine_keeps_the_map_pyramid_between_queries():
+    try:
+        glq._append_module_dirs("bbs_cpp")
+        import bbs_cpp  # noqa: F401
+    except ImportError:
+        print("skipping: bbs_cpp is not built")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        scans = [
+            make_scan(yaml_path, -1.0, 7.0, math.radians(30.0)),
+            make_scan(yaml_path, 2.0, 5.0, math.radians(-45.0)),
+        ]
+
+        def engine(use_cpp_backend):
+            config = glq.GlobalLocalizationConfig(
+                angular_resolution_rad=math.radians(15.0),
+                max_candidates=8,
+                min_range_m=1.0,
+                use_cpp_backend=use_cpp_backend,
+            )
+            return glq.GlobalLocalizationEngine(config, occupancy_yaml=yaml_path)
+
+        def candidates(from_engine, scan):
+            return [
+                (c.x_m, c.y_m, c.yaw_rad, c.hit_count, c.score)
+                for c in from_engine.query(scan).candidates
+            ]
+
+        cpp, python = engine(True), engine(False)
+
+        def rebuilt(*args, **kwargs):
+            raise AssertionError("the pyramid was built again")
+
+        cpp._search = rebuilt
+        for scan in (scans[0], scans[1], scans[0]):
+            expected = candidates(python, scan)
+            assert expected
+            assert candidates(cpp, scan) == expected
+
+
 def test_bbs_cpp_search_path_includes_installed_lib_dir():
     with tempfile.TemporaryDirectory() as tmp:
         prefix = Path(tmp) / "install"
