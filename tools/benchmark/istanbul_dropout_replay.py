@@ -35,9 +35,9 @@ A recorded vehicle drives on while the gate holds the commands. --obey-gate repl
 that does as it is told: from the kidnap on it brakes (--brake M/S2) while the gate's
 output is zero, stands still, and speeds up again (--speed-up M/S2) when the gate opens.
 The relay does that by playing the recorded clouds and twist late: each output stamp maps
-to the place the vehicle has reached, and a standing vehicle repeats its last cloud and a
-zero twist. The report is then against the GNSS pose of that place. The repeated cloud
-carries no new noise and nothing moves in it.
+to the place the vehicle has reached. It sees the nearest recorded cloud, moved by the way
+between; a standing vehicle repeats it with a zero twist. The report is then against the
+GNSS pose of that place. The repeated cloud carries no new noise and nothing moves in it.
 """
 
 from __future__ import annotations
