@@ -492,6 +492,24 @@ with it were made just before):
 - Use it with `hold_until_reset_verified`: without that the robot drives while the checks
   repeat.
 
+Since then the map search itself is faster, with the same answers
+([`bbs_num_threads`](global_localization.md#g2-on-demand-relocalization-service)). The 18 kidnaps with the settings and
+the 3 repeats above, G2 on 4 threads, one run each:
+
+| | before | faster search |
+| --- | --- | --- |
+| gate resumed | 18 of 18, median 44.6 s (32.4-54.4 s) | 18 of 18, **median 19.7 s (14.9-30.0 s)** |
+| within 2 m for 10 s | 18 of 18, median 18.1 s | 18 of 18, median 10.9 s |
+| one search for the pose / for the check (medians) | 7.4 / 13.5 s | 1.7 / 2.7 s |
+| gate passed after stopping, pose more than 2 m off | 0 s | 0 s |
+
+- Every case resumed sooner, by 14.6-32.1 s. Besides the shorter searches, no check had to be
+  repeated with the faster search; before, 8 of the 18 needed one repeat.
+- The two sides ran one after the other, not alternating. Six cases repeated with the faster
+  search among the runs of the old one resumed within 3.5 s of its first runs.
+- Of the 19.7 s, about 5 s are the wait for the request. The cases at 25 s take longest
+  (28.5-30.0 s): their first answers are withheld as aliased, and each costs a 5 s cooldown.
+
 It is one window of one drive again. The defaults stay as they are: on a slow robot that
 passes a feature-poor stretch, waiting may be better than searching.
 

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same
+  candidates: median 1.9 s instead of 6.2 s for 16 scans on the Istanbul grid with
+  `bbs_num_threads: 4`. After 18 Istanbul kidnaps the robot moved again after 19.7 s (median,
+  at most 30.0 s) instead of 44.6 s (at most 54.4 s), with the opt-in settings of
+  docs/runtime.md, "Recovering sooner". `bbs_cpp` has a new class `BbsMapSearcher` that keeps
+  the map's pyramid between searches.
 - New opt-in supervisor parameter `cross_check_ambiguous_retries` (default 0, off; launch
   argument `supervisor_cross_check_ambiguous_retries`): a cross-check after a reset whose
   answer names no place is repeated instead of dropping the reset and searching again. With
