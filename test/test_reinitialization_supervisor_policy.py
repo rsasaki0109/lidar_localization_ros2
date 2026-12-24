@@ -2042,3 +2042,85 @@ def test_a_published_reset_is_unverified_until_the_episode_confirms_or_ends():
     settling = replace(state, name=rsp.STATE_SETTLING, last_reset_sec=10.0)
     assert rsp.reset_verification(rsp._standdown_confirmed(settling))[0]
     assert rsp.reset_verification(rsp._reset_to_idle(settling, last_reset_sec=None))[0]
+
+
+def _confirm_with_the_request_raised(params, attempts):
+    """A verify answer that confirms the reset while the request is up again."""
+    dec = rsp.decide(
+        params,
+        _verifying_state(attempts=attempts),
+        rsp.SupervisorObservation(
+            now_sec=101.0,
+            reinitialization_requested=True,
+            candidate_scores=(0.9,),
+            cross_check_mismatch_m=0.5,
+        ),
+    )
+    assert dec.reason == "recovery_confirmed"
+    return dec.state
+
+
+def _tick(params, state, now, requested=True, external_reset=False):
+    return rsp.decide(
+        params,
+        state,
+        rsp.SupervisorObservation(
+            now_sec=now,
+            reinitialization_requested=requested,
+            external_reset=external_reset,
+        ),
+    )
+
+
+def test_standdown_waits_for_the_request_edge_by_default():
+    params = rsp.SupervisorParams()
+    state = _confirm_with_the_request_raised(params, attempts=1)
+    for now in (102.0, 200.0, 10000.0):
+        dec = _tick(params, state, now)
+        assert dec.reason == "standdown"
+        state = dec.state
+
+
+def test_standdown_resumes_when_the_request_never_clears():
+    params = rsp.SupervisorParams(standdown_rearm_sec=5.0, max_attempts=3)
+    state = _confirm_with_the_request_raised(params, attempts=1)
+    dec = _tick(params, state, 101.5)
+    assert dec.reason == "standdown"
+    dec = _tick(params, dec.state, 106.0)
+    assert dec.reason == "standdown"
+    dec = _tick(params, dec.state, 106.5)
+    assert dec.reason == "standdown_rearmed"
+    # The bound is not cleared by the act it bounds.
+    assert dec.state.attempts == 1
+    dec = _tick(params, dec.state, 107.0)
+    assert dec.action == rsp.ACTION_QUERY
+
+
+def test_standdown_rearm_keeps_the_attempt_ceiling():
+    params = rsp.SupervisorParams(standdown_rearm_sec=5.0, max_attempts=3)
+    state = _confirm_with_the_request_raised(params, attempts=3)
+    dec = _tick(params, state, 101.5)
+    dec = _tick(params, dec.state, 106.5)
+    assert dec.action == rsp.ACTION_GIVE_UP
+    assert dec.state.name == rsp.STATE_EXHAUSTED
+
+
+def test_standdown_rearm_starts_over_once_the_request_clears():
+    params = rsp.SupervisorParams(standdown_rearm_sec=5.0, max_attempts=3)
+    state = _confirm_with_the_request_raised(params, attempts=3)
+    dec = _tick(params, state, 101.5)
+    dec = _tick(params, dec.state, 103.0, requested=False)
+    assert dec.reason == "standdown_cleared"
+    assert dec.state.attempts == 0 and dec.state.confirmed_attempts == 0
+
+
+def test_standdown_rearm_gives_an_external_reset_its_full_time():
+    params = rsp.SupervisorParams(standdown_rearm_sec=5.0, max_attempts=3)
+    state = _confirm_with_the_request_raised(params, attempts=3)
+    dec = _tick(params, state, 101.5)
+    dec = _tick(params, dec.state, 106.5, external_reset=True)
+    assert dec.reason == "standdown"
+    dec = _tick(params, dec.state, 111.0)
+    assert dec.reason == "standdown"
+    dec = _tick(params, dec.state, 111.5)
+    assert dec.reason == "standdown_rearmed" and dec.state.attempts == 0
