@@ -18,7 +18,8 @@ from pathlib import Path
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import Pose, PoseArray
+from diagnostic_msgs.msg import DiagnosticArray
+from geometry_msgs.msg import Pose, PoseArray, PoseWithCovarianceStamped
 from rclpy.duration import Duration
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
@@ -37,12 +38,14 @@ from tf2_ros import Buffer, TransformException, TransformListener
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import make_bbs_relocalization_attempts as bbs_engine
+import quickstart_model
 from global_localization_query import (
     GLOBAL_SEARCH_ENGINE_BBS2D,
     GLOBAL_SEARCH_ENGINE_BBS3D,
     GlobalLocalizationConfig,
     GlobalLocalizationEngine,
     SearchRunner,
+    TrustedPose,
     bbs3d_scorer_error,
     level_attitude,
     quaternion_matrix,
@@ -128,6 +131,16 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("use_cpp_backend", False)
         # Threads of the C++ BBS search; any count returns the same candidates.
         self.declare_parameter("bbs_num_threads", 1)
+        # Opt-in (0 = off): also search the square of this half-width (m) around the
+        # localizer's last trusted pose and add the answer as "near". A pose is
+        # trusted after 10 accepted scans in a row with at least
+        # near_search_min_inlier_ratio of their points on the map.
+        self.declare_parameter("near_search_radius_m", 0.0)
+        self.declare_parameter("near_search_min_inlier_ratio", 0.5)
+        self.declare_parameter("near_search_angular_resolution_deg", 3.0)
+        self.declare_parameter("near_search_max_scan_points", 1024)
+        self.declare_parameter("pose_topic", "/pcl_pose")
+        self.declare_parameter("alignment_status_topic", "/alignment_status")
         # Opt-in NDT registration scoring against a 3D map (g2_ndt_score).
         self.declare_parameter("enable_registration_scoring", False)
         self.declare_parameter("registration_refine_candidates", False)
@@ -203,6 +216,15 @@ class GlobalLocalizationNode(Node):
             seed_z_m=self.get_parameter("seed_z_m").value,
             use_cpp_backend=bool(self.get_parameter("use_cpp_backend").value),
             bbs_num_threads=int(self.get_parameter("bbs_num_threads").value),
+            near_search_radius_m=float(
+                self.get_parameter("near_search_radius_m").value
+            ),
+            near_search_angular_resolution_rad=math.radians(
+                self.get_parameter("near_search_angular_resolution_deg").value
+            ),
+            near_search_max_scan_points=int(
+                self.get_parameter("near_search_max_scan_points").value
+            ),
             enable_registration_scoring=enable_registration_scoring,
             registration_refine_candidates=bool(
                 self.get_parameter("registration_refine_candidates").value
@@ -343,6 +365,32 @@ class GlobalLocalizationNode(Node):
         self.cloud_sub = self.create_subscription(
             PointCloud2, cloud_topic, self.cloud_received, qos_profile_sensor_data
         )
+        self.trusted_pose = None
+        if config.near_search_radius_m > 0.0:
+            self.trusted_pose = TrustedPose(
+                float(self.get_parameter("near_search_min_inlier_ratio").value)
+            )
+            self.create_subscription(
+                PoseWithCovarianceStamped,
+                self.get_parameter("pose_topic").value,
+                self._on_pose,
+                50,
+            )
+            self.create_subscription(
+                DiagnosticArray,
+                self.get_parameter("alignment_status_topic").value,
+                self._on_alignment_status,
+                50,
+            )
+            self.get_logger().info(
+                f"near search enabled: {config.near_search_radius_m:g} m around the "
+                "last trusted pose"
+            )
+            if not enable_registration_scoring:
+                self.get_logger().warn(
+                    "near search without enable_registration_scoring: the supervisor "
+                    "uses only answers with a registration fitness"
+                )
         candidate_qos = QoSProfile(
             depth=1,
             reliability=ReliabilityPolicy.RELIABLE,
@@ -373,6 +421,82 @@ class GlobalLocalizationNode(Node):
 
     def cloud_received(self, msg: PointCloud2) -> None:
         self.latest_cloud = msg
+
+    def _on_pose(self, msg: PoseWithCovarianceStamped) -> None:
+        position = msg.pose.pose.position
+        self.trusted_pose.observe_pose(
+            _stamp_to_sec(msg.header.stamp), position.x, position.y
+        )
+
+    def _on_alignment_status(self, msg: DiagnosticArray) -> None:
+        for status in msg.status:
+            values = {kv.key: kv.value for kv in status.values}
+            if "inlier_ratio" not in values:
+                continue
+            try:
+                ratio = float(values["inlier_ratio"])
+            except ValueError:
+                ratio = math.nan
+            self.trusted_pose.observe_alignment(
+                _stamp_to_sec(msg.header.stamp), status.message == "ok", ratio
+            )
+
+    def _names_a_place(self, ranked) -> bool:
+        """Whether the map-wide answer stands alone, so the near one would not be used.
+
+        By the supervisor's default distinctiveness, with half the fitness gate: a
+        doubtful case costs one more search, not the near answer.
+        """
+        params = quickstart_model.StartupParams(
+            max_registration_fitness_ratio=0.5,
+            registration_alternative_min_separation_m=5.0,
+        )
+        gate = 0.5 * self.engine.config.registration_score_gate
+        return quickstart_model.distinct_near_answer(ranked, params, gate) is not None
+
+    def _query_near(self, points_xyz, scan_stamp_sec, prior, roll, pitch):
+        """The answer around the last trusted pose, for the summary's "near"."""
+        if prior is None:
+            return {"error": "no_trusted_pose"}
+        stamp_sec, x, y = prior
+        near = {
+            "x": round(x, 3),
+            "y": round(y, 3),
+            "radius_m": self.engine.config.near_search_radius_m,
+            "pose_age_sec": round(scan_stamp_sec - stamp_sec, 3),
+        }
+        started = time.monotonic()
+        result = self.search_runner.run(self.engine.query_near, points_xyz, x, y)
+        near["runtime_sec"] = round(time.monotonic() - started, 3)
+        if result is None:
+            near["error"] = "off_the_grid"
+        else:
+            near["candidates"] = self._ranked_entries(result, roll, pitch)
+        return near
+
+    @staticmethod
+    def _ranked_entries(result, roll, pitch):
+        ranked = []
+        for candidate in result.candidates:
+            entry = {
+                "x": round(candidate.x_m, 3),
+                "y": round(candidate.y_m, 3),
+                "z": round(candidate.z_m, 3),
+                "yaw_deg": round(math.degrees(candidate.yaw_rad), 1),
+                # Attitude of the base frame the scan was levelled with.
+                "roll_deg": round(math.degrees(roll), 2),
+                "pitch_deg": round(math.degrees(pitch), 2),
+                "score": round(candidate.score, 4),
+                "bbs_score": round(candidate.bbs_score, 4),
+            }
+            if candidate.registration_fitness is not None:
+                entry["registration_fitness"] = round(candidate.registration_fitness, 4)
+            if candidate.registration_converged is not None:
+                entry["registration_converged"] = candidate.registration_converged
+            if candidate.registration_refined:
+                entry["registration_refined"] = True
+            ranked.append(entry)
+        return ranked
 
     def _lookup(self, target: str, source: str, stamp):
         """Transform at the scan stamp, else the latest one, else None."""
@@ -474,6 +598,12 @@ class GlobalLocalizationNode(Node):
             self.get_logger().warn(
                 f"could not lower the search thread's priority: {self.search_runner.error}"
             )
+        ranked = self._ranked_entries(result, roll, pitch)
+        near = None
+        if self.trusted_pose is not None and not self._names_a_place(ranked):
+            near = self._query_near(
+                points_xyz, scan_stamp_sec, self.trusted_pose.pose, roll, pitch
+            )
         publish_progress("done")
         runtime_sec = time.monotonic() - started
         query_end_ros_sec = _stamp_to_sec(self.get_clock().now().to_msg())
@@ -501,26 +631,6 @@ class GlobalLocalizationNode(Node):
             pose_array.poses.append(pose)
         self.candidates_pub.publish(pose_array)
 
-        ranked = []
-        for candidate in result.candidates:
-            entry = {
-                "x": round(candidate.x_m, 3),
-                "y": round(candidate.y_m, 3),
-                "z": round(candidate.z_m, 3),
-                "yaw_deg": round(math.degrees(candidate.yaw_rad), 1),
-                # Attitude of the base frame the scan was levelled with.
-                "roll_deg": round(math.degrees(roll), 2),
-                "pitch_deg": round(math.degrees(pitch), 2),
-                "score": round(candidate.score, 4),
-                "bbs_score": round(candidate.bbs_score, 4),
-            }
-            if candidate.registration_fitness is not None:
-                entry["registration_fitness"] = round(candidate.registration_fitness, 4)
-            if candidate.registration_converged is not None:
-                entry["registration_converged"] = candidate.registration_converged
-            if candidate.registration_refined:
-                entry["registration_refined"] = True
-            ranked.append(entry)
         summary = {
             "candidate_count": len(result.candidates),
             "scan_point_count": result.scan_point_count,
@@ -564,6 +674,8 @@ class GlobalLocalizationNode(Node):
             summary["search_error"] = result.search_error
         if ranked:
             summary["top"] = ranked[0]
+        if near is not None:
+            summary["near"] = near
         response.success = bool(result.candidates)
         response.message = json.dumps(summary)
         self.get_logger().info(f"query answered: {response.message}")

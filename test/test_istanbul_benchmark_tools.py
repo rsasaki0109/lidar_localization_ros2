@@ -9,11 +9,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
+import pytest
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools" / "benchmark"))
 
 import istanbul_compare as compare
+import istanbul_dropout_replay as dropout_replay
 import istanbul_replay as replay
 
 # Header stamps in the Istanbul bag run this far behind the receive time.
@@ -349,3 +351,61 @@ def test_summary_adds_the_alignment_cost_table_for_runs_that_have_it(tmp_path, c
         " | 250.0 (200.0-300.0) | 500.0 (400.0-600.0) | 8.00 (8.00-8.00)"
         " | 0.05 (0.05-0.05) |"
     )
+
+
+def _obedient_drive(stop_from, stop_until, end, speed=20.0):
+    drive = dropout_replay.ObedientDrive(brake=4.0, speed_up=2.0)
+    for i in range(round(end / 0.01) + 1):
+        t = i * 0.01
+        drive.step(t, speed, stop_from <= t < stop_until)
+    return drive
+
+
+def test_obedient_drive_brakes_stands_and_speeds_up_again():
+    drive = _obedient_drive(5.0, 20.0, 40.0)
+    assert drive.drive_time(5.0) == pytest.approx(5.0, abs=0.02)
+    # 20 m/s at 4 m/s2: 5 s and 50 m, which the recorded vehicle drives in 2.5 s.
+    assert drive.drive_time(10.0) == pytest.approx(7.5, abs=0.03)
+    assert drive.drive_time(20.0) == pytest.approx(drive.drive_time(12.0), abs=1e-3)
+    assert drive.drive_time(19.0) == drive.drive_time(12.0)
+    # At 2 m/s2 it takes 10 s and 100 m to be as fast as the recorded one again.
+    assert drive.drive_time(30.0) == pytest.approx(12.5, abs=0.05)
+    assert drive.ratio == 1.0
+    assert drive.drive_time(40.0) == pytest.approx(22.5, abs=0.05)
+
+
+def test_obedient_drive_follows_the_recording_until_told_to_stop():
+    drive = _obedient_drive(100.0, 100.0, 10.0)
+    assert drive.drive_time(7.0) == pytest.approx(7.0)
+
+
+def test_drive_time_goes_on_from_the_latest_step():
+    drive = _obedient_drive(5.0, 20.0, 25.0)
+    assert drive.ratio == pytest.approx(0.5, abs=0.01)  # 10 of 20 m/s
+    ahead = drive.drive_time(25.02) - drive.drive_time(25.0)
+    assert ahead == pytest.approx(0.01, abs=1e-3)
+
+
+def test_seen_from_moves_a_scan_along_the_twist():
+    points = np.array([[10.0, 0.0, 1.0], [0.0, 5.0, 2.0]])
+    ahead = dropout_replay.seen_from(points, (20.0, 0.0, 0.0), 0.05)
+    assert ahead == pytest.approx(np.array([[9.0, 0.0, 1.0], [-1.0, 5.0, 2.0]]))
+    # A quarter turn to the left: what was ahead is now on the right.
+    turned = dropout_replay.seen_from(points, (0.0, 0.0, np.pi), 0.5)
+    assert turned == pytest.approx(np.array([[0.0, -10.0, 1.0], [5.0, 0.0, 2.0]]))
+    # There and back again on a curve.
+    twist = (8.0, 0.5, 0.4)
+    back = dropout_replay.seen_from(
+        dropout_replay.seen_from(points, twist, 0.05), twist, -0.05
+    )
+    assert back == pytest.approx(points)
+
+
+def test_driven_reference_holds_the_place_of_a_standing_vehicle():
+    stamps = np.arange(0.0, 10.1, 0.1)
+    ref = _poses(stamps, x=10.0 * stamps)
+    driven = dropout_replay.driven_reference(
+        ref, [(1.0, 1.0), (2.0, 2.0), (3.0, 2.05), (4.0, 2.05), (5.0, 3.0)]
+    )
+    assert driven[:, 0].tolist() == [1.0, 2.0, 3.0, 4.0, 5.0]
+    assert driven[:, 1] == pytest.approx([10.0, 20.0, 20.5, 20.5, 30.0])

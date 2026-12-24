@@ -172,10 +172,18 @@ PCLLocalization::AlignmentStatusEvaluation PCLLocalization::evaluateAlignmentSta
   evaluation.status_input = makeAlignmentStatusInput(publish_input);
   evaluation.status_preparation =
     lidar_localization::prepareAlignmentStatus(evaluation.status_input);
+  const double stamp_sec = stamp_to_sec(stamp);
+  low_inlier_streak_ = lidar_localization::updateLowInlierStreak(
+    reinitialization_trigger_config_, low_inlier_streak_,
+    evaluation.status_input.level == diagnostic_msgs::msg::DiagnosticStatus::OK,
+    status_inlier_ratio_, stamp_sec);
   evaluation.reinitialization_request =
     applyReinitializationRequestLatch(
       stamp,
-      evaluation.status_preparation.reinitialization_request,
+      lidar_localization::requestOnLowInlierStreak(
+        reinitialization_trigger_config_, low_inlier_streak_, stamp_sec,
+        evaluation.status_preparation.reinitialization_request),
+      low_inlier_streak_.count == 0 &&
       evaluation.status_input.level == diagnostic_msgs::msg::DiagnosticStatus::OK &&
       evaluation.status_input.message == "ok" &&
       std::isfinite(evaluation.status_input.fitness_score) &&

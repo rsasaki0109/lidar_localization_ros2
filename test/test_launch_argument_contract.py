@@ -361,6 +361,9 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_ndt_scan_max_range",
             "g2_ndt_num_threads",
             "g2_bbs_num_threads",
+            "g2_near_search_radius_m",
+            "g2_near_search_min_inlier_ratio",
+            "supervisor_near_answer_max_fitness",
             "g2_search_nice",
         ):
             with self.subTest(key=key):

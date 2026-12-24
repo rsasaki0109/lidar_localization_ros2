@@ -1023,6 +1023,22 @@ def registration_ambiguous(
     return top_fitness > ratio * alternative_fitness
 
 
+def distinct_near_answer(
+    candidates: Sequence[dict], params: StartupParams, max_fitness: float
+) -> dict | None:
+    """The top of a search around a prior, if it registers well and only there."""
+    if max_fitness <= 0.0 or not candidates:
+        return None
+    top = candidates[0]
+    fitness = top.get("registration_fitness")
+    if fitness is None or not float(fitness) <= max_fitness:
+        return None
+    alternative = alternative_registration_fitness(
+        candidates, params.registration_alternative_min_separation_m
+    )
+    return None if registration_ambiguous(params, float(fitness), alternative) else top
+
+
 def consensus_bounds(params: StartupParams, refined: bool) -> tuple[float, float]:
     """Translation (m, before the per-metre term) and yaw (deg) two fixes must meet."""
     translation = params.global_consensus_translation_m

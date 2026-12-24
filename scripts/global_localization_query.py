@@ -20,10 +20,12 @@ ranked like the 2D candidates. The default, bbs2d, is unchanged.
 from __future__ import annotations
 
 import concurrent.futures
+import dataclasses
 import math
 import os
 import sys
 import threading
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -93,6 +95,14 @@ class GlobalLocalizationConfig:
     use_cpp_backend: bool = False
     # Threads of the C++ BBS search (bbs_cpp); same candidates at any count.
     bbs_num_threads: int = 1
+    # Opt-in (0 = off): also search the square of this half-width (m) around the last
+    # trusted pose, for a consumer that cannot use the map-wide answer. The grid is cut
+    # there: it needs the way the robot can have moved plus what the scan sees.
+    near_search_radius_m: float = 0.0
+    # Finer than the map-wide search, which the small area affords: at 10 deg and 256
+    # points the right place was found but often not distinct.
+    near_search_angular_resolution_rad: float = math.radians(3.0)
+    near_search_max_scan_points: int = 1024
     # Opt-in: re-rank BBS candidates by NDT registration fitness against map_path.
     enable_registration_scoring: bool = False
     # Opt-in: report the NDT-refined pose of a converged candidate instead of the raw
@@ -412,6 +422,45 @@ class GlobalLocalizationResult:
     search_error: str | None = None
 
 
+@dataclass(frozen=True)
+class GridArea:
+    """A part of the occupancy grid that one BBS search covers."""
+
+    occupancy_map: object
+    matching_grid: np.ndarray
+
+
+class TrustedPose:
+    """The last pose of a localizer that registered well on the map for a while.
+
+    A pose counts after `samples` accepted scans in a row, each with at least
+    `min_inlier_ratio` of its points on the map. A lost localizer does not move it.
+    """
+
+    def __init__(self, min_inlier_ratio: float = 0.5, samples: int = 10) -> None:
+        self.min_inlier_ratio = min_inlier_ratio
+        self.samples = samples
+        self.pose = None  # (stamp, x, y)
+        self._good = 0
+        self._recent = deque(maxlen=50)
+
+    def observe_alignment(
+        self, stamp_sec: float, accepted: bool, inlier_ratio: float
+    ) -> None:
+        good = accepted and inlier_ratio >= self.min_inlier_ratio
+        self._good = self._good + 1 if good else 0
+        if self._good < self.samples:
+            return
+        # Not a newer pose: a wrong /initialpose can arrive before the last good scan.
+        for pose in reversed(self._recent):
+            if pose[0] <= stamp_sec + 1.0e-3:
+                self.pose = pose
+                return
+
+    def observe_pose(self, stamp_sec: float, x: float, y: float) -> None:
+        self._recent.append((stamp_sec, x, y))
+
+
 def _candidate_from_ranked(
     ranked: g2_rank.RankedG2Candidate,
 ) -> GlobalLocalizationCandidate:
@@ -501,6 +550,8 @@ class GlobalLocalizationEngine:
                 raise ValueError("occupancy_yaml is required when candidate_source=bbs")
             self._load_bbs(config, occupancy_yaml)
             self.backend = self._bbs_backend
+        if config.near_search_radius_m > 0.0 and self.occupancy_map is None:
+            raise ValueError("near_search_radius_m needs an occupancy grid")
         if requested_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
             self._load_bbs3d(config)
         self._init_registration_scorer(config)
@@ -836,12 +887,52 @@ class GlobalLocalizationEngine:
             return self._query_bbs(points_xyz, progress_callback)
         return self._query_bbs(points_xyz, progress_callback)
 
+    def grid_area(self, x_m: float, y_m: float, radius_m: float) -> GridArea | None:
+        """The grid within RADIUS_M of a map position along each grid axis."""
+        grid_map = self.occupancy_map
+        c, s = math.cos(grid_map.origin_yaw_rad), math.sin(grid_map.origin_yaw_rad)
+        dx, dy = x_m - grid_map.origin_x_m, y_m - grid_map.origin_y_m
+        center = np.array([c * dx + s * dy, -s * dx + c * dy])
+        height, width = self.matching_grid.shape
+        low = np.floor((center - radius_m) / grid_map.resolution_m).astype(int)
+        high = np.ceil((center + radius_m) / grid_map.resolution_m).astype(int)
+        x0, y0 = np.maximum(low, 0)
+        x1, y1 = np.minimum(high, (width, height))
+        if x1 <= x0 or y1 <= y0:
+            return None
+        gx, gy = x0 * grid_map.resolution_m, y0 * grid_map.resolution_m
+        window = (slice(y0, y1), slice(x0, x1))
+        return GridArea(
+            dataclasses.replace(
+                grid_map,
+                occupied=grid_map.occupied[window],
+                origin_x_m=grid_map.origin_x_m + c * gx - s * gy,
+                origin_y_m=grid_map.origin_y_m + s * gx + c * gy,
+            ),
+            np.ascontiguousarray(self.matching_grid[window]),
+        )
+
+    def query_near(self, points_xyz, x_m: float, y_m: float):
+        """Answer the scan from the grid around a map position only, by BBS on the 2D
+        grid whatever engine answers the map-wide search. None off the grid."""
+        area = self.grid_area(x_m, y_m, self.config.near_search_radius_m)
+        return None if area is None else self._query_bbs2d(points_xyz, area=area)
+
     def _query_bbs(self, points_xyz, progress_callback=None):
         if self.global_search_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
             return self._query_bbs3d(points_xyz, progress_callback)
+        return self._query_bbs2d(points_xyz, progress_callback)
 
+    def _query_bbs2d(self, points_xyz, progress_callback=None, area=None):
         config = self.config
-        resolution_m = self.occupancy_map.resolution_m
+        if area is not None:
+            config = dataclasses.replace(
+                config,
+                angular_resolution_rad=config.near_search_angular_resolution_rad,
+                max_scan_points=config.near_search_max_scan_points,
+            )
+        occupancy_map = area.occupancy_map if area else self.occupancy_map
+        resolution_m = occupancy_map.resolution_m
         scan_xy = bbs_engine.prepare_scan_xy(
             points_xyz,
             config.z_min_m,
@@ -895,7 +986,7 @@ class GlobalLocalizationEngine:
         search_kwargs["nms_radius_cells"] = round(
             max(0.0, config.nms_radius_m) / resolution_m
         )
-        if self._bbs_map_searcher is not None:
+        if self._bbs_map_searcher is not None and area is None:
             grid_candidates = self._bbs_map_searcher.search(
                 scan_xy,
                 resolution_m,
@@ -905,7 +996,7 @@ class GlobalLocalizationEngine:
             )
         else:
             grid_candidates = self._search(
-                self.matching_grid,
+                area.matching_grid if area else self.matching_grid,
                 scan_xy,
                 resolution_m,
                 config.angular_resolution_rad,
@@ -916,11 +1007,11 @@ class GlobalLocalizationEngine:
 
         candidates = []
         for candidate in grid_candidates:
-            x_m, y_m = self.occupancy_map.grid_cell_center_to_world(
+            x_m, y_m = occupancy_map.grid_cell_center_to_world(
                 candidate.tx_cell, candidate.ty_cell
             )
             yaw_rad = bbs_engine.normalize_angle_rad(
-                self.occupancy_map.origin_yaw_rad + candidate.yaw_rad
+                occupancy_map.origin_yaw_rad + candidate.yaw_rad
             )
             bbs_score = candidate.score
             candidates.append(

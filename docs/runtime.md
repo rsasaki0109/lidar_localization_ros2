@@ -510,8 +510,87 @@ the 3 repeats above, G2 on 4 threads, one run each:
 - Of the 19.7 s, about 5 s are the wait for the request. The cases at 25 s take longest
   (28.5-30.0 s): their first answers are withheld as aliased, and each costs a 5 s cooldown.
 
+The supervisor's `min_seconds_between_attempts` (default 5) is that cooldown. Shorter ones gain
+little and spend the attempts. The six cases at 25 s, one run each, order rotating:
+
+| | 5 s | 2 s | 1 s |
+| --- | --- | --- | --- |
+| gate resumed | median 29.1 s (28.3-30.0 s) | median 26.2 s (24.5-28.4 s) | median 26.4 s (24.3-28.5 s) |
+| searches until one was accepted | 3 | 3-4 | 4-5 |
+
+- Answers before 18.4 s were all withheld, whatever the cooldown: the vehicle had not yet
+  reached a place that G2 can tell apart. The other 12 kidnaps do not wait for the
+  cooldown, and with 1 s they resumed as before (medians 14.9 s at 45 s, 18.9 s at 65 s).
+- These replays allow 5 attempts, the default of `global_localization_recovery.launch.py`:
+  with 1 s one case used them all. With 3, the supervisor node's own default, every one of
+  the six would have given up before the search that found the place, with 2 s three.
+- So 5 s stays the default. A replayed vehicle drives on while the gate is shut; a real one
+  stands still, see below.
+
 It is one window of one drive again. The defaults stay as they are: on a slow robot that
 passes a feature-poor stretch, waiting may be better than searching.
+
+#### When the robot really stops
+
+In all the replays above the recorded vehicle drives on while the gate holds the commands,
+and shows G2 new places. `istanbul_dropout_replay.py --obey-gate` replays a vehicle that
+does as the gate says: it brakes at 3 m/s2, stands (6.7-8.8 s after the kidnap), and drives
+again when the gate opens. A standing robot asks G2 about the same place every time and gets
+the same answer. Two opt-in settings help it:
+
+```yaml
+reinitialization_trigger_min_inlier_ratio: 0.5     # localizer, default 0 (off)
+```
+
+```bash
+ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
+    g2_near_search_radius_m:=150.0                 # default 0 (off)
+```
+
+- `reinitialization_trigger_min_inlier_ratio`: a standing robot can hold a wrong pose that
+  still registers under `score_threshold`; every scan is accepted, so nothing asks for a
+  search, while `health_localization_min_inlier_ratio` keeps the gate shut. With this,
+  accepted scans with a smaller share of their points on the map, and the rejected ones
+  between them, ask for one after `reinitialization_trigger_gap_scale_sec` and
+  `reinitialization_trigger_reject_streak_scale` scans (reason
+  `low_inlier_ratio_reinit_requested`). Use the same value as for the watchdog.
+- `g2_near_search_radius_m`: G2 also searches around the last trusted pose when the map-wide
+  answer names no place ([details](global_localization.md#g2-on-demand-relocalization-service)).
+
+The 18 kidnaps with the settings of "Recovering sooner", the faster search and the 3 repeats,
+without and with both, one run each, groups alternating, 75 s after the kidnap:
+
+| kidnapped at | without | with both | why not |
+| --- | --- | --- | --- |
+| 25 s | 0 of 6 resumed | **6 of 6**, after 14.9-19.0 s | the true place is not among the map-wide candidates |
+| 45 s | 6 of 6, after 13.5-15.0 s | 6 of 6, after 13.4-15.0 s | |
+| 65 s | 1 of 6, after 16.3 s | **4 of 6**, after 15.3-24.5 s | see below |
+| all | **7 of 18** | **16 of 18** | |
+
+- No robot moved while its pose was more than 2 m off, with or without. After resuming the
+  pose was at most 1.5 m off, 0.4 m on average.
+- **2 of 18 still stayed where they stopped** (65 s) and need an operator. G2's place was
+  right, but registration settled 0.7-1.8 m off with the attitude wrong by up to 4 deg and
+  27-32% of the points on the map, so the reset was not confirmed. It fails to the
+  safe side, and repeating the same reset ends the same way. Three of the five that stayed at 65 s without the
+  settings ended so, too; one had its answers withheld as aliased, and in one nothing asked
+  for a search.
+- When the vehicle drives on instead, the settings do no harm: 18 of 18 resumed, median
+  18.0 s (19.7 s in earlier runs without them), none with the pose more than 2 m off.
+- Computed from the recorded scans of the 12 stretches without a kidnap (48 min), a ratio of
+  0.5 raises the requests from 6 to 12, all with the pose more than 2 m off.
+- The six kidnaps at one time stop at about one place, so these are three places, not
+  eighteen, on one drive. The clouds of a standing vehicle have no new noise and no passing
+  traffic. The vehicle was not carried away: only its pose was changed, and the search
+  near the last trusted pose relies on that. A robot really carried off is left to the
+  map-wide search (see the 63 scans in the G2 section).
+
+An earlier version of this section said 6 of 18 without the settings, and that no robot moved
+with a wrong pose. Both came from a replay that repeated a recorded cloud until the vehicle
+reached the next one, so the scene of a crawling vehicle jumped by up to 2 m. In 1 of those
+18 the gate was open for 2.0 s with the pose more than 2 m off, and in 3 of 16 later ones for
+4-10 s; the first was overlooked. The clouds are now moved by the way between, and it no
+longer happens.
 
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).

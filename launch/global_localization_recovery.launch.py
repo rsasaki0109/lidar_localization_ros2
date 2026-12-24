@@ -246,6 +246,11 @@ def generate_launch_description():
                         'a fresh scan. 0 = off. Set it to the localizer '
                         'stale_reset_replay_max_age_sec with enable_stale_reset_replay.'),
         DeclareLaunchArgument(
+            'supervisor_near_answer_max_fitness', default_value='3.0',
+            description='Use the G2 answer around the last trusted pose '
+                        '(g2_near_search_radius_m) up to this registration fitness when '
+                        'the map-wide answer names no place. 0 = never.'),
+        DeclareLaunchArgument(
             'supervisor_confirm_cross_check', default_value='true',
             description='After post-reset recovery evidence, issue one more G2 query '
                         'and compare the fresh fix to the localizer pose to reject '
@@ -368,6 +373,17 @@ def generate_launch_description():
             'g2_bbs_num_threads', default_value='1',
             description='Threads of the G2 C++ BBS search (g2_use_cpp_backend); '
                         'any count returns the same candidates.'),
+        DeclareLaunchArgument(
+            'g2_near_search_radius_m', default_value='0.0',
+            description='Also search the square of this half-width (m) around the last '
+                        'trusted pose and add the answer to the reply. 0 = off. It must '
+                        'cover the way from there to where the robot stops, plus what the '
+                        'scan sees around it.'),
+        DeclareLaunchArgument(
+            'g2_near_search_min_inlier_ratio', default_value='0.5',
+            description='A pose is trusted (g2_near_search_radius_m) after 10 accepted '
+                        'scans in a row with at least this share of their points on the '
+                        'map.'),
         DeclareLaunchArgument(
             'g2_ndt_num_threads', default_value='1',
             description='Threads of each G2 NDT scoring alignment and fitness score '
@@ -519,6 +535,10 @@ def generate_launch_description():
                 LaunchConfiguration('g2_search_nice'), value_type=int),
             'bbs_num_threads': ParameterValue(
                 LaunchConfiguration('g2_bbs_num_threads'), value_type=int),
+            'near_search_radius_m': ParameterValue(
+                LaunchConfiguration('g2_near_search_radius_m'), value_type=float),
+            'near_search_min_inlier_ratio': ParameterValue(
+                LaunchConfiguration('g2_near_search_min_inlier_ratio'), value_type=float),
             'ndt_local_map_radius': ParameterValue(
                 LaunchConfiguration('g2_ndt_local_map_radius'), value_type=float),
             'ndt_scan_max_range': ParameterValue(
@@ -604,6 +624,9 @@ def generate_launch_description():
                 supervisor_max_walk_candidates, value_type=int),
             'max_walk_answer_age_sec': ParameterValue(
                 LaunchConfiguration('supervisor_max_walk_answer_age_sec'),
+                value_type=float),
+            'near_answer_max_fitness': ParameterValue(
+                LaunchConfiguration('supervisor_near_answer_max_fitness'),
                 value_type=float),
             'confirm_cross_check': ParameterValue(
                 supervisor_confirm_cross_check, value_type=bool),

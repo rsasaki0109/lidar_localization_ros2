@@ -57,6 +57,9 @@
       reinitialization_trigger_seed_translation_scale_m: 100.0
       reinitialization_trigger_reject_streak_scale: 200.0
       reinitialization_trigger_fitness_explosion_threshold: 1000.0
+      # > 0: accepted scans with a smaller share of their points on the map count
+      # towards a request too (a wrong pose that registers). 0 = off.
+      reinitialization_trigger_min_inlier_ratio: 0.0
       enable_debug: true
       predict_pose_from_previous_delta: true
       # Rescale the previous delta to the time since the last pose, up to this many

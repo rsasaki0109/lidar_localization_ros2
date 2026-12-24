@@ -251,6 +251,7 @@ void PCLLocalization::applyInitialPose(
     resetImuPreintegrationSampleCounters();
   }
   reinitialization_request_latch_ = {};
+  low_inlier_streak_ = {};
   // The transition count carries across resets.
   recovery_supervisor_.state = RecoverySupervisorState::kTracking;
   recovery_supervisor_.action = "initial_pose_reset";

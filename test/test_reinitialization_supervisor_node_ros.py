@@ -568,6 +568,76 @@ def _replay_c_s3(sup):
     return sup._pending_reply
 
 
+def _candidate(x, y, fitness):
+    score = 1.0 - fitness / 6.0 if fitness < 6.0 else 0.0
+    return {
+        "x": x,
+        "y": y,
+        "z": 1.0,
+        "yaw_deg": 0.0,
+        "score": score,
+        "registration_fitness": fitness,
+    }
+
+
+def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
+    clear = [_candidate(500.0, 0.0, 0.3), _candidate(0.0, 0.0, 5.0)]
+    aliased = [_candidate(500.0, 0.0, 1.8), _candidate(0.0, 0.0, 2.5)]
+    lost = [_candidate(500.0, 0.0, 9.0), _candidate(0.0, 0.0, 9.4)]
+    near = [_candidate(10.0, 0.0, 1.0), _candidate(40.0, 0.0, 4.0)]
+
+    def answer(sup, candidates, near_block):
+        reply = {
+            "scan_stamp_sec": 100.0,
+            "candidate_age_sec": 1.0,
+            "candidates": candidates,
+        }
+        if near_block is not None:
+            reply["near"] = near_block
+
+        class _Future:
+            def result(self):
+                return Trigger.Response(success=True, message=json.dumps(reply))
+
+        sup._on_query_response(_Future())
+        return max(sup._pending_reply), sup._candidates[0]["x"]
+
+    def block(candidates):
+        return {"x": 0.0, "y": 0.0, "radius_m": 100.0, "candidates": candidates}
+
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        # As before without a near answer, or when the map-wide one names a place.
+        assert answer(sup, aliased, None)[0] == 0.0
+        score, x = answer(sup, clear, block(near))
+        assert score > 0.9 and x == 500.0
+        for map_wide in (aliased, lost):
+            score, x = answer(sup, map_wide, block(near))
+            assert score > 0.8 and x == 10.0
+            assert len(sup._pending_reply) == 1
+            # Not good enough, not distinct, or no prior yet: still no answer.
+            weak = [_candidate(10.0, 0.0, 3.1)]
+            twice = [_candidate(10.0, 0.0, 1.0), _candidate(40.0, 0.0, 1.5)]
+            for useless in (
+                block(weak),
+                block(twice),
+                block([]),
+                {"error": "no_trusted_pose"},
+            ):
+                assert answer(sup, map_wide, useless)[0] == 0.0
+        # The check of a reset compares the localizer with the near answer, too.
+        sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_VERIFYING)
+        sup._pose_history.append((100.0, 11.0, 0.0))
+        answer(sup, aliased, block(near))
+        assert sup._pending_cross_check_mismatch == pytest.approx(1.0)
+        sup.near_answer_max_fitness = 0.0
+        assert answer(sup, aliased, block(near))[0] == 0.0
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
 def test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide():
     # The waiver reset the pose onto the last answer, 63 m from the ground truth
     # (fitness 4.05), 18 s after a 3.7 s odometry gap; motion compensation then

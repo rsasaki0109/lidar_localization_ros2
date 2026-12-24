@@ -6,6 +6,7 @@ each part reacts.
 usage: istanbul_dropout_replay.py --ws WS --fixture DIR --bag BAG --map PCD
                                   --start SEC --duration SEC --out DIR
                                   [--dropout AT:LEN ...] [--kidnap AT:DX:DY:DYAW]
+                                  [--obey-gate [--brake A] [--speed-up A]]
                                   [--recovery GRID_YAML] [--preset FILE]
                                   [--set KEY=VALUE ...] [--g2-set KEY=VALUE ...]
                                   [--supervisor-set KEY=VALUE ...] [--gate-set KEY:=VALUE ...]
@@ -29,6 +30,14 @@ then, moved by DX, DY metres in the map frame and turned by DYAW degrees. The re
 then gives when reinitialization was requested, each reset the supervisor published
 and how far it was from the GNSS pose, and when the pose came back within 2 m and
 stayed there for 10 s.
+
+A recorded vehicle drives on while the gate holds the commands. --obey-gate replays one
+that does as it is told: from the kidnap on it brakes (--brake M/S2) while the gate's
+output is zero, stands still, and speeds up again (--speed-up M/S2) when the gate opens.
+The relay does that by playing the recorded clouds and twist late: each output stamp maps
+to the place the vehicle has reached. It sees the nearest recorded cloud, moved by the way
+between; a standing vehicle repeats it with a zero twist. The report is then against the
+GNSS pose of that place. The repeated cloud carries no new noise and nothing moves in it.
 """
 
 from __future__ import annotations
@@ -50,6 +59,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import istanbul_replay as ir
 
 RELAYED = "/cloud_after_dropouts"
+RELAYED_TWIST = "/twist_of_obedient_vehicle"
 CMD_IN = "/dropout_probe/cmd_vel_in"
 CMD_OUT = "/dropout_probe/cmd_vel_out"
 # global_localization_recovery.launch.py's defaults for G2 and the supervisor.
@@ -87,11 +97,88 @@ def parse_dropouts(items):
     return sorted(dropouts)
 
 
-def probe(t_start, dropouts, out, kidnap=None):
+class ObedientDrive:
+    """Where on the recorded drive a vehicle is that brakes while it is told to stop.
+
+    Times are header stamps. drive_time(t) is the recorded time whose place the
+    vehicle has reached at t: t itself until it first brakes, later behind it.
+    """
+
+    def __init__(self, brake, speed_up):
+        self.brake, self.speed_up = brake, speed_up
+        self.limit = None  # the speed the vehicle may drive, None = as recorded
+        self.ratio = 1.0  # its speed as a share of the recorded one
+        self.times, self.places = [], []
+
+    def step(self, t, recorded_speed, stop):
+        """Advance to T, at RECORDED_SPEED where the vehicle is now; return the place."""
+        if not self.times:
+            self.times, self.places = [t], [t]
+            return t
+        dt = t - self.times[-1]
+        if dt <= 0.0:
+            return self.places[-1]
+        speed = abs(recorded_speed)
+        if stop:
+            now = speed * self.ratio if self.limit is None else self.limit
+            self.limit = max(0.0, min(now, speed) - self.brake * dt)
+        elif self.limit is not None:
+            self.limit += self.speed_up * dt
+            if self.limit >= speed:
+                self.limit = None
+        if self.limit is None:
+            self.ratio = 1.0
+        else:
+            self.ratio = min(1.0, self.limit / speed) if speed > 0.1 else 0.0
+        self.times.append(t)
+        self.places.append(self.places[-1] + self.ratio * dt)
+        return self.places[-1]
+
+    def drive_time(self, t):
+        if not self.times:
+            return t
+        # The latest step may be a little older than T.
+        ahead = max(0.0, t - self.times[-1]) * self.ratio
+        return float(np.interp(t, self.times, self.places)) + ahead
+
+
+def seen_from(points, twist, dt):
+    """POINTS (N x 3, vehicle frame) as seen DT s further along TWIST (vx, vy, wz)."""
+    vx, vy, wz = twist
+    # Halfway of the turn is the direction of the chord.
+    half = 0.5 * wz * dt
+    c, s = np.cos(half), np.sin(half)
+    x = points[:, 0] - (c * vx - s * vy) * dt
+    y = points[:, 1] - (s * vx + c * vy) * dt
+    c, s = np.cos(wz * dt), np.sin(wz * dt)
+    return np.stack([c * x + s * y, -s * x + c * y, points[:, 2]], axis=1)
+
+
+def driven_reference(ref, scans):
+    """REF with the time axis of a vehicle that obeyed the gate.
+
+    SCANS are the (stamp, recorded stamp) pairs of the relayed clouds.
+    """
+    scans = np.asarray(sorted(scans))
+    out = np.empty((len(scans), ref.shape[1]))
+    out[:, 0] = scans[:, 0]
+    for i in (1, 2, 3):
+        out[:, i] = np.interp(scans[:, 1], ref[:, 0], ref[:, i])
+    nearest = np.clip(np.searchsorted(ref[:, 0], scans[:, 1]), 0, len(ref) - 1)
+    out[:, 4:] = ref[nearest, 4:]
+    # A scan can be stamped a little before the one relayed ahead of it.
+    return out[np.concatenate(([True], np.diff(out[:, 0]) > 0.0))]
+
+
+def probe(t_start, dropouts, out, kidnap=None, obey=None):
     """Relay the clouds minus the dropouts, drive the gate, log what happens."""
     import rclpy
     from diagnostic_msgs.msg import DiagnosticArray
-    from geometry_msgs.msg import PoseWithCovarianceStamped, Twist
+    from geometry_msgs.msg import (
+        PoseWithCovarianceStamped,
+        Twist,
+        TwistWithCovarianceStamped,
+    )
     from rclpy.node import Node
     from rclpy.qos import qos_profile_sensor_data
     from sensor_msgs.msg import PointCloud2
@@ -108,9 +195,75 @@ def probe(t_start, dropouts, out, kidnap=None):
     relay = node.create_publisher(PointCloud2, RELAYED, 10)
     initialpose = node.create_publisher(PoseWithCovarianceStamped, "/initialpose", 10)
     kidnapped = []
+    drive = ObedientDrive(*obey) if obey else None
+    relay_twist = node.create_publisher(TwistWithCovarianceStamped, RELAYED_TWIST, 50)
+    clouds, twists = [], []  # recorded and not passed yet, oldest first
+    gate = {"stopped": False, "standing": False}
 
-    def on_cloud(msg):
-        rel = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9 - t_start
+    def sec(stamp):
+        return stamp.sec + stamp.nanosec * 1e-9
+
+    def on_twist(msg):
+        t = sec(msg.header.stamp)
+        twists.append((t, msg))
+        while len(twists) > 1 and twists[1][0] <= drive.places[-1]:
+            twists.pop(0)
+        recorded = twists[0][1].twist.twist
+        drive.step(t, recorded.linear.x, bool(kidnapped) and gate["stopped"])
+        moved = TwistWithCovarianceStamped()
+        moved.header.frame_id = msg.header.frame_id
+        moved.header.stamp = msg.header.stamp
+        moved.twist.covariance = twists[0][1].twist.covariance
+        for part in ("linear", "angular"):
+            for axis in ("x", "y", "z"):
+                value = getattr(getattr(recorded, part), axis) * drive.ratio
+                setattr(getattr(moved.twist.twist, part), axis, value)
+        relay_twist.publish(moved)
+        standing = drive.ratio == 0.0
+        if standing != gate["standing"]:
+            gate["standing"] = standing
+            event("standing" if standing else "moving", rel=round(t - t_start, 3))
+
+    def on_cloud_obeying(msg):
+        t = sec(msg.header.stamp)
+        place = drive.drive_time(t)
+        clouds.append((t, msg))
+        if t - place < 1.0e-3:  # it has never braked
+            del clouds[:-1]
+            on_cloud(msg, t)
+            return
+        # The sensor keeps its rate. The vehicle is between two recorded clouds: the
+        # nearer one, moved by the way between. Unmoved, a crawling vehicle would see
+        # the scene jump by a whole recorded step (2 m at 20 m/s) at a speed of 0.
+        while len(clouds) > 1 and abs(clouds[1][0] - place) <= abs(
+            clouds[0][0] - place
+        ):
+            clouds.pop(0)
+        at, cloud = clouds[0]
+        recorded = twists[0][1].twist.twist
+        twist = (recorded.linear.x, recorded.linear.y, recorded.angular.z)
+        offsets = {field.name: field.offset for field in cloud.fields}
+        data = np.frombuffer(cloud.data, np.uint8).reshape(-1, cloud.point_step).copy()
+        columns = [slice(offsets[axis], offsets[axis] + 4) for axis in "xyz"]
+        points = np.concatenate([data[:, c] for c in columns], axis=1)
+        points = seen_from(points.copy().view(np.float32), twist, place - at)
+        for column, values in zip(columns, points.T):
+            data[:, column] = values.astype(np.float32).view(np.uint8).reshape(-1, 4)
+        moved = PointCloud2(
+            header=msg.header,
+            height=cloud.height,
+            width=cloud.width,
+            fields=cloud.fields,
+            is_bigendian=cloud.is_bigendian,
+            point_step=cloud.point_step,
+            row_step=cloud.row_step,
+            is_dense=cloud.is_dense,
+        )
+        moved.data = data.tobytes()
+        on_cloud(moved, place)
+
+    def on_cloud(msg, place=None):
+        rel = sec(msg.header.stamp) - t_start
         dropped = any(at <= rel < at + length for at, length in dropouts)
         if kidnap is not None and not kidnapped and rel >= kidnap[0]:
             _, x, y, z, yaw = kidnap
@@ -126,7 +279,8 @@ def probe(t_start, dropouts, out, kidnap=None):
             event("kidnap", rel=round(rel, 3))
         if not dropped:
             relay.publish(msg)
-        event("scan", rel=round(rel, 3), dropped=dropped)
+        extra = {} if place is None else {"recorded_rel": round(place - t_start, 3)}
+        event("scan", rel=round(rel, 3), dropped=dropped, **extra)
 
     def on_initialpose(msg):
         stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
@@ -151,7 +305,16 @@ def probe(t_start, dropouts, out, kidnap=None):
                 event("health", task=status.name.split(": ", 1)[1], level=level)
 
     # The bag offers its recorded best-effort QoS.
-    node.create_subscription(PointCloud2, ir.CLOUD, on_cloud, qos_profile_sensor_data)
+    node.create_subscription(
+        PointCloud2,
+        ir.CLOUD,
+        on_cloud_obeying if drive else on_cloud,
+        qos_profile_sensor_data,
+    )
+    if drive:
+        node.create_subscription(
+            TwistWithCovarianceStamped, ir.TWIST, on_twist, qos_profile_sensor_data
+        )
     node.create_subscription(DiagnosticArray, "/diagnostics", on_diag, 50)
     node.create_subscription(
         PoseWithCovarianceStamped, "/initialpose", on_initialpose, 10
@@ -162,9 +325,12 @@ def probe(t_start, dropouts, out, kidnap=None):
         lambda m: event("request", value=bool(m.data)),
         10,
     )
-    node.create_subscription(
-        Twist, CMD_OUT, lambda m: event("cmd", vx=round(m.linear.x, 3)), 50
-    )
+
+    def on_command(msg):
+        gate["stopped"] = msg.linear.x == 0.0
+        event("cmd", vx=round(msg.linear.x, 3))
+
+    node.create_subscription(Twist, CMD_OUT, on_command, 50)
     cmd = node.create_publisher(Twist, CMD_IN, 10)
     command = Twist()
     command.linear.x = 0.5
@@ -232,7 +398,7 @@ def run(args):
     node = start(
         args.ws,
         f"{lib}/lidar_localization_node --ros-args --params-file {out}/params.yaml "
-        f"-r cloud:={RELAYED} -r twist:={ir.TWIST}",
+        f"-r cloud:={RELAYED} -r twist:={RELAYED_TWIST if args.obey_gate else ir.TWIST}",
         env,
         out / "node.log",
     )
@@ -335,7 +501,12 @@ def run(args):
                 f"{ir.PYTHON} {Path(__file__).resolve()} --probe {t_start!r} "
                 f"--out {out} "
                 + " ".join(f"--dropout {a}:{b}" for a, b in dropouts)
-                + (f" --kidnap-pose {kidnap_pose}" if kidnap_pose else ""),
+                + (f" --kidnap-pose {kidnap_pose}" if kidnap_pose else "")
+                + (
+                    f" --obey-gate --brake {args.brake} --speed-up {args.speed_up}"
+                    if args.obey_gate
+                    else ""
+                ),
                 env,
                 out / "probe.log",
             )
@@ -359,6 +530,13 @@ def run(args):
     finally:
         stop(*reversed(procs))
 
+    if args.obey_gate:
+        scans = [
+            (t_start + e["rel"], t_start + e["recorded_rel"])
+            for e in map(json.loads, (out / "probe.jsonl").read_text().splitlines())
+            if e["kind"] == "scan"
+        ]
+        ref = driven_reference(ref, scans)
     report = analyze(out, dropouts, ref, t_start, args.duration)
     if kidnap:
         report["kidnap"] = analyze_kidnap(out, kidnap, ref, t_start, args.duration)
@@ -509,7 +687,13 @@ def analyze_kidnap(out, kidnap, ref, t_start, duration, near_m=2.0, hold_sec=10.
         ),
         None,
     )
+    standing = next((e for e in after if e["kind"] == "standing"), None)
     return {
+        **(
+            {"standing_after_kidnap_sec": round(standing["wall"] - mark["wall"], 1)}
+            if standing
+            else {}
+        ),
         "gate_zero_after_kidnap_sec": (
             round(stop["wall"] - mark["wall"], 1) if stop else None
         ),
@@ -558,6 +742,13 @@ if __name__ == "__main__":
     )
     parser.add_argument("--kidnap-pose", help=argparse.SUPPRESS)
     parser.add_argument(
+        "--obey-gate",
+        action="store_true",
+        help="after the kidnap the vehicle stops while the gate holds the commands",
+    )
+    parser.add_argument("--brake", type=float, default=3.0, help="m/s^2")
+    parser.add_argument("--speed-up", type=float, default=1.5, help="m/s^2")
+    parser.add_argument(
         "--recovery", metavar="GRID_YAML", help="also run G2 and the supervisor"
     )
     parser.add_argument("--preset", default="istanbul_gtsam_smoother.yaml")
@@ -591,7 +782,13 @@ if __name__ == "__main__":
             if args.kidnap_pose
             else None
         )
-        probe(args.probe, parse_dropouts(args.dropout), Path(args.out), kidnap_pose)
+        probe(
+            args.probe,
+            parse_dropouts(args.dropout),
+            Path(args.out),
+            kidnap_pose,
+            (args.brake, args.speed_up) if args.obey_gate else None,
+        )
     else:
         for name in ("ws", "fixture", "bag", "map"):
             if not getattr(args, name):

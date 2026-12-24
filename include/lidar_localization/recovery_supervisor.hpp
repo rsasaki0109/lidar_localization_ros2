@@ -33,6 +33,15 @@ struct ReinitializationTriggerParams
   double seed_translation_scale_m{100.0};
   double reject_streak_scale{200.0};
   double fitness_explosion_threshold{1000.0};
+  // 0 = off. See updateLowInlierStreak.
+  double min_inlier_ratio{0.0};
+};
+
+// Scans since the last one that both registered and lay on the map.
+struct LowInlierStreak
+{
+  std::size_t count{0};
+  double since_stamp_sec{0.0};
 };
 
 struct ReinitializationTriggerInput
@@ -189,6 +198,51 @@ inline ReinitializationRequestDecision computeReinitializationRequest(
   } else {
     decision.reason = "reinit_score_exceeded";
   }
+  return decision;
+}
+
+// An accepted scan with less than min_inlier_ratio of its points on the map can be a wrong
+// pose that registers under score_threshold, which a standing robot holds for good: every
+// scan is accepted, so computeReinitializationRequest never asks. Such scans, and the
+// rejected ones between them, count here until one is accepted with enough points on the
+// map. A scan without a ratio (never registered, e.g. empty) says nothing either way.
+inline LowInlierStreak updateLowInlierStreak(
+  const ReinitializationTriggerParams & params,
+  LowInlierStreak streak,
+  bool accepted,
+  double inlier_ratio,
+  double stamp_sec)
+{
+  if (params.min_inlier_ratio <= 0.0 || (accepted && inlier_ratio >= params.min_inlier_ratio)) {
+    return {};
+  }
+  if (!std::isfinite(inlier_ratio)) {
+    return streak;
+  }
+  if (streak.count == 0) {
+    streak.since_stamp_sec = stamp_sec;
+  }
+  streak.count++;
+  return streak;
+}
+
+// The same bar as for scans that keep failing: gap_scale_sec and reject_streak_scale both.
+inline ReinitializationRequestDecision requestOnLowInlierStreak(
+  const ReinitializationTriggerParams & params,
+  const LowInlierStreak & streak,
+  double stamp_sec,
+  ReinitializationRequestDecision decision)
+{
+  if (
+    decision.requested || params.min_inlier_ratio <= 0.0 || streak.count == 0 ||
+    static_cast<double>(streak.count) < params.reject_streak_scale ||
+    stamp_sec - streak.since_stamp_sec < params.gap_scale_sec)
+  {
+    return decision;
+  }
+  decision.requested = true;
+  decision.score = std::max(1.0, params.threshold);
+  decision.reason = "low_inlier_ratio_reinit_requested";
   return decision;
 }
 
