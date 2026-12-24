@@ -71,8 +71,10 @@ bool PCLLocalization::applyGtsamPoseBackend(const PoseBackendApplyContext & cont
 void PCLLocalization::updateBackendRollPitch(
   const lidar_localization::RegistrationObservation & observation)
 {
-  last_ndt_roll_ = static_cast<float>(observation.roll);
-  last_ndt_pitch_ = static_cast<float>(observation.pitch);
+  last_ndt_roll_ = static_cast<float>(
+    gtsam_smoother_.blendAttitude(last_ndt_roll_, observation.roll));
+  last_ndt_pitch_ = static_cast<float>(
+    gtsam_smoother_.blendAttitude(last_ndt_pitch_, observation.pitch));
 }
 
 PCLLocalization::PlanarSmootherBackendUpdate

@@ -212,6 +212,32 @@ void test_an_odd_measurement_hardly_moves_an_uncertain_start_later()
   assert(std::abs(smoother.px() - 120.0) < 0.3);
 }
 
+// With gains below 1 one odd z, roll or pitch moves the track by its share only, and the
+// slope of the twist motion carries z between the measurements.
+void test_gains_hold_z_and_attitude_against_an_odd_measurement()
+{
+  TwistGtsamSmoother::Params params;
+  params.z_gain = 0.2;
+  params.roll_pitch_gain = 0.2;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(0.0, 0.0, 5.0, 0.0, 0.0);
+  const double pitch = deg(-5.0);  // nose up: climbing
+  const double climb = 2.0 * std::tan(-pitch);
+  // The first measurement is taken as it is, whatever the start said.
+  assert(near(smoother.blendAttitude(deg(4.0), deg(1.0)), deg(1.0), 1e-9));
+  for (int scan = 1; scan <= 30; ++scan) {
+    drive(smoother, 20.0 / std::cos(pitch), 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
+    assert(smoother.update(2.0 * scan, 0.0, climb * scan, 0.0, 0.2, 0.1 * scan + 0.005));
+    if (scan == 1) {assert(near(smoother.pz(), climb, 1e-6));}
+  }
+  assert(near(smoother.pz(), climb * 30, 1e-3));
+  drive(smoother, 20.0 / std::cos(pitch), 0.0, 3.0, 3.1, 0.0, pitch);
+  assert(smoother.update(62.0, 0.0, climb * 31 - 1.0, 0.0, 0.2, 3.105));
+  assert(near(smoother.pz(), climb * 31 - 0.2, 1e-3));
+  assert(near(smoother.blendAttitude(deg(1.0), deg(6.0)), deg(2.0), 1e-9));
+}
+
 }  // namespace
 
 int main()
@@ -226,5 +252,6 @@ int main()
   test_roll_and_pitch_scale_the_heading_rate();
   test_a_wrong_start_is_corrected_only_with_a_start_sigma();
   test_an_odd_measurement_hardly_moves_an_uncertain_start_later();
+  test_gains_hold_z_and_attitude_against_an_odd_measurement();
   return 0;
 }

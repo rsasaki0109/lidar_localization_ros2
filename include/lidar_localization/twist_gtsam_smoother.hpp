@@ -15,8 +15,9 @@
  * Sliding-window smoother fusing twist odometry with NDT measurements.
  *
  * Uses Pose2 (x, y, yaw) for the planar component.
- * Z, roll, pitch are taken directly from the latest NDT result; between
- * updates the predicted z follows the slope of the twist motion.
+ * Z, roll, pitch are taken from the latest NDT result, blended with the prediction when
+ * z_gain or roll_pitch_gain is below 1; between updates the predicted z follows the slope
+ * of the twist motion.
  *
  * Factors:
  *   - Between: twist odometry between scan timestamps (each twist message counts
@@ -50,6 +51,12 @@ public:
     double initial_sigma_xy = 0.0;
     double initial_sigma_yaw = 0.0;
 
+    // Share of the difference between the measured and the predicted z, and between the
+    // measured and the previous roll and pitch, that one update takes. 1: the NDT value as
+    // it is. The first updates after initialize() take more (1, 1/2, 1/3, ...).
+    double z_gain = 1.0;
+    double roll_pitch_gain = 1.0;
+
     int window_size = 50;
   };
 
@@ -66,6 +73,7 @@ public:
     folded_ = Motion{};
     pending_steps_.clear();
     latest_z_ = 0.0;
+    updates_ = 0;
   }
 
   bool isInitialized() const { return initialized_; }
@@ -174,9 +182,24 @@ public:
     // Optimize the window
     optimize();
 
-    latest_z_ = pz;
+    if (params_.z_gain >= 1.0) {
+      latest_z_ = pz;
+    } else {
+      const double predicted_z = latest_z_ + odom.dz;
+      latest_z_ = predicted_z +
+        (accept_ndt ? updateGain(params_.z_gain) * (pz - predicted_z) : 0.0);
+    }
+    if (accept_ndt) {++updates_;}
 
     return accept_ndt;
+  }
+
+  // Roll or pitch (rad) for the coming update() from the PREVIOUS and the MEASURED one.
+  double blendAttitude(double previous, double measured) const
+  {
+    if (params_.roll_pitch_gain >= 1.0) {return measured;}
+    return previous +
+           updateGain(params_.roll_pitch_gain) * normalizeAngle(measured - previous);
   }
 
   double px() const
@@ -248,6 +271,12 @@ private:
   };
 
   static constexpr std::size_t kMaxPendingSteps = 4000;
+
+  // The start pose may be off, so the first updates average the measurements.
+  double updateGain(double gain) const
+  {
+    return std::max(gain, 1.0 / (static_cast<double>(updates_) + 1.0));
+  }
 
   Motion motionThrough(double stamp_sec) const
   {
@@ -492,6 +521,7 @@ private:
   std::deque<TwistStep> pending_steps_;
 
   double latest_z_{0.0};
+  std::size_t updates_{0};  // accepted since initialize()
 };
 
 #endif  // TWIST_GTSAM_SMOOTHER_HPP_

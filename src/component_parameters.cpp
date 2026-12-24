@@ -323,6 +323,8 @@ void PCLLocalization::initializeParameters()
     get_parameter("gtsam_huber_k", gtsam_params.huber_k);
     get_parameter("gtsam_initial_sigma_xy", gtsam_params.initial_sigma_xy);
     get_parameter("gtsam_initial_sigma_yaw", gtsam_params.initial_sigma_yaw);
+    get_parameter("gtsam_z_gain", gtsam_params.z_gain);
+    get_parameter("gtsam_roll_pitch_gain", gtsam_params.roll_pitch_gain);
     gtsam_smoother_.setParams(gtsam_params);
     gtsam_smoother_.reset();
   }
