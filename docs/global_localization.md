@@ -143,6 +143,25 @@ the query that placed the robot from 21.0 s to 8.8 s. The reset was published 30
 after the kidnap instead of 43.4 s, and tracking was back within 2 m 33.1 s after the
 kidnap instead of 48.7 s, at 0.55 m RMSE afterwards (0.61 m before). It was one run each.
 
+**`near_search_radius_m`** (default 0 = off; launch argument `g2_near_search_radius_m`,
+2D grid only) adds a second search around the localizer's last trusted pose when the
+map-wide answer names no place. A pose is trusted after 10 accepted scans in a row with at
+least `near_search_min_inlier_ratio` (0.5) of their points on the map
+(`g2_near_search_min_inlier_ratio`). The search covers the square of this half-width, so it must
+hold the way the robot can go between losing its place and standing still, plus what the
+scan sees around it. The small area affords a finer search
+(`near_search_angular_resolution_deg` 3, `near_search_max_scan_points` 1024). The answer is
+in the reply as `near`, with the pose it was searched around, or `error`
+(`no_trusted_pose`, `off_the_grid`); `candidates` and `~/candidates` stay map-wide. The
+supervisor uses it as `near_answer_max_fitness` says ([below](#safety-guards)).
+
+On 63 scans of the Istanbul window (every 2 s, 150 m, prior 40-100 m of travel behind; not
+the scans the 3 deg and 1024 points were chosen on), the supervisor's rule accepted 63
+answers around the prior, all within 5 m of the true place (at most 3.1 m off). Around a
+place more than 200 m away it accepted none of 63: the best registration fitness there was
+4.8, the limit is 3.0. The nearby answers are not compared with the rest of the map, so a
+robot carried to a place that looks the same as one near its last pose would be misplaced.
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0
@@ -491,6 +510,7 @@ candidate is allowed to be published repeatedly (the Phase 3 lesson). They are:
 | `max_attempts` | Hard ceiling on attempts for one continuous problem; it only resets on confirmed recovery or when the request clears — never as a side effect of attempting — then the supervisor **gives up** and surfaces an error for an operator rather than looping. A request that clears during the last attempt (its query or the cooldown after it) ends the episode instead: back to idle (`request_cleared`), no give-up, and a reply that arrives after the request cleared is not published. |
 | `query_timeout_sec` | A query that returns nothing within this long is abandoned (counts against `max_attempts`). |
 | `confirm_cross_check` / `cross_check_mismatch_m` | Fitness alone confirms along-corridor aliases on self-similar maps, so after a settle-confirm (and after a localizer *self-cleared* recovery inside an episode whose reset never confirmed) the supervisor issues one more G2 query and compares the fix against the localizer pose at the fix scan stamp. Mismatch above the threshold (default `5.0` m) — or a trustworthy fix with **no** pose near its stamp — resumes the episode (`alias_confirmed` overrides the request flag) and immediately reseeds from the verify fix (`cross_check_reseed`, the freshest fix with fresh fix-to-fix velocity). A weak fix (below `min_candidate_score`) does not confirm either, and neither a weak fix nor one that fails the distinctiveness gate (`max_registration_fitness_ratio`) reseeds or is walked: the episode cools down and queries again. Launch args `supervisor_confirm_cross_check` (default `true`), `supervisor_cross_check_mismatch_m`. |
+| `near_answer_max_fitness` | Only with G2's `near_search_radius_m`. When the map-wide answer names no place (withheld as aliased, or below `min_candidate_score`), the top answer around the last trusted pose is used instead if its registration fitness is at most this and it passes the same distinctiveness gate (`max_registration_fitness_ratio`) there; the cross-check then compares with it too. A map-wide answer that names a place always wins. Launch arg `supervisor_near_answer_max_fitness` (default `3.0`; `0` = never). |
 | `cross_check_ambiguous_retries` | Default `0` (off). How many times a cross-check whose answer names no place (withheld as aliased, or below `min_candidate_score`) is repeated against the same reset (`cross_check_retry_query`) before the episode cools down and searches again. Only while tracking is stable, no new reinitialization is requested and the inputs are healthy; an answer that names another place is still a mismatch at once. The reset stays unverified meanwhile, so `hold_until_reset_verified` keeps the robot stopped; **without that gate argument the robot drives on while the checks repeat**. Launch arg `supervisor_cross_check_ambiguous_retries`; measured in [runtime.md](runtime.md#recovering-sooner). |
 | `odometry_dropout_max_speed_mps` | After an odom TF gap over `odometry_max_gap_sec` (2 s) in the last `odometry_confirmation_window_sec`, one answer may reset without a second one only if the gaps can explain its distance: from the bridged pose before the first gap, at most this speed (default 5 m/s) over each gap plus the bridged motion since, plus 2 m. A farther answer waits for a second one that agrees after odometry. 0 = no bound (the waiver before 2026-11-30). With the odom bridge pose at the answer's scan, seed motion compensation is skipped: the localizer anchors the reset at that stamp and the odometry carries it. |
 | `seed_motion_wall_fallback` | Wall-clock seed motion compensation (pose-delta / trusted-velocity paths) produced wrong seeds three distinct ways (kidnapped-history velocity, corner extrapolation, drift-onset velocity) and is **off by default**; only the sim-clock fix-to-fix path (two consecutive G2 fixes on bag-stamped scan times) compensates. Launch arg `supervisor_seed_motion_wall_fallback` (default `false`). |
