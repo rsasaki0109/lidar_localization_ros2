@@ -55,7 +55,8 @@ public:
     // measured and the previous roll and pitch, that one update takes in steady tracking.
     // 1: the NDT value as it is. Below 1 it is a scalar Kalman filter: the first updates
     // after initialize() take more, and a scan with a fitness above fitness_nominal less
-    // (its variance grows with (fitness / fitness_nominal) ^ fitness_scale_factor).
+    // (its variance grows with (fitness / fitness_nominal) ^
+    // (fitness_scale_factor / 2)).
     double z_gain = 1.0;
     double roll_pitch_gain = 1.0;
 
@@ -325,10 +326,13 @@ private:
     }
   };
 
+  // Milder than for x and y: nothing but the scans measures z, roll and pitch, and a filter
+  // that waits for a good fit over a crest or a dip never gets one again.
   double measurementVariance(double fitness_score) const
   {
     return std::pow(
-      std::max(fitness_score / params_.fitness_nominal, 1.0), params_.fitness_scale_factor);
+      std::max(fitness_score / params_.fitness_nominal, 1.0),
+      0.5 * params_.fitness_scale_factor);
   }
 
   Motion motionThrough(double stamp_sec) const

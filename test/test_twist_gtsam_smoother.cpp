@@ -249,8 +249,8 @@ void test_gains_hold_z_and_attitude_against_an_odd_measurement()
   }
   assert(near(moved_z[0], 0.2, 5e-3));
   assert(near(moved_roll[0], deg(1.0), deg(0.03)));
-  assert(moved_z[1] > 0.0 && moved_z[1] < 0.01);
-  assert(moved_roll[1] > 0.0 && moved_roll[1] < deg(0.05));
+  assert(moved_z[1] > 0.0 && moved_z[1] < 0.25 * moved_z[0]);
+  assert(moved_roll[1] > 0.0 && moved_roll[1] < 0.25 * moved_roll[0]);
 }
 
 // A body that points 1 deg below its way must not sink while no scan can be trusted.
