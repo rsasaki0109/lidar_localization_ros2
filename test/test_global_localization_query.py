@@ -423,6 +423,8 @@ def test_score_with_registration_keeps_raw_pose_by_default():
         assert ranked[0].x_m == -13.5
         assert ranked[0].y_m == 29.7
         assert ranked[0].yaw_rad == math.radians(10.0)
+        # Reported beside it: where the registration converged.
+        assert ranked[0].refined_pose == (-10.5, 27.1, 1.2, 0.0, 0.0, math.radians(12))
         assert ranked[0].registration_fitness == 0.042
         assert not ranked[0].registration_refined
         # The 2D cell has no height; report the one registration converged to.
@@ -729,6 +731,21 @@ def test_level_attitude_levels_an_upside_down_or_tilted_scan():
     assert np.allclose(_zyx(30.0, 0.0, 0.0) @ level, tilted)
 
 
+def test_base_pose_of_levelled_undoes_the_levelling():
+    # The base stands at this attitude; its scan is levelled imperfectly, and the
+    # registration finds the rest.
+    truth = glq.rotation_from_rpy(-0.05, 0.02, 2.0)
+    level_roll, level_pitch = 0.1, -0.03
+    levelled = truth @ glq.rotation_from_rpy(level_roll, level_pitch, 0.0).T
+    roll, pitch, _ = glq.level_attitude(levelled)
+    yaw = math.atan2(levelled[1, 0], levelled[0, 0])
+    pose = glq.base_pose_of_levelled(
+        (1.0, 2.0, 3.0, roll, pitch, yaw), level_roll, level_pitch
+    )
+    assert np.allclose(pose, (1.0, 2.0, 3.0, -0.05, 0.02, 2.0))
+    assert np.allclose(glq.rotation_from_rpy(*pose[3:]), truth)
+
+
 def test_quaternion_matrix_matches_the_zyx_rotation():
     # Roll 180 deg about x then yaw 90 deg: q = qz(90) * qx(180).
     s = math.sqrt(0.5)
@@ -875,6 +892,34 @@ def test_registration_scorer_shares_map_crops_without_changing_scores():
         assert together[1].target_point_count == together[0].target_point_count
         assert alone[1].target_point_count != alone[0].target_point_count
         assert together[2].target_point_count == alone[2].target_point_count
+
+
+def test_registration_scorer_reports_the_attitude_it_converged_to():
+    try:
+        glq._append_module_dirs("g2_ndt_score")
+        import g2_ndt_score
+    except ImportError:
+        print("skipping: g2_ndt_score is not built")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        map_path = Path(tmp) / "walls.pcd"
+        _write_wall_map_pcd(map_path)
+        scorer = g2_ndt_score.MapNdtScorer(
+            str(map_path),
+            target_voxel_leaf_size=0.2,
+            local_map_radius=60.0,
+            scan_voxel_leaf_size=0.3,
+            transform_epsilon=1.0e-4,
+            max_iterations=200,
+        )
+        offsets = np.loadtxt(map_path, skiprows=10) - np.array([40.0, 0.0, 0.0])
+        near = offsets[np.hypot(offsets[:, 0], offsets[:, 1]) < 25.0]
+        truth = (math.radians(-3.0), math.radians(1.0), math.radians(2.0))
+        scan = near @ glq.rotation_from_rpy(*truth)
+        result = scorer.score_candidate(scan, 40.0, 0.0, 0.0, 0.0)
+        assert result.converged
+        found = (result.refined_roll, result.refined_pitch, result.refined_yaw)
+        assert np.allclose(found, truth, atol=math.radians(0.5)), np.degrees(found)
 
 
 def test_registration_scorer_prepares_the_whole_map_once():

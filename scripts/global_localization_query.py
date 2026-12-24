@@ -401,6 +401,9 @@ class GlobalLocalizationCandidate:
     registration_converged: bool | None = None
     # Whether the pose is the NDT-refined one rather than the BBS cell's.
     registration_refined: bool = False
+    # Where NDT converged from this candidate: x, y, z, roll, pitch, yaw (ZYX, of the
+    # levelled scan). The fitness is this pose's; None if it did not converge.
+    refined_pose: tuple[float, float, float, float, float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -461,6 +464,44 @@ class TrustedPose:
         self._recent.append((stamp_sec, x, y))
 
 
+def _refined_pose(result):
+    pose = (
+        float(result.refined_x),
+        float(result.refined_y),
+        float(result.refined_z),
+        # Absent from modules built before these were reported.
+        float(getattr(result, "refined_roll", 0.0)),
+        float(getattr(result, "refined_pitch", 0.0)),
+        float(result.refined_yaw),
+    )
+    return pose if all(map(math.isfinite, pose)) else None
+
+
+def rotation_from_rpy(roll: float, pitch: float, yaw: float) -> np.ndarray:
+    """Rz(yaw) @ Ry(pitch) @ Rx(roll)."""
+    cr, sr = math.cos(roll), math.sin(roll)
+    cp, sp = math.cos(pitch), math.sin(pitch)
+    cy, sy = math.cos(yaw), math.sin(yaw)
+    return np.array(
+        [
+            [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+            [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+            [-sp, cp * sr, cp * cr],
+        ]
+    )
+
+
+def base_pose_of_levelled(pose, level_roll: float, level_pitch: float):
+    """The base frame's x, y, z, roll, pitch, yaw, from the pose of its scan levelled
+    with LEVEL_ROLL and LEVEL_PITCH."""
+    x, y, z, roll, pitch, yaw = pose
+    rotation = rotation_from_rpy(roll, pitch, yaw) @ rotation_from_rpy(
+        level_roll, level_pitch, 0.0
+    )
+    roll, pitch, _ = level_attitude(rotation)
+    return x, y, z, roll, pitch, math.atan2(rotation[1, 0], rotation[0, 0])
+
+
 def _candidate_from_ranked(
     ranked: g2_rank.RankedG2Candidate,
 ) -> GlobalLocalizationCandidate:
@@ -476,6 +517,7 @@ def _candidate_from_ranked(
         registration_fitness=ranked.registration_fitness,
         registration_converged=ranked.registration_converged,
         registration_refined=ranked.registration_refined,
+        refined_pose=ranked.refined_pose,
     )
 
 
@@ -782,6 +824,9 @@ class GlobalLocalizationEngine:
                     point_count=candidate.point_count,
                     registration_converged=bool(result.converged),
                     registration_refined=refined,
+                    refined_pose=_refined_pose(result)
+                    if math.isfinite(fitness)
+                    else None,
                 )
             )
         reranked = g2_rank.apply_registration_ranking(

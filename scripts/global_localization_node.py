@@ -46,6 +46,7 @@ from global_localization_query import (
     GlobalLocalizationEngine,
     SearchRunner,
     TrustedPose,
+    base_pose_of_levelled,
     bbs3d_scorer_error,
     level_attitude,
     quaternion_matrix,
@@ -495,6 +496,16 @@ class GlobalLocalizationNode(Node):
                 entry["registration_converged"] = candidate.registration_converged
             if candidate.registration_refined:
                 entry["registration_refined"] = True
+            if candidate.refined_pose is not None:
+                *xyz, r, p, yaw = base_pose_of_levelled(
+                    candidate.refined_pose, roll, pitch
+                )
+                entry["refined"] = {
+                    **{key: round(value, 3) for key, value in zip("xyz", xyz)},
+                    "roll_deg": round(math.degrees(r), 2),
+                    "pitch_deg": round(math.degrees(p), 2),
+                    "yaw_deg": round(math.degrees(yaw), 2),
+                }
             ranked.append(entry)
         return ranked
 
