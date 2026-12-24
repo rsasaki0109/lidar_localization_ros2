@@ -627,6 +627,20 @@ def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
                 {"error": "no_trusted_pose"},
             ):
                 assert answer(sup, map_wide, useless)[0] == 0.0
+        # An answer around a withheld map-wide one repeats it: not a second opinion.
+        around_wide = {**block(near), "around": "map_wide_answer"}
+        assert answer(sup, aliased, around_wide)[0] == 0.0
+        # At the place the map-wide answer names, the better fit goes first.
+        rough = [_candidate(500.0, 0.0, 1.5), _candidate(0.0, 0.0, 5.0)]
+        finer = {**block([_candidate(501.0, 1.0, 0.2)]), "around": "map_wide_answer"}
+        score, x = answer(sup, rough, finer)
+        assert score > 0.9 and x == 501.0
+        assert [c["x"] for c in sup._candidates] == [501.0, 500.0, 0.0]
+        for useless in (
+            [_candidate(501.0, 1.0, 1.6)],  # no better
+            [_candidate(510.0, 0.0, 0.2)],  # another place
+        ):
+            assert answer(sup, rough, block(useless))[1] == 500.0
         # The check of a reset compares the localizer with the near answer, too.
         sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_VERIFYING)
         sup._pose_history.append((100.0, 11.0, 0.0))
