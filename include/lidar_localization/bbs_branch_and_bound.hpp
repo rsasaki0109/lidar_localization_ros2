@@ -18,6 +18,9 @@
 // a FIFO queue per hit count replaces the binary heap (14 million entries), and
 // with num_threads > 1 the hits of the top-level blocks and of each batch of
 // popped nodes are gathered in parallel and applied in pop order.
+// Most of the time is the gathering: the four children of a node are counted in one
+// pass over the scan (SearchPyramid), and a level-0 node, queued by its exact hits,
+// is not counted again.
 //
 // This header is pure C++/STL (no ROS, no PCL, no FFT), so it compiles and is
 // bit-exactly verifiable against the Python fixtures standalone:
@@ -142,6 +145,48 @@ inline std::vector<Grid> build_upper_bound_pyramid(const std::vector<Grid> & pyr
   return levels;
 }
 
+// The part of a search that depends only on the map; a caller that searches one map
+// repeatedly keeps it. blocks[level] holds the upper-bound level in 2x2 blocks:
+// at(y + 1, x + 1) has a bit for each occupied cell of (y, x), (y, x + 1),
+// (y + 1, x), (y + 1, x + 1), lowest bit first, for y and x from -1. The four
+// children of a node are such a block, so one pass over the scan counts all four.
+struct SearchPyramid
+{
+  int height = 0;
+  int width = 0;
+  std::vector<Grid> blocks;
+};
+
+inline Grid pack_blocks_2x2(const Grid & grid)
+{
+  Grid out(grid.height + 1, grid.width + 1);
+  for (int y = 0; y < grid.height; ++y) {
+    for (int x = 0; x < grid.width; ++x) {
+      if (!grid.at(y, x)) continue;
+      const size_t below = static_cast<size_t>(y + 1) * out.width + x + 1;
+      const size_t above = below - out.width;
+      out.data[below] |= 1;
+      out.data[below - 1] |= 2;
+      out.data[above] |= 4;
+      out.data[above - 1] |= 8;
+    }
+  }
+  return out;
+}
+
+inline SearchPyramid build_search_pyramid(const Grid & occupancy, int pyramid_depth)
+{
+  SearchPyramid out;
+  out.height = occupancy.height;
+  out.width = occupancy.width;
+  for (const Grid & level :
+    build_upper_bound_pyramid(build_occupancy_pyramid(occupancy, pyramid_depth)))
+  {
+    out.blocks.push_back(pack_blocks_2x2(level));
+  }
+  return out;
+}
+
 // _yaw_samples: count = max(1, ceil(2pi/ares)); step = 2pi/count; normalized.
 inline std::vector<double> yaw_samples(double angular_resolution_rad)
 {
@@ -256,22 +301,44 @@ inline bool candidate_less(const BbsGridCandidate & a, const BbsGridCandidate & 
   return a.tx_cell < b.tx_cell;
 }
 
-// Direct integer gather: sum of counts over offset cells that are in-bounds and
-// occupied in `grid`, at node (level, tx, ty). Identical to the Python gather.
-inline int gather_hits(
-  const Grid & grid, const std::vector<OffsetCell> & offsets, int level,
-  int tx_cell, int ty_cell)
+// Direct integer gather: for the four cells (tx, ty) + {0, 1} of a level, the sum of
+// counts over the offset cells that are in bounds and occupied there. blocks is the
+// level's pack_blocks_2x2; the order is (0, 0), (0, 1), (1, 0), (1, 1) in (y, x).
+// Each sum is identical to the Python gather of that cell.
+inline std::array<int, 4> gather_block_hits(
+  const Grid & blocks, const std::vector<OffsetCell> & offsets, int base_y, int base_x,
+  int n_points)
 {
-  const int base_y = ty_cell >> level;
-  const int base_x = tx_cell >> level;
-  int hit = 0;
-  for (const auto & o : offsets) {
-    const int iy = o.qy + base_y;
-    const int ix = o.qx + base_x;
-    if (iy < 0 || ix < 0 || iy >= grid.height || ix >= grid.width) continue;
-    if (grid.at(iy, ix)) hit += o.count;
+  const unsigned height = static_cast<unsigned>(blocks.height);
+  const unsigned width = static_cast<unsigned>(blocks.width);
+  const uint8_t * data = blocks.data.data();
+  if (n_points > 0xffff) {
+    std::array<int, 4> hits{0, 0, 0, 0};
+    for (const auto & o : offsets) {
+      const unsigned iy = static_cast<unsigned>(o.qy + base_y + 1);
+      const unsigned ix = static_cast<unsigned>(o.qx + base_x + 1);
+      if (iy >= height || ix >= width) continue;
+      const int bits = data[static_cast<size_t>(iy) * width + ix];
+      for (int k = 0; k < 4; ++k) hits[k] += ((bits >> k) & 1) * o.count;
+    }
+    return hits;
   }
-  return hit;
+  // The four sums side by side in 16 bits each: none exceeds n_points.
+  static constexpr uint64_t kSpread[16] = {
+    0x0000000000000000ULL, 0x0000000000000001ULL, 0x0000000000010000ULL, 0x0000000000010001ULL,
+    0x0000000100000000ULL, 0x0000000100000001ULL, 0x0000000100010000ULL, 0x0000000100010001ULL,
+    0x0001000000000000ULL, 0x0001000000000001ULL, 0x0001000000010000ULL, 0x0001000000010001ULL,
+    0x0001000100000000ULL, 0x0001000100000001ULL, 0x0001000100010000ULL, 0x0001000100010001ULL};
+  uint64_t sums = 0;
+  for (const auto & o : offsets) {
+    const unsigned iy = static_cast<unsigned>(o.qy + base_y + 1);
+    const unsigned ix = static_cast<unsigned>(o.qx + base_x + 1);
+    if (iy >= height || ix >= width) continue;
+    sums += kSpread[data[static_cast<size_t>(iy) * width + ix]] * static_cast<uint64_t>(o.count);
+  }
+  return {
+    static_cast<int>(sums & 0xffff), static_cast<int>((sums >> 16) & 0xffff),
+    static_cast<int>((sums >> 32) & 0xffff), static_cast<int>(sums >> 48)};
 }
 
 }  // namespace detail
@@ -282,12 +349,12 @@ inline int gather_hits(
 // yaw_center_rad / yaw_half_window_rad (C++ only) restrict the search to yaw
 // samples within the window; the default searches every yaw, as in Python.
 // Yaw indices keep their full-circle numbering.
+// This overload takes the map as build_search_pyramid's result; it only reads it.
 inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
-  const Grid & occupancy,
+  const SearchPyramid & map,
   const std::vector<std::array<double, 2>> & scan_xy_m,
   double resolution_m,
   double angular_resolution_rad,
-  int pyramid_depth,
   int max_candidates,
   int nms_radius_cells = 0,
   double yaw_center_rad = 0.0,
@@ -299,10 +366,11 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
   if (resolution_m <= 0.0) throw std::invalid_argument("resolution_m must be positive");
   if (angular_resolution_rad <= 0.0)
     throw std::invalid_argument("angular_resolution_rad must be positive");
+  if (map.blocks.empty()) throw std::invalid_argument("the search pyramid must have a level");
   if (scan_xy_m.empty()) return {};
 
-  const int height = occupancy.height;
-  const int width = occupancy.width;
+  const int height = map.height;
+  const int width = map.width;
   const int n_points = static_cast<int>(scan_xy_m.size());
 
   // scan in grid units.
@@ -311,12 +379,10 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
     scan_grid[i] = {scan_xy_m[i][0] / resolution_m, scan_xy_m[i][1] / resolution_m};
   }
 
-  const std::vector<Grid> pyramid = build_occupancy_pyramid(occupancy, pyramid_depth);
-  const std::vector<Grid> ub = build_upper_bound_pyramid(pyramid);
-  const int start_level = static_cast<int>(ub.size()) - 1;
+  const int start_level = static_cast<int>(map.blocks.size()) - 1;
   const std::vector<double> yaws = yaw_samples(angular_resolution_rad);
   const int n_yaws = static_cast<int>(yaws.size());
-  const int n_levels = static_cast<int>(ub.size());
+  const int n_levels = static_cast<int>(map.blocks.size());
   std::vector<bool> searched(n_yaws, true);
   if (yaw_half_window_rad < M_PI) {
     for (int yi = 0; yi < n_yaws; ++yi) {
@@ -377,8 +443,9 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
     const size_t cell = index % seeds_per_yaw;
     const int ty = static_cast<int>(cell / static_cast<size_t>(seed_cols)) * initial_step;
     const int tx = static_cast<int>(cell % static_cast<size_t>(seed_cols)) * initial_step;
-    seed_hits[index] =
-      detail::gather_hits(ub[start_level], offset_cache[yi][start_level], start_level, tx, ty);
+    seed_hits[index] = detail::gather_block_hits(
+      map.blocks[start_level], offset_cache[yi][start_level], ty >> start_level,
+      tx >> start_level, n_points)[0];
   }
   detail::HitBucketQueue queue(n_points);
   for (size_t index = 0; index < seed_hits.size(); ++index) {
@@ -396,7 +463,7 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
   const double eps = 1.0e-12;
 
   // The search pops nodes in batches of one hit count and gathers the hits of
-  // the batch (a level-0 node's own, the children of the others) in parallel,
+  // the children in parallel (a level-0 node was queued by its own exact hits),
   // then applies them one node at a time in pop order, exactly as a node-by-node
   // search would: a batch ends early, its rest put back, where a child is
   // pushed above the batch's hit count and so would be popped next.
@@ -414,25 +481,16 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
     for (long b = 0; b < batch_size; ++b) {
       const detail::HeapNode & node = batch[static_cast<size_t>(b)];
       auto & hits = batch_hits[static_cast<size_t>(b)];
-      hits = {-1, -1, -1, -1};
-      if (node.level == 0) {
-        hits[0] = detail::gather_hits(
-          ub[0], offset_cache[node.yaw_index][0], 0, node.tx_cell, node.ty_cell);
-        continue;
-      }
+      if (node.level == 0) continue;
       const int child_level = node.level - 1;
       const int child_step = 1 << child_level;
-      int child = 0;
-      for (int dy = 0; dy <= child_step; dy += child_step) {
-        for (int dx = 0; dx <= child_step; dx += child_step, ++child) {
-          const int child_ty = node.ty_cell + dy;
-          const int child_tx = node.tx_cell + dx;
-          if (child_ty >= height || child_tx >= width) continue;
-          hits[child] = detail::gather_hits(
-            ub[child_level], offset_cache[node.yaw_index][child_level], child_level,
-            child_tx, child_ty);
-        }
-      }
+      hits = detail::gather_block_hits(
+        map.blocks[child_level], offset_cache[node.yaw_index][child_level],
+        node.ty_cell >> child_level, node.tx_cell >> child_level, n_points);
+      const bool outside_y = node.ty_cell + child_step >= height;
+      const bool outside_x = node.tx_cell + child_step >= width;
+      if (outside_x) hits[1] = hits[3] = -1;
+      if (outside_y) hits[2] = hits[3] = -1;
     }
 
     const double bound = static_cast<double>(batch_hit) / static_cast<double>(n_points);
@@ -446,7 +504,7 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
       const int yi = node.yaw_index;
 
       if (node.level == 0) {
-        const int hit = hits[0];
+        const int hit = batch_hit;
         BbsGridCandidate cand;
         cand.tx_cell = node.tx_cell;
         cand.ty_cell = node.ty_cell;
@@ -501,6 +559,30 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
   std::stable_sort(best.begin(), best.end(), detail::candidate_less);
   if (static_cast<int>(best.size()) > max_candidates) best.resize(max_candidates);
   return best;
+}
+
+// The same search on a map searched once: builds the pyramid and drops it.
+inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
+  const Grid & occupancy,
+  const std::vector<std::array<double, 2>> & scan_xy_m,
+  double resolution_m,
+  double angular_resolution_rad,
+  int pyramid_depth,
+  int max_candidates,
+  int nms_radius_cells = 0,
+  double yaw_center_rad = 0.0,
+  double yaw_half_window_rad = M_PI,
+  int num_threads = 1)
+{
+  if (max_candidates <= 0) return {};
+  if (resolution_m <= 0.0) throw std::invalid_argument("resolution_m must be positive");
+  if (angular_resolution_rad <= 0.0)
+    throw std::invalid_argument("angular_resolution_rad must be positive");
+  if (scan_xy_m.empty()) return {};
+  return branch_and_bound_candidates(
+    build_search_pyramid(occupancy, pyramid_depth), scan_xy_m, resolution_m,
+    angular_resolution_rad, max_candidates, nms_radius_cells, yaw_center_rad,
+    yaw_half_window_rad, num_threads);
 }
 
 }  // namespace bbs

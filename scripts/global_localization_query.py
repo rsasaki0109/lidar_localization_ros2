@@ -563,6 +563,8 @@ class GlobalLocalizationEngine:
         self._bbs_backend = "python"
         self.backend_error = None
         self._search = bbs_engine.branch_and_bound_candidates
+        # The C++ search with the map's pyramid built once instead of per query.
+        self._bbs_map_searcher = None
         if config.use_cpp_backend:
             try:
                 _append_module_dirs("bbs_cpp")
@@ -570,6 +572,11 @@ class GlobalLocalizationEngine:
 
                 self._search = bbs_cpp.branch_and_bound_candidates
                 self._bbs_backend = "cpp"
+                # A bbs_cpp built before BbsMapSearcher still answers, slower.
+                if hasattr(bbs_cpp, "BbsMapSearcher"):
+                    self._bbs_map_searcher = bbs_cpp.BbsMapSearcher(
+                        matching_grid, config.pyramid_depth
+                    )
             except ImportError as exc:  # pragma: no cover - depends on build
                 self.backend_error = str(exc)
 
@@ -885,16 +892,27 @@ class GlobalLocalizationEngine:
         search_kwargs = {}
         if self._bbs_backend == "cpp" and config.bbs_num_threads > 1:
             search_kwargs["num_threads"] = int(config.bbs_num_threads)
-        grid_candidates = self._search(
-            self.matching_grid,
-            scan_xy,
-            resolution_m,
-            config.angular_resolution_rad,
-            config.pyramid_depth,
-            max_candidates,
-            nms_radius_cells=round(max(0.0, config.nms_radius_m) / resolution_m),
-            **search_kwargs,
+        search_kwargs["nms_radius_cells"] = round(
+            max(0.0, config.nms_radius_m) / resolution_m
         )
+        if self._bbs_map_searcher is not None:
+            grid_candidates = self._bbs_map_searcher.search(
+                scan_xy,
+                resolution_m,
+                config.angular_resolution_rad,
+                max_candidates,
+                **search_kwargs,
+            )
+        else:
+            grid_candidates = self._search(
+                self.matching_grid,
+                scan_xy,
+                resolution_m,
+                config.angular_resolution_rad,
+                config.pyramid_depth,
+                max_candidates,
+                **search_kwargs,
+            )
 
         candidates = []
         for candidate in grid_candidates:
