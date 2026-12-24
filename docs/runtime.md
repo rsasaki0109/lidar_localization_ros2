@@ -521,13 +521,43 @@ little and spend the attempts. The six cases at 25 s, one run each, order rotati
 - Answers before 18.4 s were all withheld, whatever the cooldown: the vehicle had not yet
   reached a place that G2 can tell apart. The other 12 kidnaps do not wait for the
   cooldown, and with 1 s they resumed as before (medians 14.9 s at 45 s, 18.9 s at 65 s).
-- These replays allow 5 attempts. The default `max_attempts` is 3: with 1 s every one of the
-  six would have given up before the search that found the place, with 2 s three of them.
+- These replays allow 5 attempts, the default of `global_localization_recovery.launch.py`:
+  with 1 s one case used them all. With 3, the supervisor node's own default, every one of
+  the six would have given up before the search that found the place, with 2 s three.
 - So 5 s stays the default. A replayed vehicle drives on while the gate is shut; a real one
-  stands still and shows G2 the same place again, however short the cooldown.
+  stands still, see below.
 
 It is one window of one drive again. The defaults stay as they are: on a slow robot that
 passes a feature-poor stretch, waiting may be better than searching.
+
+#### When the robot really stops
+
+In all the replays above the recorded vehicle drives on while the gate holds the commands,
+and shows G2 new places. `istanbul_dropout_replay.py --obey-gate` replays a vehicle that
+does as the gate says: it brakes at 3 m/s2, stands (6.7-8.7 s after the kidnap), and drives
+again when the gate opens. The 18 kidnaps with the settings of "Recovering sooner", the
+faster search and the 3 repeats, one run each, 75 s after the kidnap:
+
+| kidnapped at | driving on | stopping with the gate | why |
+| --- | --- | --- | --- |
+| 25 s | 6 of 6 resumed | **0 of 6** | the true place was not among G2's 16 candidates |
+| 45 s | 6 of 6 | 6 of 6, after 14.5-15.3 s | |
+| 65 s | 6 of 6 | **0 of 6** | in 5, G2's best answer was right (2.4 m off) but withheld as aliased; in 1, no search was requested |
+
+- **12 of 18 stayed where they stopped** and need an operator (or an `/initialpose`). In 11 the
+  supervisor gave up after 5 searches, 45-51 s after the kidnap: a standing robot asks about the
+  same place every time and gets the same answer.
+- In the twelfth nothing asked for a search. The standing scans matched the map 12 m from the
+  true place, under `score_threshold` (fitness 3.8) but with 20% of the points on it. That
+  low share keeps the watchdog at ERROR and the gate shut
+  (`health_localization_min_inlier_ratio`), while the reinitialization request counts the
+  same scans as accepted. An earlier run of a 25 s case ended the same way.
+- No reset was wrong, and no robot that had not recovered was let go. The six that resumed
+  were at most 1.5-2.1 m off while they gained speed again, 0.4 m on average.
+- The six kidnaps at one time stop at one place, so these are three places, not eighteen.
+  The repeated cloud of a standing vehicle has no new noise and no passing traffic. The
+  vehicle was never really moved: its pose before the kidnap was still nearly right, which
+  neither G2 nor the supervisor uses.
 
 For what to do when it stops the robot, fault by fault, see the
 [field operations runbook](field_operations.md).
