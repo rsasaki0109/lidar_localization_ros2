@@ -136,6 +136,10 @@ class ReinitializationSupervisorNode(Node):
         # similar, mediocre poses, and walking them resets onto a wrong place.
         self.declare_parameter("max_registration_fitness_ratio", 0.5)
         self.declare_parameter("registration_alternative_min_separation_m", 5.0)
+        # G2's answer around the last trusted pose (near_search_radius_m there) is used
+        # when the map-wide one names no place, up to this registration fitness; it has
+        # not been compared with the rest of the map, hence below G2's own gate. 0 = never.
+        self.declare_parameter("near_answer_max_fitness", 3.0)
         # While the odometry bridge holds a pose, one G2 answer is not enough to
         # reset it: the answer must agree with an earlier one moved forward by the
         # bridged motion (the startup consensus, applied to recovery).
@@ -259,6 +263,9 @@ class ReinitializationSupervisorNode(Node):
             registration_alternative_min_separation_m=float(
                 self.get_parameter("registration_alternative_min_separation_m").value
             ),
+        )
+        self.near_answer_max_fitness = float(
+            self.get_parameter("near_answer_max_fitness").value
         )
         self.enable_bbs_shadow_motion_gate = bool(
             self.get_parameter("enable_bbs_shadow_motion_gate").value
@@ -1078,6 +1085,7 @@ class ReinitializationSupervisorNode(Node):
         # A verify reply reseeds and walks on a mismatch, so it is gated the same
         # way; recovery confirmation compares the raw top with the localizer pose.
         scores = self._withhold_aliased_answer(candidates, scores)
+        candidates, scores = self._near_answer_if_needed(summary, candidates, scores)
         scores = self._restrict_walk_to_distinct_candidates(candidates, scores)
         if self.state.name != rsp.STATE_VERIFYING:
             scores = self._withhold_unconfirmed_answer(summary, candidates, scores)
@@ -1127,6 +1135,30 @@ class ReinitializationSupervisorNode(Node):
             ):
                 restricted[index] = 0.0
         return tuple(restricted)
+
+    def _near_answer_if_needed(self, summary, candidates, scores):
+        """G2's answer near the last trusted pose, if the map-wide one names no place.
+
+        Only its top is kept: walking to another one near the same place says nothing
+        the top did not.
+        """
+        if any(score >= self.params.min_candidate_score for score in scores):
+            return candidates, scores
+        near = summary.get("near") or {}
+        top = quickstart_model.distinct_near_answer(
+            near.get("candidates") or [],
+            self.registration_params,
+            self.near_answer_max_fitness,
+        )
+        if top is None or float(top["score"]) < self.params.min_candidate_score:
+            return candidates, scores
+        self.get_logger().info(
+            "the map-wide G2 answer names no place; using the one within "
+            f"{float(near.get('radius_m', 0.0)):.0f} m of the last trusted pose: "
+            f"({float(top['x']):.2f}, {float(top['y']):.2f}) registration fitness "
+            f"{float(top['registration_fitness']):.3f}"
+        )
+        return [top], (float(top["score"]),)
 
     def _withhold_aliased_answer(self, candidates, scores):
         """Withhold an answer whose top does not register clearly better than elsewhere."""

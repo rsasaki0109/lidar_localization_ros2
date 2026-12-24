@@ -501,6 +501,7 @@ public:
   lidar_localization::RecoveryRetryFromLastPoseParams recovery_retry_from_last_pose_config_;
   bool enable_reinitialization_request_output_{true};
   lidar_localization::ReinitializationTriggerParams reinitialization_trigger_config_;
+  lidar_localization::LowInlierStreak low_inlier_streak_;
   lidar_localization::AlignmentFailureTaxonomyParams failure_taxonomy_params_;
   bool use_error_floor_covariance_{true};
   lidar_localization::ErrorFloorCovarianceParams error_floor_covariance_params_;

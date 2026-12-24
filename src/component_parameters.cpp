@@ -587,6 +587,17 @@ void PCLLocalization::initializeParameters()
   get_parameter(
     "reinitialization_trigger_fitness_explosion_threshold",
     reinitialization_trigger_config_.fitness_explosion_threshold);
+  get_parameter(
+    "reinitialization_trigger_min_inlier_ratio",
+    reinitialization_trigger_config_.min_inlier_ratio);
+  if (!(reinitialization_trigger_config_.min_inlier_ratio >= 0.0 &&
+    reinitialization_trigger_config_.min_inlier_ratio <= 1.0))
+  {
+    RCLCPP_WARN(
+      get_logger(),
+      "reinitialization_trigger_min_inlier_ratio must be in [0, 1]; using 0 (off)");
+    reinitialization_trigger_config_.min_inlier_ratio = 0.0;
+  }
   int requested_weak_overlap_min_filtered_points =
     static_cast<int>(failure_taxonomy_params_.weak_overlap_min_filtered_points);
   get_parameter(
@@ -874,6 +885,9 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(
     get_logger(), "reinitialization_trigger_fitness_explosion_threshold: %lf",
     reinitialization_trigger_config_.fitness_explosion_threshold);
+  RCLCPP_INFO(
+    get_logger(), "reinitialization_trigger_min_inlier_ratio: %lf",
+    reinitialization_trigger_config_.min_inlier_ratio);
   RCLCPP_INFO(
     get_logger(), "imu_prediction_correction_guard_translation_m: %lf",
     imu_prediction_correction_guard_translation_m_);

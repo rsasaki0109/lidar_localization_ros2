@@ -243,8 +243,52 @@ void test_smoother_rejection_counts_as_rejected_measurement()
   assert(!early.requested);
 }
 
+void test_accepted_scans_off_the_map_request_reinitialization()
+{
+  ll::ReinitializationTriggerParams params;
+  params.gap_scale_sec = 5.0;
+  params.reject_streak_scale = 30.0;
+  const auto run = [&params](double ratio, bool accepted, double seconds) {
+      ll::LowInlierStreak streak;
+      ll::ReinitializationRequestDecision decision;
+      for (int i = 0; i <= static_cast<int>(seconds * 10.0 + 0.5); ++i) {
+        streak = ll::updateLowInlierStreak(params, streak, accepted, ratio, 100.0 + 0.1 * i);
+        decision = ll::requestOnLowInlierStreak(params, streak, 100.0 + 0.1 * i, {});
+      }
+      return decision;
+    };
+  // Off by default: a standing robot on a wrong pose that registers never asks.
+  assert(!run(0.32, true, 60.0).requested);
+
+  params.min_inlier_ratio = 0.5;
+  assert(!run(0.32, true, 4.8).requested);
+  const auto decision = run(0.32, true, 5.1);
+  assert(decision.requested);
+  assert(decision.score >= params.threshold);
+  assert(decision.reason == "low_inlier_ratio_reinit_requested");
+  assert(run(0.05, false, 5.1).requested);
+  assert(!run(0.8, true, 60.0).requested);
+  // Scans that never registered neither count nor clear.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  assert(!run(nan, false, 60.0).requested);
+  auto streak = ll::updateLowInlierStreak(params, {}, true, 0.3, 1.0);
+  streak = ll::updateLowInlierStreak(params, streak, false, nan, 2.0);
+  assert(streak.count == 1 && streak.since_stamp_sec == 1.0);
+  // A rejected scan does not clear whatever its ratio; one accepted on the map does.
+  streak = ll::updateLowInlierStreak(params, streak, false, 0.9, 3.0);
+  assert(streak.count == 2);
+  assert(ll::updateLowInlierStreak(params, streak, true, 0.5, 4.0).count == 0);
+  // Both the time and the number of scans, as for scans that keep failing.
+  assert(!ll::requestOnLowInlierStreak(params, {29, 0.0}, 60.0, {}).requested);
+  // A request made for another reason keeps it.
+  assert(
+    ll::requestOnLowInlierStreak(params, {30, 0.0}, 60.0, {true, "other", 0.96}).reason ==
+    "other");
+}
+
 int main()
 {
+  test_accepted_scans_off_the_map_request_reinitialization();
   test_seed_correction_guard_counts_as_rejected_measurement();
   test_smoother_rejection_counts_as_rejected_measurement();
   test_reinitialization_builders_map_fields();

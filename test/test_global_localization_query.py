@@ -194,6 +194,85 @@ def test_cpp_engine_keeps_the_map_pyramid_between_queries():
             assert candidates(cpp, scan) == expected
 
 
+def test_near_query_searches_only_around_the_given_position():
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        true_x, true_y, true_yaw = -1.0, 7.0, math.radians(30.0)
+        for turned_deg in (0.0, 90.0):
+            text = yaml_path.read_text().replace("-5.0, 0.0]", "-5.0, %r]")
+            turned = Path(tmp) / f"map_{turned_deg:.0f}.yaml"
+            turned.write_text(text % math.radians(turned_deg))
+            # The same place in the frame of the turned map.
+            c = round(math.cos(math.radians(turned_deg)))
+            s = round(math.sin(math.radians(turned_deg)))
+            gx, gy = true_x + 10.0, true_y + 5.0
+            x, y = -10.0 + c * gx - s * gy, -5.0 + s * gx + c * gy
+            engine = glq.GlobalLocalizationEngine(
+                glq.GlobalLocalizationConfig(
+                    angular_resolution_rad=math.radians(15.0),
+                    max_candidates=8,
+                    near_search_radius_m=14.0,
+                ),
+                occupancy_yaml=turned,
+            )
+            scan = make_scan(yaml_path, true_x, true_y, true_yaw)
+            candidates = engine.query_near(scan, x + 2.0, y - 2.0).candidates
+            top = candidates[0]
+            assert math.hypot(top.x_m - x, top.y_m - y) <= 1.0, (top.x_m, top.y_m)
+            for candidate in candidates:
+                assert abs(candidate.x_m - x - 2.0) <= 14.5
+                assert abs(candidate.y_m - y + 2.0) <= 14.5
+            # Around another place it answers from there; off the map, nothing.
+            far = engine.query_near(scan, x - s * 18.0, y + c * 18.0).candidates
+            assert all(math.hypot(a.x_m - x, a.y_m - y) > 3.0 for a in far)
+            assert engine.query_near(scan, x + 500.0, y) is None
+            # The map-wide search still covers the whole map.
+            whole = engine.query(scan).candidates[0]
+            assert math.hypot(whole.x_m - x, whole.y_m - y) <= 1.0
+
+
+def test_near_search_needs_a_grid():
+    with tempfile.TemporaryDirectory() as tmp:
+        reference = Path(tmp) / "reference.csv"
+        row = dict.fromkeys(("position_x", "position_y", "position_z"), "0.0")
+        row.update(dict.fromkeys(("orientation_x", "orientation_y"), "0.0"))
+        row.update(stamp_sec="1.0", orientation_z="0.0", orientation_w="1.0")
+        _write_reference_csv(reference, [row])
+        config = glq.GlobalLocalizationConfig(
+            candidate_source="route_crop",
+            reference_csv=str(reference),
+            near_search_radius_m=50.0,
+        )
+        try:
+            glq.GlobalLocalizationEngine(config)
+        except ValueError as exc:
+            assert "near_search_radius_m" in str(exc)
+        else:
+            raise AssertionError("near_search_radius_m without a grid was accepted")
+
+
+def test_trusted_pose_stays_where_the_localizer_was_last_on_the_map():
+    trusted = glq.TrustedPose(min_inlier_ratio=0.5, samples=3)
+    for i in range(2):
+        trusted.observe_pose(float(i), 10.0 + i, 0.0)
+        trusted.observe_alignment(float(i), True, 0.8)
+    assert trusted.pose is None
+    trusted.observe_pose(2.0, 12.0, 0.0)
+    # A wrong /initialpose heard before the scan ahead of it was reported.
+    trusted.observe_pose(2.1, 500.0, 500.0)
+    trusted.observe_alignment(2.0, True, 0.8)
+    assert trusted.pose == (2.0, 12.0, 0.0)
+    # Accepted off the map, rejected, or without a ratio: the pose is not trusted.
+    for i, (accepted, ratio) in enumerate(
+        [(True, 0.3), (False, 0.9), (True, math.nan), (True, 0.8), (True, 0.8)]
+    ):
+        trusted.observe_pose(3.0 + i, 600.0, 0.0)
+        trusted.observe_alignment(3.0 + i, accepted, ratio)
+        assert trusted.pose == (2.0, 12.0, 0.0)
+    trusted.observe_alignment(8.0, True, 0.8)
+    assert trusted.pose == (7.0, 600.0, 0.0)
+
+
 def test_bbs_cpp_search_path_includes_installed_lib_dir():
     with tempfile.TemporaryDirectory() as tmp:
         prefix = Path(tmp) / "install"
