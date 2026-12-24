@@ -510,6 +510,22 @@ the 3 repeats above, G2 on 4 threads, one run each:
 - Of the 19.7 s, about 5 s are the wait for the request. The cases at 25 s take longest
   (28.5-30.0 s): their first answers are withheld as aliased, and each costs a 5 s cooldown.
 
+The supervisor's `min_seconds_between_attempts` (default 5) is that cooldown. Shorter ones gain
+little and spend the attempts. The six cases at 25 s, one run each, order rotating:
+
+| | 5 s | 2 s | 1 s |
+| --- | --- | --- | --- |
+| gate resumed | median 29.1 s (28.3-30.0 s) | median 26.2 s (24.5-28.4 s) | median 26.4 s (24.3-28.5 s) |
+| searches until one was accepted | 3 | 3-4 | 4-5 |
+
+- Answers before 18.4 s were all withheld, whatever the cooldown: the vehicle had not yet
+  reached a place that G2 can tell apart. The other 12 kidnaps do not wait for the
+  cooldown, and with 1 s they resumed as before (medians 14.9 s at 45 s, 18.9 s at 65 s).
+- These replays allow 5 attempts. The default `max_attempts` is 3: with 1 s every one of the
+  six would have given up before the search that found the place, with 2 s three of them.
+- So 5 s stays the default. A replayed vehicle drives on while the gate is shut; a real one
+  stands still and shows G2 the same place again, however short the cooldown.
+
 It is one window of one drive again. The defaults stay as they are: on a slow robot that
 passes a feature-poor stretch, waiting may be better than searching.
 
