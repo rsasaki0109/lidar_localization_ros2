@@ -273,7 +273,8 @@ void test_the_slope_offset_of_the_body_is_learned()
   assert(std::abs(smoother.predictedPoseMatrix(0, 0)(2, 3)) < 0.1);
 }
 
-// A reset 2.5 m off, held at a standstill by scans that agree with it: once the vehicle
+// A reset 2.5 m off, held at a standstill by scans that agree with it (one scene, seen 60
+// times, is one measurement): once the vehicle
 // drives and the scans say otherwise, the track must follow within about a second.
 void test_a_track_that_settled_wrong_follows_the_scans()
 {
@@ -294,7 +295,7 @@ void test_a_track_that_settled_wrong_follows_the_scans()
   for (int scan = 61; scan <= 72; ++scan) {
     drive(smoother, 10.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
     const double x = 1.0 * (scan - 60);
-    // One bad scan in between does not start the count again.
+    // One bad scan in between hardly counts.
     const bool bad = scan == 65;
     assert(smoother.update(x + (bad ? 4.0 : 0.0), 0.0, 0.0, 0.0, bad ? 3.0 : 0.1,
       0.1 * scan + 0.005));
