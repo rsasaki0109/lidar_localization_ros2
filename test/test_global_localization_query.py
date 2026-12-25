@@ -812,6 +812,47 @@ def test_flat_candidates_are_scored_at_the_ground_plus_the_sensor_height():
             assert sorted(c.z_m for c in ranked) == sorted(expected)
 
 
+class _SlopeScorer(_GroundScorer):
+    def ground_tilt(self, x, y, yaw):
+        return (0.01, -0.1)
+
+
+def test_candidates_are_registered_from_the_slope_only_when_asked():
+    candidate = glq.GlobalLocalizationCandidate(
+        x_m=5.0,
+        y_m=0.0,
+        z_m=0.0,
+        yaw_rad=0.3,
+        score=0.9,
+        hit_count=100,
+        point_count=512,
+        bbs_score=0.9,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        for seed_slope, levelled, scorer, tilt in (
+            (False, False, _SlopeScorer(), ()),
+            (True, False, _SlopeScorer(), (0.01, -0.1)),
+            # A levelled scan has its tilt already.
+            (True, True, _SlopeScorer(), ()),
+            # A scorer built before this has no ground_tilt.
+            (True, False, _GroundScorer(), ()),
+        ):
+            engine = glq.GlobalLocalizationEngine(
+                glq.GlobalLocalizationConfig(
+                    registration_sensor_height_m=0.0,
+                    registration_seed_slope=seed_slope,
+                ),
+                occupancy_yaml=yaml_path,
+            )
+            engine.registration_scorer = scorer
+            engine.scan_levelled = levelled
+            engine._score_with_registration(
+                np.zeros((8, 3), dtype=np.float64), [candidate]
+            )
+            assert scorer.poses == [(5.0, 0.0, -10.0, 0.3, *tilt)]
+
+
 def test_registration_scorer_reports_the_ground_height():
     try:
         glq._append_module_dirs("g2_ndt_score")
@@ -854,6 +895,20 @@ def test_registration_scorer_reports_the_ground_height():
         assert abs(scorer.ground_z(-10.5, 4.5) + 1.1) < 0.15
         assert abs(scorer.ground_z(0.5, 0.5)) < 0.15
         assert math.isnan(scorer.ground_z(500.0, 0.0))
+
+        # Uphill the nose points up (negative pitch), across the slope it leans.
+        slope = math.atan(0.1)
+        for yaw, expected in (
+            (0.0, (0.0, -slope)),
+            (math.pi, (0.0, slope)),
+            (math.pi / 2.0, (-slope, 0.0)),
+        ):
+            assert np.allclose(scorer.ground_tilt(8.5, 0.5, yaw), expected, atol=0.01)
+        # The stray return does not tilt it, and the wall 1.5 m beside hardly.
+        assert np.allclose(scorer.ground_tilt(0.5, 0.5, 0.0), (0.0, -slope), atol=0.01)
+        assert np.allclose(scorer.ground_tilt(8.5, 3.5, 0.0), (0.0, -slope), atol=0.03)
+        # Level where the map has no ground.
+        assert scorer.ground_tilt(500.0, 0.0, 0.0) == (0.0, 0.0)
 
 
 def test_registration_scorer_shares_map_crops_without_changing_scores():

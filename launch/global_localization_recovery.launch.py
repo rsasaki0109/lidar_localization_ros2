@@ -167,6 +167,11 @@ def generate_launch_description():
                         'scored at the map ground under them plus this height. '
                         'Negative uses g2_registration_seed_z_m.'),
         DeclareLaunchArgument(
+            'g2_registration_seed_slope', default_value='false',
+            description='Register each candidate from the tilt of the map ground under '
+                        'it instead of level. No effect when the scan is levelled with '
+                        'the odometry attitude.'),
+        DeclareLaunchArgument(
             'global_frame_id', default_value='map',
             description='Map frame shared by all three nodes and /initialpose.'),
         DeclareLaunchArgument('odom_frame_id', default_value='odom'),
@@ -560,6 +565,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_registration_seed_z_m'), value_type=float),
             'registration_sensor_height_m': ParameterValue(
                 LaunchConfiguration('g2_registration_sensor_height_m'), value_type=float),
+            'registration_seed_slope': ParameterValue(
+                LaunchConfiguration('g2_registration_seed_slope'), value_type=bool),
             'ndt_scan_voxel_leaf_size': ParameterValue(
                 g2_ndt_scan_voxel_leaf_size, value_type=float),
             'ndt_target_voxel_leaf_size': ParameterValue(

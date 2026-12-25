@@ -363,6 +363,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_ndt_num_threads",
             "g2_bbs_num_threads",
             "g2_near_search_radius_m",
+            "g2_registration_seed_slope",
             "g2_near_search_min_inlier_ratio",
             "supervisor_near_answer_max_fitness",
             "supervisor_seed_refined_pose",

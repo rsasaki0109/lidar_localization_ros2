@@ -89,6 +89,9 @@ class GlobalLocalizationConfig:
     # Score a candidate without a height of its own at the map's ground under it
     # plus this sensor height; a negative value uses registration_seed_z_m.
     registration_sensor_height_m: float = -1.0
+    # Opt-in: start the registration of a candidate at the tilt of the map's ground
+    # there instead of level. Only for a scan that was not levelled (scan_levelled).
+    registration_seed_slope: bool = False
     # Opt-in: use the compiled C++ branch-and-bound backend (bbs_cpp) when it is
     # importable. Defaults to False so a stock checkout runs pure Python; if the
     # module is missing the engine logs once and silently falls back to Python.
@@ -677,6 +680,8 @@ class GlobalLocalizationEngine:
         self.registration_scorer = None
         self.registration_scoring_error = None
         self._registration_seed_z_m = config.registration_seed_z_m
+        # Set by the caller when the scan was levelled with a gravity-aligned attitude.
+        self.scan_levelled = False
         if config.enable_registration_scoring:
             if not config.map_path:
                 self.registration_scoring_error = (
@@ -739,6 +744,17 @@ class GlobalLocalizationEngine:
                 return ground + sensor_height
         return self._registration_seed_z_m
 
+    def _registration_seed_tilt(self, candidate: GlobalLocalizationCandidate) -> tuple:
+        """(roll, pitch) to register a candidate from, or () for level."""
+        ground_tilt = getattr(self.registration_scorer, "ground_tilt", None)
+        if (
+            not self.config.registration_seed_slope
+            or self.scan_levelled
+            or ground_tilt is None
+        ):
+            return ()
+        return tuple(ground_tilt(candidate.x_m, candidate.y_m, candidate.yaw_rad))
+
     def _score_with_registration(
         self,
         points_xyz,
@@ -758,7 +774,13 @@ class GlobalLocalizationEngine:
         results = self.registration_scorer.score_candidates(
             points_xyz,
             [
-                (candidate.x_m, candidate.y_m, score_z, candidate.yaw_rad)
+                (
+                    candidate.x_m,
+                    candidate.y_m,
+                    score_z,
+                    candidate.yaw_rad,
+                    *self._registration_seed_tilt(candidate),
+                )
                 for candidate, score_z in zip(candidates, score_zs)
             ],
         )

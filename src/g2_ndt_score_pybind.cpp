@@ -8,6 +8,7 @@
 
 #include <limits>
 #include <string>
+#include <utility>
 
 #include "lidar_localization/g2_ndt_candidate_score.hpp"
 
@@ -71,7 +72,7 @@ public:
     return score_candidates(scan_xyz, poses).front();
   }
 
-  // Scores (x, y, z, yaw) poses of one scan; nearby poses share a map crop.
+  // Scores (x, y, z, yaw[, roll, pitch]) poses of one scan; nearby poses share a map crop.
   std::vector<ScoreResultPy> score_candidates(
     py::array_t<double, py::array::c_style | py::array::forcecast> scan_xyz,
     py::list poses) const
@@ -84,14 +85,16 @@ public:
     seeds.reserve(poses.size());
     for (py::handle item : poses) {
       py::tuple pose = py::cast<py::tuple>(item);
-      if (pose.size() != 4) {
-        throw std::invalid_argument("each pose must be (x, y, z, yaw)");
+      if (pose.size() != 4 && pose.size() != 6) {
+        throw std::invalid_argument("each pose must be (x, y, z, yaw[, roll, pitch])");
       }
       seeds.push_back(g2::G2NdtPose{
         py::cast<double>(pose[0]),
         py::cast<double>(pose[1]),
         py::cast<double>(pose[2]),
-        py::cast<double>(pose[3])});
+        py::cast<double>(pose[3]),
+        pose.size() == 6 ? py::cast<double>(pose[4]) : 0.0,
+        pose.size() == 6 ? py::cast<double>(pose[5]) : 0.0});
     }
     const auto * ptr = static_cast<const double *>(info.ptr);
     const std::size_t count = static_cast<std::size_t>(info.shape[0]);
@@ -121,6 +124,13 @@ public:
 
   // Height of the ground under (x, y): NaN where the map has no points.
   double ground_z(double x, double y) const {return scorer_.ground_z(x, y);}
+
+  // (roll, pitch) of a vehicle on the ground there, heading along YAW.
+  std::pair<double, double> ground_tilt(double x, double y, double yaw) const
+  {
+    const auto tilt = scorer_.ground_tilt(x, y, yaw);
+    return {tilt.roll, tilt.pitch};
+  }
 
 private:
   g2::G2NdtCandidateScorer scorer_;
@@ -171,5 +181,8 @@ PYBIND11_MODULE(g2_ndt_score, m)
       py::arg("min_target_points") = 100)
     .def("score_candidate", &MapNdtScorerPy::score_candidate)
     .def("score_candidates", &MapNdtScorerPy::score_candidates)
-    .def("ground_z", &MapNdtScorerPy::ground_z, py::arg("x"), py::arg("y"));
+    .def("ground_z", &MapNdtScorerPy::ground_z, py::arg("x"), py::arg("y"))
+    .def(
+      "ground_tilt", &MapNdtScorerPy::ground_tilt,
+      py::arg("x"), py::arg("y"), py::arg("yaw"));
 }

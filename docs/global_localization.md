@@ -168,6 +168,14 @@ place more than 200 m away it accepted none of 63: the best registration fitness
 4.8, the limit is 3.0. The nearby answers are not compared with the rest of the map, so a
 robot carried to a place that looks the same as one near its last pose would be misplaced.
 
+**`registration_seed_slope`** (default false; launch argument `g2_registration_seed_slope`)
+starts the registration of each candidate at the tilt of the map's ground under it, instead of
+level. On a steep road the registration can stop short of the slope: on a 7 deg one the right
+place had a fitness of 8.0 from a level start and 0.46 from the map's slope. The tilt comes from the lowest
+map points in the 13 x 7 m around the candidate; where the map shows less than half of that
+ground, or a slope above 0.3, the start stays level. It has no effect on a scan levelled with
+`odom_frame_id` -> `base_frame_id`.
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0

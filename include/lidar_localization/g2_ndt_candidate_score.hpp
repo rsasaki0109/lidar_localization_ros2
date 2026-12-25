@@ -2,6 +2,7 @@
 #define LIDAR_LOCALIZATION_G2_NDT_CANDIDATE_SCORE_HPP_
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cctype>
 #include <cstdint>
@@ -59,7 +60,7 @@ struct G2NdtScoreResult
   std::size_t target_point_count{0};
   std::size_t source_point_count{0};
   // Pose from ndt.getFinalTransformation() when converged; otherwise the seed
-  // pose passed to score() (x, y, z, yaw; level). Angles are ZYX.
+  // pose passed to score(). Angles are ZYX.
   double refined_x{std::numeric_limits<double>::quiet_NaN()};
   double refined_y{std::numeric_limits<double>::quiet_NaN()};
   double refined_z{std::numeric_limits<double>::quiet_NaN()};
@@ -152,15 +153,14 @@ inline CloudPtr crop_map_xy(const CloudPtr & map, double x, double y, double rad
   return cropped;
 }
 
-inline Eigen::Matrix4f pose_matrix(double x, double y, double z, double yaw)
+inline Eigen::Matrix4f pose_matrix(
+  double x, double y, double z, double yaw, double roll = 0.0, double pitch = 0.0)
 {
   Eigen::Matrix4f matrix = Eigen::Matrix4f::Identity();
-  const float c = static_cast<float>(std::cos(yaw));
-  const float s = static_cast<float>(std::sin(yaw));
-  matrix(0, 0) = c;
-  matrix(0, 1) = -s;
-  matrix(1, 0) = s;
-  matrix(1, 1) = c;
+  matrix.block<3, 3>(0, 0) = (
+    Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) *
+    Eigen::AngleAxisd(pitch, Eigen::Vector3d::UnitY()) *
+    Eigen::AngleAxisd(roll, Eigen::Vector3d::UnitX())).toRotationMatrix().cast<float>();
   matrix(0, 3) = static_cast<float>(x);
   matrix(1, 3) = static_cast<float>(y);
   matrix(2, 3) = static_cast<float>(z);
@@ -191,6 +191,15 @@ struct G2NdtPose
   double y;
   double z;
   double yaw;
+  double roll{0.0};
+  double pitch{0.0};
+};
+
+// Attitude (rad) of a vehicle standing on the ground.
+struct GroundTilt
+{
+  double roll{0.0};
+  double pitch{0.0};
 };
 
 // A 2D global candidate has no height of its own. The ground under it plus the
@@ -238,7 +247,100 @@ public:
     return static_cast<double>(*middle);
   }
 
+  // Tilt of the ground around (x, y) for a vehicle heading along YAW: the median slopes
+  // between ground heights 6 m apart along and 2 m apart across it, then a plane through
+  // the heights near those, so walls and holes do not count. Level where the map shows
+  // less than half of that ground or it is steeper than a road.
+  GroundTilt tilt(double x, double y, double yaw) const
+  {
+    const double c = std::cos(yaw);
+    const double s = std::sin(yaw);
+    constexpr int kAlong = 2 * kTiltAlongCells + 1;
+    constexpr int kAcross = 2 * kTiltAcrossCells + 1;
+    std::array<std::array<double, kAcross>, kAlong> z;
+    for (int i = 0; i < kAlong; ++i) {
+      for (int j = 0; j < kAcross; ++j) {
+        const double along = (i - kTiltAlongCells) * kGroundCellM;
+        const double across = (j - kTiltAcrossCells) * kGroundCellM;
+        z[i][j] = ground_z(x + c * along - s * across, y + s * along + c * across);
+      }
+    }
+    std::vector<double> slopes_along;
+    std::vector<double> slopes_across;
+    for (int i = 0; i < kAlong; ++i) {
+      for (int j = 0; j < kAcross; ++j) {
+        if (i + kTiltAlongCells < kAlong) {
+          push_finite(
+            slopes_along,
+            (z[i + kTiltAlongCells][j] - z[i][j]) / (kTiltAlongCells * kGroundCellM));
+        }
+        if (j + 2 < kAcross) {
+          push_finite(slopes_across, (z[i][j + 2] - z[i][j]) / (2 * kGroundCellM));
+        }
+      }
+    }
+    if (slopes_along.empty() || slopes_across.empty()) {
+      return GroundTilt{};
+    }
+    Eigen::Vector3d plane(median(slopes_along), median(slopes_across), 0.0);
+    std::vector<Eigen::Vector3d> rows;  // along, across, 1
+    std::vector<double> heights;
+    std::vector<double> offsets;
+    for (int i = 0; i < kAlong; ++i) {
+      for (int j = 0; j < kAcross; ++j) {
+        if (std::isfinite(z[i][j])) {
+          rows.emplace_back(
+            (i - kTiltAlongCells) * kGroundCellM, (j - kTiltAcrossCells) * kGroundCellM, 1.0);
+          heights.push_back(z[i][j]);
+          offsets.push_back(z[i][j] - rows.back().dot(plane));
+        }
+      }
+    }
+    plane.z() = median(offsets);
+    Eigen::Matrix3d normal = Eigen::Matrix3d::Zero();
+    Eigen::Vector3d right = Eigen::Vector3d::Zero();
+    int used = 0;
+    for (std::size_t k = 0; k < rows.size(); ++k) {
+      if (std::abs(rows[k].dot(plane) - heights[k]) < kTiltInlierM) {
+        normal += rows[k] * rows[k].transpose();
+        right += rows[k] * heights[k];
+        ++used;
+      }
+    }
+    const Eigen::FullPivLU<Eigen::Matrix3d> solver(normal);
+    if (2 * used < kAlong * kAcross || !solver.isInvertible()) {
+      return GroundTilt{};
+    }
+    plane = solver.solve(right);
+    if (std::hypot(plane.x(), plane.y()) > kMaxGroundSlope) {
+      return GroundTilt{};
+    }
+    GroundTilt tilt;
+    tilt.pitch = -std::atan(plane.x());
+    tilt.roll = std::atan(plane.y() * std::cos(tilt.pitch));
+    return tilt;
+  }
+
 private:
+  static constexpr int kTiltAlongCells = 6;
+  static constexpr int kTiltAcrossCells = 3;
+  static constexpr double kTiltInlierM = 0.15;
+  static constexpr double kMaxGroundSlope = 0.3;
+
+  static void push_finite(std::vector<double> & values, double value)
+  {
+    if (std::isfinite(value)) {
+      values.push_back(value);
+    }
+  }
+
+  static double median(std::vector<double> & values)
+  {
+    const auto middle = values.begin() + static_cast<std::ptrdiff_t>(values.size() / 2);
+    std::nth_element(values.begin(), middle, values.end());
+    return *middle;
+  }
+
   static std::int64_t index(double value)
   {
     return static_cast<std::int64_t>(std::floor(value / kGroundCellM));
@@ -278,6 +380,11 @@ public:
   }
 
   double ground_z(double x, double y) const {return ground_.ground_z(x, y);}
+
+  GroundTilt ground_tilt(double x, double y, double yaw) const
+  {
+    return ground_.tilt(x, y, yaw);
+  }
 
   // Threads of one alignment and of its fitness score. pclomp's KDTREE neighbour
   // search is not safe to share between threads, so it aligns on one.
@@ -367,6 +474,8 @@ private:
     result.refined_y = pose.y;
     result.refined_z = pose.z;
     result.refined_yaw = pose.yaw;
+    result.refined_roll = pose.roll;
+    result.refined_pitch = pose.pitch;
     result.source_point_count = source ? source->size() : 0;
     return result;
   }
@@ -402,7 +511,8 @@ private:
 
   void align(Ndt & ndt, const G2NdtPose & pose, G2NdtScoreResult & result) const
   {
-    const Eigen::Matrix4f init = pose_matrix(pose.x, pose.y, pose.z, pose.yaw);
+    const Eigen::Matrix4f init = pose_matrix(
+      pose.x, pose.y, pose.z, pose.yaw, pose.roll, pose.pitch);
     Cloud output;
     ndt.align(output, init);
     result.converged = ndt.hasConverged();
