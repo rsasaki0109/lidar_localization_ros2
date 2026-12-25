@@ -395,6 +395,11 @@ def generate_launch_description():
                         'cover the way from there to where the robot stops, plus what the '
                         'scan sees around it.'),
         DeclareLaunchArgument(
+            'g2_near_search_restarts', default_value='false',
+            description='Refine the best answer around the last trusted pose from 27 '
+                        'starts and report the best fitting pose as its refined one, for '
+                        'supervisor_seed_refined_pose. Whether it is used does not change.'),
+        DeclareLaunchArgument(
             'g2_near_search_min_inlier_ratio', default_value='0.5',
             description='A pose is trusted (g2_near_search_radius_m) after 10 accepted '
                         'scans in a row with at least this share of their points on the '
@@ -552,6 +557,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_bbs_num_threads'), value_type=int),
             'near_search_radius_m': ParameterValue(
                 LaunchConfiguration('g2_near_search_radius_m'), value_type=float),
+            'near_search_restarts': ParameterValue(
+                LaunchConfiguration('g2_near_search_restarts'), value_type=bool),
             'near_search_min_inlier_ratio': ParameterValue(
                 LaunchConfiguration('g2_near_search_min_inlier_ratio'), value_type=float),
             'ndt_local_map_radius': ParameterValue(

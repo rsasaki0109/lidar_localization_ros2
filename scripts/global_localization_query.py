@@ -106,6 +106,10 @@ class GlobalLocalizationConfig:
     # points the right place was found but often not distinct.
     near_search_angular_resolution_rad: float = math.radians(3.0)
     near_search_max_scan_points: int = 1024
+    # Opt-in: register the near answer's top candidate again from starts around where it
+    # ended (RESTART_*) and report the best fitting one as its refined pose. The fitness
+    # it is judged by stays the first one, so no answer is accepted for its restarts.
+    near_search_restarts: bool = False
     # Opt-in: re-rank BBS candidates by NDT registration fitness against map_path.
     enable_registration_scoring: bool = False
     # Opt-in: report the NDT-refined pose of a converged candidate instead of the raw
@@ -407,6 +411,8 @@ class GlobalLocalizationCandidate:
     # Where NDT converged from this candidate: x, y, z, roll, pitch, yaw (ZYX, of the
     # levelled scan). The fitness is this pose's; None if it did not converge.
     refined_pose: tuple[float, float, float, float, float, float] | None = None
+    # Fitness of refined_pose where near_search_restarts found a better one.
+    refined_fitness: float | None = None
 
 
 @dataclass(frozen=True)
@@ -465,6 +471,14 @@ class TrustedPose:
 
     def observe_pose(self, stamp_sec: float, x: float, y: float) -> None:
         self._recent.append((stamp_sec, x, y))
+
+
+# Starts of near_search_restarts: along the heading (m), above the ground (m), pitch (rad).
+RESTART_ALONG_M = (-1.5, 0.0, 1.5)
+RESTART_HEIGHT_M = (-0.5, 0.0, 0.5)
+RESTART_PITCH_RAD = (-0.035, 0.0, 0.035)
+# A restart that ends farther than this from the candidate's cell is another place.
+RESTART_MAX_SHIFT_M = 3.0
 
 
 def _refined_pose(result):
@@ -755,6 +769,54 @@ class GlobalLocalizationEngine:
             return ()
         return tuple(ground_tilt(candidate.x_m, candidate.y_m, candidate.yaw_rad))
 
+    def _restart_registration(self, points_xyz, result):
+        """RESULT with the refined pose of its top candidate from the best restart."""
+        if not result.candidates or not hasattr(
+            self.registration_scorer, "ground_tilt"
+        ):
+            return result
+        top = result.candidates[0]
+        if top.refined_pose is None:
+            return result
+        x, y, z, _, _, yaw = top.refined_pose
+        moved = dataclasses.replace(top, x_m=x, y_m=y, z_m=0.0, yaw_rad=yaw)
+        roll, pitch = self._registration_seed_tilt(moved) or (0.0, 0.0)
+        if self.config.registration_sensor_height_m >= 0.0:
+            z = self._registration_seed_z(moved)
+        cos_yaw, sin_yaw = math.cos(yaw), math.sin(yaw)
+        ends = self.registration_scorer.score_candidates(
+            registration_scan_points(points_xyz, self.config.ndt_scan_max_range),
+            [
+                (
+                    x + cos_yaw * along,
+                    y + sin_yaw * along,
+                    z + up,
+                    yaw,
+                    roll,
+                    pitch + nose,
+                )
+                for along in RESTART_ALONG_M
+                for up in RESTART_HEIGHT_M
+                for nose in RESTART_PITCH_RAD
+            ],
+        )
+        best, best_fitness = None, top.registration_fitness
+        for end in ends:
+            if (
+                end.converged
+                and math.isfinite(end.fitness)
+                and end.fitness < best_fitness
+                and math.hypot(end.refined_x - top.x_m, end.refined_y - top.y_m)
+                <= RESTART_MAX_SHIFT_M
+            ):
+                best, best_fitness = end, float(end.fitness)
+        if best is None:
+            return result
+        top = dataclasses.replace(
+            top, refined_pose=_refined_pose(best), refined_fitness=best_fitness
+        )
+        return dataclasses.replace(result, candidates=[top, *result.candidates[1:]])
+
     def _score_with_registration(
         self,
         points_xyz,
@@ -983,7 +1045,12 @@ class GlobalLocalizationEngine:
         """Answer the scan from the grid around a map position only, by BBS on the 2D
         grid whatever engine answers the map-wide search. None off the grid."""
         area = self.grid_area(x_m, y_m, self.config.near_search_radius_m)
-        return None if area is None else self._query_bbs2d(points_xyz, area=area)
+        if area is None:
+            return None
+        result = self._query_bbs2d(points_xyz, area=area)
+        if self.config.near_search_restarts:
+            result = self._restart_registration(points_xyz, result)
+        return result
 
     def _query_bbs(self, points_xyz, progress_callback=None):
         if self.global_search_engine == GLOBAL_SEARCH_ENGINE_BBS3D:

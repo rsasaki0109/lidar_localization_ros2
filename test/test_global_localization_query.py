@@ -853,6 +853,73 @@ def test_candidates_are_registered_from_the_slope_only_when_asked():
             assert scorer.poses == [(5.0, 0.0, -10.0, 0.3, *tilt)]
 
 
+class _RestartScorer(_SlopeScorer):
+    """Each start ends where it began, with the fitness ENDS gives for its number."""
+
+    def __init__(self, ends):
+        super().__init__()
+        self.ends = ends
+
+    def score_candidates(self, scan_xyz, poses):
+        self.poses.extend(poses)
+        return [
+            _FakeScoreResult(self.ends.get(i, 5.0), True, x, y, z, yaw)
+            for i, (x, y, z, yaw, _, _) in enumerate(poses)
+        ]
+
+
+def test_restarts_change_only_the_refined_pose_of_the_top_candidate():
+    def candidate(x_m, fitness):
+        return glq.GlobalLocalizationCandidate(
+            x_m=x_m,
+            y_m=0.0,
+            z_m=-10.0,
+            yaw_rad=0.0,
+            score=0.9,
+            hit_count=100,
+            point_count=512,
+            bbs_score=0.9,
+            registration_fitness=fitness,
+            registration_converged=True,
+            refined_pose=(x_m + 2.0, 0.0, -10.0, 0.0, 0.0, 0.0),
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(
+                registration_sensor_height_m=0.0,
+                registration_seed_slope=True,
+                near_search_restarts=True,
+            ),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        result = glq.GlobalLocalizationResult(
+            candidates=[candidate(5.0, 1.0), candidate(50.0, 3.0)],
+            scan_point_count=512,
+        )
+        # The 27th start fits best but ends 3.5 m from the cell: another place.
+        engine.registration_scorer = _RestartScorer({4: 0.3, 9: 0.4, 26: 0.1})
+        top, second = engine._restart_registration(np.zeros((8, 3)), result).candidates
+        assert len(engine.registration_scorer.poses) == 27
+        assert engine.registration_scorer.poses[13] == (
+            7.0,
+            0.0,
+            -10.0,
+            0.0,
+            0.01,
+            -0.1,
+        )
+        assert top.refined_fitness == 0.3
+        assert top.refined_pose[:3] == (5.5, 0.0, -10.0)
+        # What the answer is judged by stays.
+        assert top.registration_fitness == 1.0 and top.x_m == 5.0
+        assert second == result.candidates[1]
+
+        # No restart fits better: nothing changes.
+        engine.registration_scorer = _RestartScorer({})
+        assert engine._restart_registration(np.zeros((8, 3)), result) == result
+
+
 def test_registration_scorer_reports_the_ground_height():
     try:
         glq._append_module_dirs("g2_ndt_score")

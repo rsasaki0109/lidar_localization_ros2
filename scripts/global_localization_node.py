@@ -140,6 +140,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("near_search_min_inlier_ratio", 0.5)
         self.declare_parameter("near_search_angular_resolution_deg", 3.0)
         self.declare_parameter("near_search_max_scan_points", 1024)
+        # Opt-in: refine the near answer's top candidate from 27 starts around it. Its
+        # registration_fitness, which decides whether it is used, does not change.
+        self.declare_parameter("near_search_restarts", False)
         # A map-wide answer that names a place but registers worse than this is
         # searched again around that place: the coarse search can start the
         # registration where it ends a metre and some degrees off.
@@ -233,6 +236,7 @@ class GlobalLocalizationNode(Node):
             near_search_max_scan_points=int(
                 self.get_parameter("near_search_max_scan_points").value
             ),
+            near_search_restarts=bool(self.get_parameter("near_search_restarts").value),
             enable_registration_scoring=enable_registration_scoring,
             registration_refine_candidates=bool(
                 self.get_parameter("registration_refine_candidates").value
@@ -522,6 +526,8 @@ class GlobalLocalizationNode(Node):
                     "pitch_deg": round(math.degrees(p), 2),
                     "yaw_deg": round(math.degrees(yaw), 2),
                 }
+                if candidate.refined_fitness is not None:
+                    entry["refined"]["fitness"] = round(candidate.refined_fitness, 4)
             ranked.append(entry)
         return ranked
 

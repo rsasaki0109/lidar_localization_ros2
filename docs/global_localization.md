@@ -176,6 +176,14 @@ map points in the 13 x 7 m around the candidate; where the map shows less than h
 ground, or a slope above 0.3, the start stays level. It has no effect on a scan levelled with
 `odom_frame_id` -> `base_frame_id`.
 
+**`near_search_restarts`** (default false; launch argument `g2_near_search_restarts`)
+registers the best near answer again from 27 starts around where it ended (1.5 m along, 0.5 m
+up and down, 2 deg of pitch) and reports the best fitting pose, at most 3 m from the search
+cell, as its `refined` one with that `fitness`. It is for `supervisor_seed_refined_pose`: a
+standing robot that starts from a poor local optimum stays there. The `registration_fitness`
+the answer is judged by does not change, so no answer is accepted because of it. It needs a
+`g2_ndt_score` built from this version.
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0
