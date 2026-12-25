@@ -619,10 +619,74 @@ around each), one run each on 2026-12-24, the result was weaker:
   5 of the other 15, 10 s or more after the first reset (without the settings: 0.2-2.4 s at 3 of 9).
   At three of the five the replay without a kidnap is as far off at the same place, and at a
   fourth it is off by less. At the fifth it is not (0.9 m at most), while three runs of three after a
-  recovery were more than 2 m off there, for 0.3-3.4 s; the cause is not known.
+  recovery were more than 2 m off there, for 0.3-3.4 s. The cause is the tracking, not the
+  recovery: see [Keeping the pose after a recovery](#keeping-the-pose-after-a-recovery).
 - One drive and one vehicle still, and one run per place.
 
-An earlier version of this section said 6 of 18 without the settings, and that no robot moved
+##### Keeping the pose after a recovery
+
+In these replays each scan was seeded with the last NDT pose moved on by the twist
+(`use_twist_prediction`). NDT jumps 0.4-1.3 m along the road from scan to scan where the scene
+says little about it, the jumps add up, and the pose is metres off while each scan still
+registers. The twist smoother averages them out, with other weights than its defaults:
+
+```yaml
+use_gtsam_smoother: true
+gtsam_odom_sigma_x: 0.01          # default 0.05
+gtsam_ndt_sigma_x: 0.5            # default 0.1
+gtsam_ndt_sigma_y: 0.3            # default 0.1
+gtsam_fitness_nominal: 0.2        # default 1.0
+gtsam_initial_sigma_xy: 1.0       # default 0 (off): a reset is not exact
+gtsam_initial_sigma_yaw: 0.1      # default 0 (off)
+gtsam_z_gain: 0.4                 # default 1 (NDT as it is)
+gtsam_roll_pitch_gain: 0.4        # default 1
+```
+
+```bash
+supervisor_standdown_rearm_sec:=5.0   # default 0 (off), global_localization_recovery.launch.py
+```
+
+The weights were tuned on six stretches, five of them among the 18 places above. 100 s from
+each of the 18 places **without a kidnap**, one run each:
+
+| | without the smoother | smoother |
+| --- | --- | --- |
+| more than 2 m off, 13 places not used for tuning | 36.6 s | **11.3 s**, 11.0 of them at the place with the doubtful reference |
+| no pose, the same 13 | 175.7 s | **9.6 s** |
+| horizontal RMSE, median of the 13 | 0.52 m | **0.33 m** |
+| more than 2 m off / no pose, all 18 | 107.4 / 189.5 s | 11.3 / 10.7 s |
+
+With the smoother's default weights the 13 were more than 2 m off for 103.9 s.
+
+**With the kidnaps and all three settings** above, one run each:
+
+| | without the smoother | smoother and `standdown_rearm_sec` |
+| --- | --- | --- |
+| moved again | 16 of 18, median 17.7 s, at most 26.4 s | 16 of 18, median 19.8 s, at most 35.5 s |
+| and still moving at the end | 13 | **15** |
+| of these, at the 13 places not used for tuning | 11 moved, 10 still moving | 11 moved, 11 still moving |
+| gate open, pose more than 2 m off (without the place with the doubtful reference) | 17.7 s at 5 places | **0 s** |
+
+- With the same settings the 18 kidnaps of the tuned stretch above all moved again, after
+  19.9 s (median, at most 37.5 s), none with the pose more than 2 m off.
+- `supervisor_standdown_rearm_sec` ends a deadlock that is older than the smoother. A request
+  raised again while the check of a reset runs was taken for the old one: the supervisor waited
+  for it to clear, the vehicle for the gate. Two of the three vehicles above that moved and
+  stopped for good without the smoother were stuck there. One of the 18 with it needed the new
+  search and moved after 35.5 s.
+- The result varies from run to run. In the 18 runs before the last change to the smoother 15
+  moved again, and one drove 11 s with the pose 2.5 m off: a reset 2.7 m off, held by the same
+  scan seen 60 times at a standstill. Scans of a standing vehicle count as one now. No later
+  run had so bad a reset, so only a unit test shows that this works. In one of four runs at
+  that place all five answers were withheld as aliased and the supervisor gave up; the
+  vehicle stayed where it was.
+- `/localization` and the gate judge NDT's fitness and inlier ratio, not how far the smoothed
+  pose is from NDT's.
+- The smoother takes about 2.5 ms per scan with its 50 pose window (release build).
+- `param/istanbul_gtsam_smoother.yaml` keeps its weights. These were tried on this one drive,
+  with a twist from the vehicle; one from wheels that slip needs a larger `gtsam_odom_sigma_x`.
+
+An earlier version of the section above said 6 of 18 without the settings, and that no robot moved
 with a wrong pose. Both came from a replay that repeated a recorded cloud until the vehicle
 reached the next one, so the scene of a crawling vehicle jumped by up to 2 m. In 1 of those
 18 the gate was open for 2.0 s with the pose more than 2 m off, and in 3 of 16 later ones for
