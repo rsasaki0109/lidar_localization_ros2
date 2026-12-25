@@ -30,8 +30,18 @@ jobs:
         run: shellcheck scripts/*.sh docker/*.sh
 
   humble_build:
-    name: Build on Humble
-    runs-on: ubuntu-22.04
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Build on Humble
+            runner: ubuntu-22.04
+            cache: humble
+          - name: Build on Humble (ARM)
+            runner: ubuntu-22.04-arm
+            cache: arm64-humble
+    runs-on: ${{ matrix.runner }}
     container: ros:humble
     steps:
       - uses: actions/checkout@v5
@@ -61,8 +71,8 @@ jobs:
         uses: actions/cache@v5
         with:
           path: ~/.ccache
-          key: ccache-g0-humble-${{ github.sha }}
-          restore-keys: ccache-g0-humble-
+          key: ccache-g0-${{ matrix.cache }}-${{ github.sha }}
+          restore-keys: ccache-g0-${{ matrix.cache }}-
       - name: Build packages
         run: |
           source /opt/ros/humble/setup.bash

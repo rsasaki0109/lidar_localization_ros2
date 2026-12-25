@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
+  C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
+  ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up
+  to 4 GB of memory per compiler process (docs/mid360_legged_jetson.md, "Building on the Jetson").
 - **G2 answers on a busy computer.** With `bbs_num_threads: 4` and two of four cores taken by
   other programs, waiting OpenMP threads spun and no search finished within the supervisor's
   45 s: the robot never recovered. The node now sets `OMP_WAIT_POLICY=passive` unless the

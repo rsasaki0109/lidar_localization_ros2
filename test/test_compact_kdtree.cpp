@@ -19,6 +19,17 @@ namespace
 using Point = pcl::PointXYZI;
 using Cloud = pcl::PointCloud<Point>;
 
+// Bit-identical squared distances, except where the compiler fuses a multiply and an
+// add (ARM): PCL's prebuilt FLANN and this build then round the last digits differently.
+bool sameDistance(float a, float b)
+{
+#ifdef __FP_FAST_FMAF
+  return std::abs(a - b) <= 4.0f * std::numeric_limits<float>::epsilon() * std::max(a, b);
+#else
+  return a == b;
+#endif
+}
+
 Point makePoint(float x, float y, float z)
 {
   Point p;
@@ -87,8 +98,7 @@ void checkSame(
       const int b = compact.nearestKSearch(q, k, compact_indices, compact_distances);
       assert(a == b);
       for (int i = 0; i < a; ++i) {
-        // Bit-identical squared distances.
-        assert(flann_distances[i] == compact_distances[i]);
+        assert(sameDistance(flann_distances[i], compact_distances[i]));
         // The index names a point at that distance.
         const Point & p = cloud[compact_indices[i]];
         const float dx = q.x - p.x;
@@ -97,7 +107,7 @@ void checkSame(
         float d = dx * dx;
         d += dy * dy;
         d += dz * dz;
-        assert(d == compact_distances[i]);
+        assert(sameDistance(d, compact_distances[i]));
       }
     }
     for (const double radius : {0.3, 1.5}) {
@@ -105,12 +115,13 @@ void checkSame(
       const int b = compact.radiusSearch(q, radius, compact_indices, compact_distances);
       assert(a == b);
       std::sort(flann_distances.begin(), flann_distances.end());
-      assert(flann_distances == compact_distances);
+      assert(std::equal(flann_distances.begin(), flann_distances.end(),
+        compact_distances.begin(), compact_distances.end(), sameDistance));
       assert(std::is_sorted(compact_distances.begin(), compact_distances.end()));
       if (b > 3) {
         assert(compact.radiusSearch(q, radius, compact_indices, compact_distances, 3) == 3);
         assert(std::equal(compact_distances.begin(), compact_distances.end(),
-          flann_distances.begin()));
+          flann_distances.begin(), sameDistance));
       }
     }
   }
