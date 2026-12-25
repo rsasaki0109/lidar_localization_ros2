@@ -169,6 +169,12 @@ class SupervisorParams:
     # the reset, while the localizer tracks stably and requests nothing; then resume
     # the episode as for a mismatch. 0 = resume at the first such answer.
     cross_check_ambiguous_retries: int = 0
+    # After a confirmed recovery, resume the episode when the request stays raised
+    # this long (s) without clearing once; 0 = wait for the request edge forever. A
+    # request raised again while the verify query runs never shows that edge, and a
+    # vehicle that waits for it stands on a scan that will not clear it: both wait
+    # for good. The attempts already spent still count against max_attempts.
+    standdown_rearm_sec: float = 0.0
     # Odom bridge: try a candidate built from map -> odom(last accepted) x
     # odom -> base_link(now) -- see the node's TF lookup -- before spending a G2
     # BBS query. An external LIO front end (e.g. GLIM) with low relative odom
@@ -212,6 +218,9 @@ class SupervisorState:
     alias_confirmed: bool = False
     # Verify queries repeated for the reset under check (cross_check_ambiguous_retries).
     cross_check_retries: int = 0
+    # Attempts spent before the confirmation, for standdown_rearm_sec: the bound
+    # holds until the request clears.
+    confirmed_attempts: int = 0
     # Which source the reset currently being settled came from: "bbs" (a G2
     # candidate, possibly walked) or "odom_bridge" (see SupervisorParams).
     # Determines which failure-handling branch STATE_SETTLING takes.
@@ -306,6 +315,7 @@ _EPISODE_RESET_FIELDS = {
     "last_recovery_fitness_observed_sec": None,
     "alias_confirmed": False,
     "cross_check_retries": 0,
+    "confirmed_attempts": 0,
     "active_source": "bbs",
     "odom_bridge_attempts": 0,
     "odom_bridge_exhausted": False,
@@ -319,6 +329,9 @@ def _standdown_confirmed(state: SupervisorState) -> SupervisorState:
         _EPISODE_RESET_FIELDS,
         name=STATE_STANDDOWN,
         attempts=0,
+        confirmed_attempts=state.attempts,
+        # standdown_rearm_sec counts from here.
+        request_since_sec=None,
         last_reset_sec=None,
         cooldown_since_sec=None,
         query_issued_sec=None,
@@ -836,7 +849,24 @@ def decide(
                 "standdown_cleared",
                 _reset_to_idle(state, request_since_sec=None),
             )
-        return SupervisorDecision(ACTION_NONE, "standdown", state)
+        if obs.external_reset:
+            # A pose from someone else: give it the full time, and a clean slate.
+            state = replace(state, request_since_sec=now, confirmed_attempts=0)
+        if (
+            params.standdown_rearm_sec <= 0.0
+            or now - state.request_since_sec < params.standdown_rearm_sec
+        ):
+            return SupervisorDecision(ACTION_NONE, "standdown", state)
+        resumed = replace(
+            state, attempts=state.confirmed_attempts, confirmed_attempts=0
+        )
+        if resumed.attempts >= params.max_attempts:
+            return SupervisorDecision(
+                ACTION_GIVE_UP, "attempts_exhausted", _to_exhausted(resumed)
+            )
+        return SupervisorDecision(
+            ACTION_NONE, "standdown_rearmed", replace(resumed, name=STATE_AWAIT_QUERY)
+        )
 
     if name == STATE_EXHAUSTED:
         # Latched until the underlying problem clears (request drops) -- the node

@@ -101,6 +101,10 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("gtsam_fitness_scale_factor", 2.0);
   declare_parameter("gtsam_fitness_reject", 50.0);
   declare_parameter("gtsam_huber_k", 1.345);
+  declare_parameter("gtsam_initial_sigma_xy", 0.0);
+  declare_parameter("gtsam_initial_sigma_yaw", 0.0);
+  declare_parameter("gtsam_z_gain", 1.0);
+  declare_parameter("gtsam_roll_pitch_gain", 1.0);
   declareImuPreintegrationParameters();
   declareHealthParameters();
   declare_parameter("enable_debug", false);

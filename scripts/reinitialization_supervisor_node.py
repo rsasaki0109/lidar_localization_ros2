@@ -128,6 +128,7 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("confirm_cross_check", True)
         self.declare_parameter("cross_check_mismatch_m", 5.0)
         self.declare_parameter("cross_check_ambiguous_retries", 0)
+        self.declare_parameter("standdown_rearm_sec", 0.0)
         # Before publishing any BBS reset, require successive BBS fixes to
         # describe the same relative SE(2) motion as the odom bridge. This is a
         # shadow gate: withheld fixes never touch /initialpose or public TF.
@@ -241,6 +242,7 @@ class ReinitializationSupervisorNode(Node):
             cross_check_ambiguous_retries=int(
                 self.get_parameter("cross_check_ambiguous_retries").value
             ),
+            standdown_rearm_sec=float(self.get_parameter("standdown_rearm_sec").value),
             use_odom_bridge_candidate=bool(
                 self.get_parameter("use_odom_bridge_candidate").value
             ),
@@ -932,6 +934,7 @@ class ReinitializationSupervisorNode(Node):
             "recovery_unconfirmed",
             "stale_answer_requery",
             "standdown_cleared",
+            "standdown_rearmed",
             "confirm_cross_check_query",
             "self_clear_cross_check_query",
             "cross_check_mismatch",

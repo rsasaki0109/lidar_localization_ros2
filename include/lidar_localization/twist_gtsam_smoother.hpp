@@ -15,8 +15,9 @@
  * Sliding-window smoother fusing twist odometry with NDT measurements.
  *
  * Uses Pose2 (x, y, yaw) for the planar component.
- * Z, roll, pitch are taken directly from the latest NDT result; between
- * updates the predicted z follows the slope of the twist motion.
+ * Z, roll, pitch are taken from the latest NDT result, blended with the prediction when
+ * z_gain or roll_pitch_gain is below 1; between updates the predicted z follows the slope
+ * of the twist motion.
  *
  * Factors:
  *   - Between: twist odometry between scan timestamps (each twist message counts
@@ -45,6 +46,20 @@ public:
 
     double huber_k = 1.345;
 
+    // How far off the pose given to initialize() may be. 0: it is taken as exact and
+    // held for the whole window, so measurements cannot correct a wrong start.
+    double initial_sigma_xy = 0.0;
+    double initial_sigma_yaw = 0.0;
+
+    // Share of the difference between the measured and the predicted z, and between the
+    // measured and the previous roll and pitch, that one update takes in steady tracking.
+    // 1: the NDT value as it is. Below 1 it is a scalar Kalman filter: the first updates
+    // after initialize() take more, and a scan with a fitness above fitness_nominal less
+    // (its variance grows with (fitness / fitness_nominal) ^
+    // (fitness_scale_factor / 2)).
+    double z_gain = 1.0;
+    double roll_pitch_gain = 1.0;
+
     int window_size = 50;
   };
 
@@ -61,6 +76,8 @@ public:
     folded_ = Motion{};
     pending_steps_.clear();
     latest_z_ = 0.0;
+    z_filter_ = ScalarFilter{};
+    attitude_filter_ = ScalarFilter{};
   }
 
   bool isInitialized() const { return initialized_; }
@@ -73,7 +90,8 @@ public:
     entry.x = px;
     entry.y = py;
     entry.yaw = yaw;
-    entry.has_ndt = true;
+    entry.uncertain_start = startIsUncertain();
+    entry.has_ndt = !entry.uncertain_start;
     entry.ndt_x = px;
     entry.ndt_y = py;
     entry.ndt_yaw = yaw;
@@ -158,6 +176,25 @@ public:
     entry.x = prev.x + c * odom.dx - s * odom.dy;
     entry.y = prev.y + s * odom.dx + c * odom.dy;
     entry.yaw = normalizeAngle(prev.yaw + odom.dyaw);
+    if (startIsUncertain() && hardlyMoved(poses_.back(), odom)) {
+      // A standing vehicle sees the same scan again, which says nothing new: 60 of them
+      // must not hold a wrong start against the scans that follow. The newest one stands
+      // for all of them.
+      const PoseEntry last = poses_.back();
+      const double cos_last = std::cos(last.odom_dyaw);
+      const double sin_last = std::sin(last.odom_dyaw);
+      entry.odom_dx = last.odom_dx + cos_last * odom.dx - sin_last * odom.dy;
+      entry.odom_dy = last.odom_dy + sin_last * odom.dx + cos_last * odom.dy;
+      entry.odom_dyaw = last.odom_dyaw + odom.dyaw;
+      if (!entry.has_ndt) {
+        entry.has_ndt = last.has_ndt;
+        entry.ndt_x = last.ndt_x;
+        entry.ndt_y = last.ndt_y;
+        entry.ndt_yaw = last.ndt_yaw;
+        entry.ndt_fitness = last.ndt_fitness;
+      }
+      poses_.pop_back();
+    }
     poses_.push_back(entry);
 
     // Trim sliding window
@@ -168,9 +205,44 @@ public:
     // Optimize the window
     optimize();
 
-    latest_z_ = pz;
+    if (params_.z_gain >= 1.0) {
+      latest_z_ = pz;
+    } else {
+      latest_z_ += climb(odom);
+      if (accept_ndt) {
+        const double innovation = pz - latest_z_;
+        const bool settled = z_filter_.variance >= 0.0 && z_filter_.variance < 1.0;
+        const double gain =
+          z_filter_.gain(params_.z_gain, measurementVariance(fitness_score));
+        latest_z_ += gain * innovation;
+        if (settled && std::abs(odom.dx) > kMinSlopeTravel) {
+          // Faster at first: 1/10, 1/11, ... down to the steady gain.
+          const double offset_gain = std::max(kSlopeOffsetGain, 1.0 / (10.0 + slope_updates_));
+          ++slope_updates_;
+          slope_offset_ = std::min(
+            kMaxSlopeOffset, std::max(
+              -kMaxSlopeOffset, slope_offset_ + offset_gain * gain * innovation / odom.dx));
+        }
+      }
+    }
 
     return accept_ndt;
+  }
+
+  // Move ROLL and PITCH (rad) towards the measured ones, once per scan.
+  void updateAttitude(
+    float & roll, float & pitch, double measured_roll, double measured_pitch,
+    double fitness_score)
+  {
+    double gain = 1.0;
+    if (params_.roll_pitch_gain < 1.0) {
+      gain = attitude_filter_.gain(
+        params_.roll_pitch_gain, measurementVariance(fitness_score));
+    }
+    roll = static_cast<float>(
+      gain >= 1.0 ? measured_roll : roll + gain * normalizeAngle(measured_roll - roll));
+    pitch = static_cast<float>(
+      gain >= 1.0 ? measured_pitch : pitch + gain * normalizeAngle(measured_pitch - pitch));
   }
 
   double px() const
@@ -242,6 +314,48 @@ private:
   };
 
   static constexpr std::size_t kMaxPendingSteps = 4000;
+  // The slope offset settles in 1 / gain scans; no scan with less travel (m) counts.
+  static constexpr double kSlopeOffsetGain = 0.02;
+  static constexpr double kMinSlopeTravel = 0.2;
+  static constexpr double kMaxSlopeOffset = 0.1;
+  // Scans within this travel (m, rad) count as one.
+  static constexpr double kSamePlaceM = 0.2;
+  static constexpr double kSamePlaceYaw = 0.02;
+
+  // The z motion of MOTION. A body does not point exactly where it drives (on the Istanbul
+  // vehicle about 1 deg nose down), which adds up to 0.35 m/s at 20 m/s.
+  double climb(const Motion & motion) const
+  {
+    return params_.z_gain < 1.0 ? motion.dz + slope_offset_ * motion.dx : motion.dz;
+  }
+
+  // Variances are in units of a well fitting measurement's.
+  struct ScalarFilter
+  {
+    double variance{-1.0};  // < 0: nothing measured yet
+
+    // The share of the innovation to take; STEADY_GAIN is what it settles at.
+    double gain(double steady_gain, double measurement_variance)
+    {
+      if (variance < 0.0) {
+        variance = measurement_variance;
+        return 1.0;
+      }
+      variance += steady_gain * steady_gain / (1.0 - steady_gain);
+      const double k = variance / (variance + measurement_variance);
+      variance *= 1.0 - k;
+      return k;
+    }
+  };
+
+  // Milder than for x and y: nothing but the scans measures z, roll and pitch, and a filter
+  // that waits for a good fit over a crest or a dip never gets one again.
+  double measurementVariance(double fitness_score) const
+  {
+    return std::pow(
+      std::max(fitness_score / params_.fitness_nominal, 1.0),
+      0.5 * params_.fitness_scale_factor);
+  }
 
   Motion motionThrough(double stamp_sec) const
   {
@@ -262,7 +376,7 @@ private:
     double pred_x = p.x + c * motion.dx - s * motion.dy;
     double pred_y = p.y + s * motion.dx + c * motion.dy;
     double pred_yaw = p.yaw + motion.dyaw;
-    return buildMatrix(pred_x, pred_y, latest_z_ + motion.dz, pred_yaw, roll, pitch);
+    return buildMatrix(pred_x, pred_y, latest_z_ + climb(motion), pred_yaw, roll, pitch);
   }
 
   Eigen::Matrix4f buildMatrix(double px, double py, double pz, double yaw_val,
@@ -290,7 +404,22 @@ private:
     bool has_ndt{false};
     double ndt_x{0.0}, ndt_y{0.0}, ndt_yaw{0.0};
     double ndt_fitness{0.0};
+    // The start pose (ndt_x, ndt_y, ndt_yaw) with initial_sigma_xy and _yaw.
+    bool uncertain_start{false};
   };
+
+  bool startIsUncertain() const
+  {
+    return params_.initial_sigma_xy > 0.0 && params_.initial_sigma_yaw > 0.0;
+  }
+
+  // Whether ODOM keeps the vehicle at the place of the scan of LAST.
+  static bool hardlyMoved(const PoseEntry & last, const Motion & odom)
+  {
+    return last.has_odom &&
+           std::hypot(last.odom_dx, last.odom_dy) + std::hypot(odom.dx, odom.dy) < kSamePlaceM &&
+           std::abs(last.odom_dyaw) + std::abs(odom.dyaw) < kSamePlaceYaw;
+  }
 
   static double normalizeAngle(double a)
   {
@@ -334,9 +463,24 @@ private:
       }
 
       // Anchor first pose in window
-      double anchor_weight = 1e6;
-      for (int k = 0; k < 3; ++k)
-        H(k, k) += anchor_weight;
+      const auto & first = poses_.front();
+      if (first.uncertain_start) {
+        const double w_xy = 1.0 / (params_.initial_sigma_xy * params_.initial_sigma_xy);
+        const double w_yaw = 1.0 / (params_.initial_sigma_yaw * params_.initial_sigma_yaw);
+        const Eigen::Vector3d weight(w_xy, w_xy, w_yaw);
+        const Eigen::Vector3d err(
+          first.x - first.ndt_x, first.y - first.ndt_y,
+          normalizeAngle(first.yaw - first.ndt_yaw));
+        for (int k = 0; k < 3; ++k) {
+          H(k, k) += weight(k);
+          b(k) += weight(k) * err(k);
+        }
+      } else {
+        const double anchor_weight = 1e6;
+        for (int k = 0; k < 3; ++k) {
+          H(k, k) += anchor_weight;
+        }
+      }
 
       // Odometry between factors
       for (int i = 1; i < n; ++i) {
@@ -469,6 +613,10 @@ private:
   std::deque<TwistStep> pending_steps_;
 
   double latest_z_{0.0};
+  ScalarFilter z_filter_;
+  double slope_offset_{0.0};  // a property of the vehicle: kept over reset()
+  double slope_updates_{0.0};
+  ScalarFilter attitude_filter_;
 };
 
 #endif  // TWIST_GTSAM_SMOOTHER_HPP_

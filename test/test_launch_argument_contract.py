@@ -344,6 +344,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "supervisor_confirm_cross_check",
             "supervisor_cross_check_mismatch_m",
             "supervisor_cross_check_ambiguous_retries",
+            "supervisor_standdown_rearm_sec",
             "supervisor_max_seed_speed_mps",
             "supervisor_max_seed_latency_sec",
             "supervisor_max_walk_answer_age_sec",

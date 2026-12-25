@@ -162,6 +162,150 @@ void test_roll_and_pitch_scale_the_heading_rate()
   assert(near(yaw_of(pitched.predictedPoseMatrix(0, 0)), 0.1 / std::cos(deg(30.0)), 1e-5));
 }
 
+// The start pose can be off (a /initialpose, a G2 reset). Held as exact, it bends the
+// whole window; with a start sigma the measurements correct it within a second.
+void test_a_wrong_start_is_corrected_only_with_a_start_sigma()
+{
+  const double start_yaw = deg(3.0);
+  double error_exact = 0.0;
+  double error_uncertain = 0.0;
+  for (const bool uncertain : {false, true}) {
+    TwistGtsamSmoother::Params params;
+    params.ndt_sigma_x = params.ndt_sigma_y = 0.3;
+    params.fitness_scale_factor = 0.0;
+    if (uncertain) {
+      params.initial_sigma_xy = 1.0;
+      params.initial_sigma_yaw = 0.1;
+    }
+    TwistGtsamSmoother smoother;
+    smoother.setParams(params);
+    smoother.initialize(-1.0, 0.5, 0.0, start_yaw, 0.0);
+    for (int scan = 1; scan <= 10; ++scan) {
+      drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+      assert(smoother.update(2.0 * scan, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+    }
+    const double error = std::hypot(smoother.px() - 20.0, smoother.py()) +
+      20.0 * std::abs(smoother.yaw());
+    (uncertain ? error_uncertain : error_exact) = error;
+  }
+  assert(error_uncertain < 0.2);
+  assert(error_exact > 2.0 * error_uncertain);
+}
+
+// The start sigma leaves one odd measurement a small say, as before.
+void test_an_odd_measurement_hardly_moves_an_uncertain_start_later()
+{
+  TwistGtsamSmoother::Params params;
+  params.odom_sigma_x = 0.02;
+  params.ndt_sigma_x = params.ndt_sigma_y = 0.3;
+  params.fitness_scale_factor = 0.0;
+  params.initial_sigma_xy = 1.0;
+  params.initial_sigma_yaw = 0.1;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(0.0, 0.0, 0.0, 0.0, 0.0);
+  for (int scan = 1; scan <= 60; ++scan) {
+    drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+    const double off = scan == 60 ? 1.3 : 0.0;
+    assert(smoother.update(2.0 * scan + off, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+  }
+  assert(std::abs(smoother.px() - 120.0) < 0.3);
+}
+
+// With gains below 1 one odd z, roll or pitch moves the track by its share only, a badly
+// fitting one by less, and the slope of the twist motion carries z between measurements.
+void test_gains_hold_z_and_attitude_against_an_odd_measurement()
+{
+  const double pitch = deg(-5.0);  // nose up: climbing
+  const double climb = 2.0 * std::tan(-pitch);
+  double moved_z[2];
+  double moved_roll[2];
+  for (const bool bad_fit : {false, true}) {
+    TwistGtsamSmoother::Params params;
+    params.z_gain = 0.2;
+    params.roll_pitch_gain = 0.2;
+    params.fitness_nominal = 0.2;
+    TwistGtsamSmoother smoother;
+    smoother.setParams(params);
+    smoother.initialize(0.0, 0.0, 5.0, 0.0, 0.0);
+    float roll = static_cast<float>(deg(4.0));
+    float level = 0.0F;
+    for (int scan = 1; scan <= 60; ++scan) {
+      drive(smoother, 20.0 / std::cos(pitch), 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
+      smoother.updateAttitude(roll, level, deg(1.0), 0.0, 0.2);
+      assert(smoother.update(2.0 * scan, 0.0, climb * scan, 0.0, 0.2, 0.1 * scan + 0.005));
+      if (scan == 1) {  // the first measurement is taken as it is, whatever the start said
+        assert(near(smoother.pz(), climb, 1e-6));
+        assert(near(roll, deg(1.0), 1e-6));
+      }
+    }
+    assert(near(smoother.pz(), climb * 60, 1e-3));
+    drive(smoother, 20.0 / std::cos(pitch), 0.0, 6.0, 6.1, 0.0, pitch);
+    const double fitness = bad_fit ? 2.0 : 0.2;
+    smoother.updateAttitude(roll, level, deg(6.0), 0.0, fitness);
+    assert(smoother.update(122.0, 0.0, climb * 61 - 1.0, 0.0, fitness, 6.105));
+    moved_z[bad_fit] = climb * 61 - smoother.pz();
+    moved_roll[bad_fit] = roll - deg(1.0);
+  }
+  assert(near(moved_z[0], 0.2, 5e-3));
+  assert(near(moved_roll[0], deg(1.0), deg(0.03)));
+  assert(moved_z[1] > 0.0 && moved_z[1] < 0.25 * moved_z[0]);
+  assert(moved_roll[1] > 0.0 && moved_roll[1] < 0.25 * moved_roll[0]);
+}
+
+// A body that points 1 deg below its way must not sink while no scan can be trusted.
+void test_the_slope_offset_of_the_body_is_learned()
+{
+  TwistGtsamSmoother::Params params;
+  params.z_gain = 0.2;
+  params.fitness_nominal = 0.2;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(0.0, 0.0, 0.0, 0.0, 0.0);
+  const double pitch = deg(1.0);
+  for (int scan = 1; scan <= 400; ++scan) {
+    drive(smoother, 20.0, 0.0, 0.1 * (scan - 1), 0.1 * scan, 0.0, pitch);
+    assert(smoother.update(2.0 * scan, 0.0, 0.0, 0.0, 0.2, 0.1 * scan + 0.005));
+  }
+  assert(std::abs(smoother.pz()) < 0.01);
+  // 5 s without a scan: 1.7 m down without the offset.
+  drive(smoother, 20.0, 0.0, 40.0, 45.0, 0.0, pitch);
+  assert(std::abs(smoother.predictedPoseMatrix(0, 0)(2, 3)) < 0.1);
+}
+
+// A reset 2.5 m off, held at a standstill by scans that agree with it (one scene, seen 60
+// times, is one measurement): once the vehicle
+// drives and the scans say otherwise, the track must follow within about a second.
+void test_a_track_that_settled_wrong_follows_the_scans()
+{
+  TwistGtsamSmoother::Params params;
+  params.odom_sigma_x = 0.01;
+  params.ndt_sigma_x = 0.5;
+  params.ndt_sigma_y = 0.3;
+  params.fitness_nominal = 0.2;
+  params.initial_sigma_xy = 1.0;
+  params.initial_sigma_yaw = 0.1;
+  TwistGtsamSmoother smoother;
+  smoother.setParams(params);
+  smoother.initialize(-2.5, 0.0, 0.0, 0.0, 0.0);
+  for (int scan = 1; scan <= 60; ++scan) {
+    drive(smoother, 0.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+    assert(smoother.update(-2.5, 0.0, 0.0, 0.0, 0.38, 0.1 * scan + 0.005));
+  }
+  for (int scan = 61; scan <= 72; ++scan) {
+    drive(smoother, 10.0, 0.0, 0.1 * (scan - 1), 0.1 * scan);
+    const double x = 1.0 * (scan - 60);
+    // One bad scan in between hardly counts.
+    const bool bad = scan == 65;
+    assert(smoother.update(x + (bad ? 4.0 : 0.0), 0.0, 0.0, 0.0, bad ? 3.0 : 0.1,
+      0.1 * scan + 0.005));
+  }
+  assert(std::abs(smoother.px() - 12.0) < 0.2);
+  // The twist received after the scan is kept over the new start.
+  drive(smoother, 10.0, 0.0, 7.2, 7.5);
+  assert(std::abs(x_of(smoother.predictedPoseMatrix(0, 0)) - 15.0) < 0.2);
+}
+
 }  // namespace
 
 int main()
@@ -174,5 +318,10 @@ int main()
   test_climbing_moves_the_predicted_seed_up();
   test_update_takes_z_from_ndt_and_keeps_the_later_climb();
   test_roll_and_pitch_scale_the_heading_rate();
+  test_a_wrong_start_is_corrected_only_with_a_start_sigma();
+  test_an_odd_measurement_hardly_moves_an_uncertain_start_later();
+  test_gains_hold_z_and_attitude_against_an_odd_measurement();
+  test_the_slope_offset_of_the_body_is_learned();
+  test_a_track_that_settled_wrong_follows_the_scans();
   return 0;
 }

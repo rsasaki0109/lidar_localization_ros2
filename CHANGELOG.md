@@ -4,7 +4,9 @@
 
 - New opt-in settings for a robot that stops after losing its place and so asks G2 about the
   same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
-  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7:
+  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7;
+  at 18 other places of the drive, not used for tuning, 16 moved again instead of 9, and 13 were
+  still moving at the end instead of 8:
   - G2 `near_search_radius_m` (default 0, off; launch argument `g2_near_search_radius_m`) also
     searches around the last trusted pose when the map-wide answer names no place. The
     supervisor uses that answer only then, up to a registration fitness of
@@ -15,6 +17,16 @@
   - Supervisor `seed_refined_pose` (default false; launch argument
     `supervisor_seed_refined_pose`): a reset starts where G2's registration converged, with
     its roll and pitch, instead of level at the search cell.
+- Twist smoother (`use_gtsam_smoother`), all opt-in: `gtsam_initial_sigma_xy` and
+  `gtsam_initial_sigma_yaw` let the scans correct the pose it starts from (and count the scans
+  of a standing vehicle as one); `gtsam_z_gain` and `gtsam_roll_pitch_gain` filter z, roll and
+  pitch against the prediction. With the weights of docs/runtime.md, "Keeping the pose after a
+  recovery", the pose was more than 2 m off for 11.3 s instead of 36.6 s and missing for 9.6 s
+  instead of 175.7 s, on 13 stretches of 100 s of the Istanbul drive not used for tuning.
+- New opt-in supervisor parameter `standdown_rearm_sec` (default 0, off; launch argument
+  `supervisor_standdown_rearm_sec`): a reinitialization request raised again while a reset was
+  being checked no longer leaves the supervisor waiting for it to clear and the stopped robot
+  waiting for the gate.
 - `istanbul_dropout_replay.py --obey-gate` replays a vehicle that brakes, stands and drives
   again as the safety gate says.
 - The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same

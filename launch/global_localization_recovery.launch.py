@@ -270,6 +270,11 @@ def generate_launch_description():
                         'names no place (empty, weak or aliased) and the localizer '
                         'tracks stably, instead of searching for a new reset at once.'),
         DeclareLaunchArgument(
+            'supervisor_standdown_rearm_sec', default_value='0.0',
+            description='After a confirmed recovery, resume when the reinitialization '
+                        'request stays raised this long (s) without clearing once. '
+                        '0 = wait until it clears.'),
+        DeclareLaunchArgument(
             'supervisor_enable_bbs_shadow_motion_gate', default_value='false',
             description='Withhold BBS resets until successive global fixes have '
                         'relative SE(2) motion consistent with the odom bridge.'),
@@ -643,6 +648,8 @@ def generate_launch_description():
             'cross_check_ambiguous_retries': ParameterValue(
                 LaunchConfiguration('supervisor_cross_check_ambiguous_retries'),
                 value_type=int),
+            'standdown_rearm_sec': ParameterValue(
+                LaunchConfiguration('supervisor_standdown_rearm_sec'), value_type=float),
             'enable_bbs_shadow_motion_gate': ParameterValue(
                 supervisor_enable_bbs_shadow_motion_gate, value_type=bool),
             'bbs_shadow_required_samples': ParameterValue(
