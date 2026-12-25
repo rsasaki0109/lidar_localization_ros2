@@ -140,6 +140,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("near_search_min_inlier_ratio", 0.5)
         self.declare_parameter("near_search_angular_resolution_deg", 3.0)
         self.declare_parameter("near_search_max_scan_points", 1024)
+        # Opt-in: refine the top candidate from 27 starts around where it ended. Its
+        # registration_fitness, which decides whether it is used, does not change.
+        self.declare_parameter("registration_restarts", False)
         # A map-wide answer that names a place but registers worse than this is
         # searched again around that place: the coarse search can start the
         # registration where it ends a metre and some degrees off.
@@ -168,6 +171,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("ndt_scan_max_range", 0.0)
         self.declare_parameter("registration_seed_z_m", 0.0)
         self.declare_parameter("registration_sensor_height_m", -1.0)
+        # Opt-in: register each candidate also from the tilt of the map's ground
+        # there and keep the better fit. Without effect on a scan levelled with odom_frame_id -> base_frame_id.
+        self.declare_parameter("registration_seed_slope", False)
         self.declare_parameter("candidate_source", "bbs")
         self.declare_parameter("reference_csv", "")
         self.declare_parameter("route_time_radius_sec", 20.0)
@@ -230,6 +236,9 @@ class GlobalLocalizationNode(Node):
             near_search_max_scan_points=int(
                 self.get_parameter("near_search_max_scan_points").value
             ),
+            registration_restarts=bool(
+                self.get_parameter("registration_restarts").value
+            ),
             enable_registration_scoring=enable_registration_scoring,
             registration_refine_candidates=bool(
                 self.get_parameter("registration_refine_candidates").value
@@ -264,6 +273,9 @@ class GlobalLocalizationNode(Node):
             ),
             registration_sensor_height_m=float(
                 self.get_parameter("registration_sensor_height_m").value
+            ),
+            registration_seed_slope=bool(
+                self.get_parameter("registration_seed_slope").value
             ),
             candidate_source=candidate_source,
             reference_csv=reference_csv or None,
@@ -516,6 +528,8 @@ class GlobalLocalizationNode(Node):
                     "pitch_deg": round(math.degrees(p), 2),
                     "yaw_deg": round(math.degrees(yaw), 2),
                 }
+                if candidate.refined_fitness is not None:
+                    entry["refined"]["fitness"] = round(candidate.refined_fitness, 4)
             ranked.append(entry)
         return ranked
 
@@ -548,11 +562,13 @@ class GlobalLocalizationNode(Node):
                 rotation = quaternion_matrix(q.x, q.y, q.z, q.w)
                 translation = np.array([v.x, v.y, v.z])
         roll = pitch = 0.0
+        self.engine.scan_levelled = False
         if self.base_frame_id and self.odom_frame_id:
             transform = self._lookup(
                 self.odom_frame_id, self.base_frame_id, cloud.header.stamp
             )
             if transform is not None:
+                self.engine.scan_levelled = True
                 q = transform.transform.rotation
                 roll, pitch, level = level_attitude(
                     quaternion_matrix(q.x, q.y, q.z, q.w)

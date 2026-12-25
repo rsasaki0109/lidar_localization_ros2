@@ -812,6 +812,162 @@ def test_flat_candidates_are_scored_at_the_ground_plus_the_sensor_height():
             assert sorted(c.z_m for c in ranked) == sorted(expected)
 
 
+class _SlopeScorer(_GroundScorer):
+    def ground_tilt(self, x, y, yaw):
+        return (0.01, -0.1)
+
+
+def test_candidates_are_registered_also_from_the_slope_when_asked():
+    candidate = glq.GlobalLocalizationCandidate(
+        x_m=5.0,
+        y_m=0.0,
+        z_m=0.0,
+        yaw_rad=0.3,
+        score=0.9,
+        hit_count=100,
+        point_count=512,
+        bbs_score=0.9,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        for seed_slope, levelled, scorer, tilt in (
+            (False, False, _SlopeScorer(), ()),
+            (True, False, _SlopeScorer(), (0.01, -0.1)),
+            # A levelled scan has its tilt already.
+            (True, True, _SlopeScorer(), ()),
+            # A scorer built before this has no ground_tilt.
+            (True, False, _GroundScorer(), ()),
+        ):
+            engine = glq.GlobalLocalizationEngine(
+                glq.GlobalLocalizationConfig(
+                    registration_sensor_height_m=0.0,
+                    registration_seed_slope=seed_slope,
+                ),
+                occupancy_yaml=yaml_path,
+            )
+            engine.registration_scorer = scorer
+            engine.scan_levelled = levelled
+            engine._score_with_registration(
+                np.zeros((8, 3), dtype=np.float64), [candidate]
+            )
+            level = (5.0, 0.0, -10.0, 0.3)
+            assert scorer.poses == ([level, (*level, *tilt)] if tilt else [level])
+
+
+class _StartScorer(_SlopeScorer):
+    """FITNESS (level start, tilted start) of a candidate; ends 1 m or 2 m further."""
+
+    def __init__(self, fitness):
+        super().__init__()
+        self.fitness = fitness
+
+    def score_candidates(self, scan_xyz, poses):
+        ends = [(p, self.fitness[len(p) == 6]) for p in poses]
+        return [
+            _FakeScoreResult(
+                fit, math.isfinite(fit), p[0] + len(p) / 2 - 1, p[1], p[2], p[3]
+            )
+            for p, fit in ends
+        ]
+
+
+def test_the_better_of_the_level_and_the_tilted_start_counts():
+    candidate = glq.GlobalLocalizationCandidate(
+        x_m=5.0,
+        y_m=0.0,
+        z_m=0.0,
+        yaw_rad=0.3,
+        score=0.9,
+        hit_count=100,
+        point_count=512,
+        bbs_score=0.9,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(
+                registration_sensor_height_m=0.0, registration_seed_slope=True
+            ),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        for fitness, best, end_x in (
+            ((8.0, 0.4), 0.4, 7.0),
+            ((0.2, 0.4), 0.2, 6.0),
+            ((float("inf"), 0.4), 0.4, 7.0),
+            ((0.2, float("inf")), 0.2, 6.0),
+        ):
+            engine.registration_scorer = _StartScorer(fitness)
+            (scored,) = engine._score_with_registration(np.zeros((8, 3)), [candidate])
+            assert scored.registration_fitness == best
+            assert scored.refined_pose[0] == end_x
+
+
+class _RestartScorer(_SlopeScorer):
+    """Each start ends where it began, with the fitness ENDS gives for its number."""
+
+    def __init__(self, ends):
+        super().__init__()
+        self.ends = ends
+
+    def score_candidates(self, scan_xyz, poses):
+        self.poses.extend(poses)
+        return [
+            _FakeScoreResult(self.ends.get(i, 5.0), True, x, y, z, yaw)
+            for i, (x, y, z, yaw, _, _) in enumerate(poses)
+        ]
+
+
+def test_restarts_change_only_the_refined_pose_of_the_top_candidate():
+    def candidate(x_m, fitness):
+        return glq.GlobalLocalizationCandidate(
+            x_m=x_m,
+            y_m=0.0,
+            z_m=-10.0,
+            yaw_rad=0.0,
+            score=0.9,
+            hit_count=100,
+            point_count=512,
+            bbs_score=0.9,
+            registration_fitness=fitness,
+            registration_converged=True,
+            refined_pose=(x_m + 2.0, 0.0, -10.0, 0.0, 0.0, 0.0),
+        )
+
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(
+                registration_sensor_height_m=0.0,
+                registration_seed_slope=True,
+                registration_restarts=True,
+            ),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        result = glq.GlobalLocalizationResult(
+            candidates=[candidate(5.0, 1.0), candidate(50.0, 3.0)],
+            scan_point_count=512,
+        )
+        # The 27th start fits best but ends 3.5 m from the cell: another place.
+        engine.registration_scorer = _RestartScorer({4: 0.3, 9: 0.4, 26: 0.1})
+        top, second = engine._restart_registration(np.zeros((8, 3)), result).candidates
+        assert len(engine.registration_scorer.poses) == 27
+        assert engine.registration_scorer.poses[13] == (
+            7.0,
+            0.0,
+            -10.0,
+            0.0,
+            0.01,
+            -0.1,
+        )
+        assert top.refined_fitness == 0.3
+        assert top.refined_pose[:3] == (5.5, 0.0, -10.0)
+        # What the answer is judged by stays.
+        assert top.registration_fitness == 1.0 and top.x_m == 5.0
+        assert second == result.candidates[1]
+
+        # No restart fits better: nothing changes.
+        engine.registration_scorer = _RestartScorer({})
+        assert engine._restart_registration(np.zeros((8, 3)), result) == result
+
+
 def test_registration_scorer_reports_the_ground_height():
     try:
         glq._append_module_dirs("g2_ndt_score")
@@ -854,6 +1010,20 @@ def test_registration_scorer_reports_the_ground_height():
         assert abs(scorer.ground_z(-10.5, 4.5) + 1.1) < 0.15
         assert abs(scorer.ground_z(0.5, 0.5)) < 0.15
         assert math.isnan(scorer.ground_z(500.0, 0.0))
+
+        # Uphill the nose points up (negative pitch), across the slope it leans.
+        slope = math.atan(0.1)
+        for yaw, expected in (
+            (0.0, (0.0, -slope)),
+            (math.pi, (0.0, slope)),
+            (math.pi / 2.0, (-slope, 0.0)),
+        ):
+            assert np.allclose(scorer.ground_tilt(8.5, 0.5, yaw), expected, atol=0.01)
+        # The stray return does not tilt it, and the wall 1.5 m beside hardly.
+        assert np.allclose(scorer.ground_tilt(0.5, 0.5, 0.0), (0.0, -slope), atol=0.01)
+        assert np.allclose(scorer.ground_tilt(8.5, 3.5, 0.0), (0.0, -slope), atol=0.03)
+        # Level where the map has no ground.
+        assert scorer.ground_tilt(500.0, 0.0, 0.0) == (0.0, 0.0)
 
 
 def test_registration_scorer_shares_map_crops_without_changing_scores():

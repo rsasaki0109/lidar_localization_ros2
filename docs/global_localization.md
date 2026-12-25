@@ -168,6 +168,22 @@ place more than 200 m away it accepted none of 63: the best registration fitness
 4.8, the limit is 3.0. The nearby answers are not compared with the rest of the map, so a
 robot carried to a place that looks the same as one near its last pose would be misplaced.
 
+**`registration_seed_slope`** (default false; launch argument `g2_registration_seed_slope`)
+registers each candidate also from the tilt of the map's ground under it, not only from level,
+and keeps the better fit. On a steep road the registration can stop short of the slope: on a 7 deg one the right
+place had a fitness of 8.0 from a level start and 0.46 from the map's slope. The tilt comes from the lowest
+map points in the 13 x 7 m around the candidate; where the map shows less than half of that
+ground, or a slope above 0.3 or below 0.02, there is only the level start. It has no effect on a scan levelled with
+`odom_frame_id` -> `base_frame_id`.
+
+**`registration_restarts`** (default false; launch argument `g2_registration_restarts`)
+registers the best answer again from 27 starts around where it ended (1.5 m along, 0.5 m
+up and down, 2 deg of pitch) and reports the best fitting pose, at most 3 m from the search
+cell, as its `refined` one with that `fitness`. It is for `supervisor_seed_refined_pose`: a
+standing robot that starts from a poor local optimum stays there. The `registration_fitness`
+the answer is judged by does not change, so no answer is accepted because of it. It needs a
+`g2_ndt_score` built from this version.
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0

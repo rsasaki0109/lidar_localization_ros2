@@ -167,6 +167,11 @@ def generate_launch_description():
                         'scored at the map ground under them plus this height. '
                         'Negative uses g2_registration_seed_z_m.'),
         DeclareLaunchArgument(
+            'g2_registration_seed_slope', default_value='false',
+            description='Register each candidate also from the tilt of the map ground '
+                        'under it and keep the better fit. No effect when the scan is levelled with '
+                        'the odometry attitude.'),
+        DeclareLaunchArgument(
             'global_frame_id', default_value='map',
             description='Map frame shared by all three nodes and /initialpose.'),
         DeclareLaunchArgument('odom_frame_id', default_value='odom'),
@@ -390,6 +395,11 @@ def generate_launch_description():
                         'cover the way from there to where the robot stops, plus what the '
                         'scan sees around it.'),
         DeclareLaunchArgument(
+            'g2_registration_restarts', default_value='false',
+            description='Refine the best answer from 27 starts around it and report the '
+                        'best fitting pose as its refined one, for '
+                        'supervisor_seed_refined_pose. Whether it is used does not change.'),
+        DeclareLaunchArgument(
             'g2_near_search_min_inlier_ratio', default_value='0.5',
             description='A pose is trusted (g2_near_search_radius_m) after 10 accepted '
                         'scans in a row with at least this share of their points on the '
@@ -547,6 +557,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_bbs_num_threads'), value_type=int),
             'near_search_radius_m': ParameterValue(
                 LaunchConfiguration('g2_near_search_radius_m'), value_type=float),
+            'registration_restarts': ParameterValue(
+                LaunchConfiguration('g2_registration_restarts'), value_type=bool),
             'near_search_min_inlier_ratio': ParameterValue(
                 LaunchConfiguration('g2_near_search_min_inlier_ratio'), value_type=float),
             'ndt_local_map_radius': ParameterValue(
@@ -560,6 +572,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_registration_seed_z_m'), value_type=float),
             'registration_sensor_height_m': ParameterValue(
                 LaunchConfiguration('g2_registration_sensor_height_m'), value_type=float),
+            'registration_seed_slope': ParameterValue(
+                LaunchConfiguration('g2_registration_seed_slope'), value_type=bool),
             'ndt_scan_voxel_leaf_size': ParameterValue(
                 g2_ndt_scan_voxel_leaf_size, value_type=float),
             'ndt_target_voxel_leaf_size': ParameterValue(
