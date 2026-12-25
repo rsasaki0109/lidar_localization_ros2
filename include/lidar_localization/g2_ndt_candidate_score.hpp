@@ -28,6 +28,7 @@
 
 #include "lidar_localization/registration_fitness.hpp"
 #include "lidar_localization/registration_target_search_tree.hpp"
+#include "lidar_localization/tiled_map.hpp"
 
 namespace lidar_localization
 {
@@ -78,16 +79,12 @@ inline bool has_point_field(
   });
 }
 
-inline CloudPtr load_cloud_xyzi(const std::string & path)
+inline void load_raw_cloud(const std::string & path, pcl::PCLPointCloud2 & raw)
 {
-  pcl::PCLPointCloud2 raw;
-  const std::string lower = [&]() {
-    std::string copy = path;
-    std::transform(copy.begin(), copy.end(), copy.begin(), [](unsigned char c) {
-      return static_cast<char>(std::tolower(c));
-    });
-    return copy;
-  }();
+  std::string lower = path;
+  std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
   int result = -1;
   if (lower.size() >= 4 && lower.substr(lower.size() - 4) == ".pcd") {
     result = pcl::io::loadPCDFile(path, raw);
@@ -99,7 +96,21 @@ inline CloudPtr load_cloud_xyzi(const std::string & path)
   if (result != 0) {
     throw std::runtime_error("failed to load point cloud: " + path);
   }
+}
 
+inline pcl::PointCloud<pcl::PointXYZ> load_cloud_xyz(const std::string & path)
+{
+  pcl::PCLPointCloud2 raw;
+  load_raw_cloud(path, raw);
+  pcl::PointCloud<pcl::PointXYZ> cloud;
+  pcl::fromPCLPointCloud2(raw, cloud);
+  return cloud;
+}
+
+inline CloudPtr load_cloud_xyzi(const std::string & path)
+{
+  pcl::PCLPointCloud2 raw;
+  load_raw_cloud(path, raw);
   CloudPtr cloud(new Cloud());
   if (has_point_field(raw.fields, "intensity")) {
     pcl::fromPCLPointCloud2(raw, *cloud);
@@ -133,24 +144,6 @@ inline CloudPtr voxel_downsample(const CloudPtr & input, double leaf_size)
   voxel.setInputCloud(input);
   voxel.filter(*filtered);
   return filtered;
-}
-
-inline CloudPtr crop_map_xy(const CloudPtr & map, double x, double y, double radius)
-{
-  if (radius <= 0.0) {
-    return map;
-  }
-  const double r2 = radius * radius;
-  CloudPtr cropped(new Cloud());
-  cropped->reserve(map->size() / 10);
-  for (const auto & point : map->points) {
-    const double dx = static_cast<double>(point.x) - x;
-    const double dy = static_cast<double>(point.y) - y;
-    if (dx * dx + dy * dy <= r2) {
-      cropped->push_back(point);
-    }
-  }
-  return cropped;
 }
 
 inline Eigen::Matrix4f pose_matrix(
@@ -211,7 +204,8 @@ constexpr double kGroundCellM = 1.0;
 class GroundHeightIndex
 {
 public:
-  explicit GroundHeightIndex(const Cloud & map)
+  template<typename PointT>
+  explicit GroundHeightIndex(const pcl::PointCloud<PointT> & map)
   {
     for (const auto & point : map.points) {
       if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
@@ -368,22 +362,27 @@ class G2NdtCandidateScorer
 public:
   // With local_map_radius <= 0 every candidate is scored against the whole map, so
   // its NDT target (voxel filter, cells and search tree) is prepared once, here, and
-  // kept for every later query. A crop around each candidate is prepared per query.
+  // kept for every later query, without the map itself. A crop around each candidate is
+  // prepared per query, from a map of 12 bytes a point.
   G2NdtCandidateScorer(const std::string & map_path, G2NdtScoreParams params)
-  : params_(params), full_map_(load_cloud_xyzi(map_path)), ground_(*full_map_)
+  : params_(params)
   {
     if (params_.local_map_radius <= 0.0) {
-      whole_map_ = prepare_target(full_map_);
-      // Nothing is cropped from the map any more.
-      full_map_.reset();
+      const CloudPtr map = load_cloud_xyzi(map_path);
+      ground_ = std::make_unique<GroundHeightIndex>(*map);
+      whole_map_ = prepare_target(map);
+    } else {
+      const pcl::PointCloud<pcl::PointXYZ> map = load_cloud_xyz(map_path);
+      ground_ = std::make_unique<GroundHeightIndex>(map);
+      tiled_map_ = std::make_unique<TiledMap>(map);
     }
   }
 
-  double ground_z(double x, double y) const {return ground_.ground_z(x, y);}
+  double ground_z(double x, double y) const {return ground_->ground_z(x, y);}
 
   GroundTilt ground_tilt(double x, double y, double yaw) const
   {
-    return ground_.tilt(x, y, yaw);
+    return ground_->tilt(x, y, yaw);
   }
 
   // Threads of one alignment and of its fitness score. pclomp's KDTREE neighbour
@@ -436,7 +435,9 @@ public:
         continue;
       }
       const std::unique_ptr<PreparedTarget> target = prepare_target(
-        crop_map_xy(full_map_, poses[i].x, poses[i].y, params_.local_map_radius));
+        tiled_map_->cropByRadius(
+          static_cast<float>(poses[i].x), static_cast<float>(poses[i].y),
+          params_.local_map_radius));
       if (target->usable) {
         target->ndt.setInputSource(source);
       }
@@ -535,8 +536,8 @@ private:
   }
 
   G2NdtScoreParams params_;
-  CloudPtr full_map_;
-  GroundHeightIndex ground_;
+  std::unique_ptr<TiledMap> tiled_map_;  // null with whole_map_
+  std::unique_ptr<GroundHeightIndex> ground_;
   std::unique_ptr<PreparedTarget> whole_map_;
   mutable std::mutex whole_map_mutex_;
 };

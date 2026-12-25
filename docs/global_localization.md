@@ -184,6 +184,14 @@ standing robot that starts from a poor local optimum stays there. The `registrat
 the answer is judged by does not change, so no answer is accepted because of it. It needs a
 `g2_ndt_score` built from this version.
 
+**On a computer with other work**, `bbs_num_threads` above 1 used to be a trap: OpenMP threads
+that wait for each other spin, and on taken cores they kept the working one waiting. On 4 cores
+with 2 kept busy by other programs no search finished within the supervisor's 45 s, and the
+stopped vehicle of the Istanbul replay never recovered. The node now sets
+`OMP_WAIT_POLICY=passive` unless the environment sets it: the same replay answered in 9-10 s and
+the vehicle moved again after 30 s. With all cores free a search takes up to a tenth longer;
+`OMP_WAIT_POLICY=active` brings the spinning back.
+
 **`search_nice`** (default 0; launch argument `g2_search_nice`, quickstart
 `--global-search-nice`) is the nice value, 0-19, of the thread that runs a query. With
 0 the query runs on the node's service thread at its own priority, as before. Above 0

@@ -12,9 +12,15 @@ service is called, and the node is never part of the default launch files.
 import contextlib
 import json
 import math
+import os
 import sys
 import time
 from pathlib import Path
+
+# Threads of the search that wait for each other sleep instead of spinning: with other
+# programs on the cores the spinning ones kept the working one waiting, and a search of
+# 5 s took a minute. Read by the OpenMP runtime when the C++ modules load it.
+os.environ.setdefault("OMP_WAIT_POLICY", "passive")
 
 import numpy as np
 import rclpy
