@@ -1,5 +1,7 @@
 #include "lidar_localization/local_map_target_policy.hpp"
 #include "lidar_localization/tiled_map.hpp"
+
+#include <pcl/common/io.h>
 #include <array>
 #include <cmath>
 #include <map>
@@ -245,6 +247,11 @@ void test_tiled_map_crops_the_same_points_in_the_same_order_per_voxel()
     map.push_back(bad);
 
     const ll::TiledMap tiled(map);
+    // G2 loads its map without intensities.
+    pcl::PointCloud<pcl::PointXYZ> map_xyz;
+    pcl::copyPointCloud(map, map_xyz);
+    const ll::TiledMap tiled_xyz(map_xyz);
+    assert(tiled_xyz.size() == 60000);
     assert(tiled.size() == 60000);
     assert(tiled.tileCount() > 100);
     for (const double radius : {0.5, 19.0, 45.0, 400.0}) {
@@ -254,6 +261,9 @@ void test_tiled_map_crops_the_same_points_in_the_same_order_per_voxel()
         const auto crop = tiled.cropByRadius(origin + x, 5.0f - origin / 2.0f, radius);
         assert(crop->size() == expected->size());
         assert(voxels(*crop) == voxels(*expected));
+        const auto crop_xyz =
+          tiled_xyz.cropByRadius(origin + x, 5.0f - origin / 2.0f, radius);
+        assert(voxels(*crop_xyz) == voxels(*expected));
       }
     }
   }

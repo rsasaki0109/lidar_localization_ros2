@@ -27,15 +27,17 @@ public:
   // the order of the map.
   static constexpr double kTileSizeM = 20.0;
 
-  // Points that are not finite are left out: no crop contains them.
-  explicit TiledMap(const Cloud & map)
+  // MAP: a pcl cloud of points with x, y and z. Points that are not finite are left out:
+  // no crop contains them.
+  template<typename PointT>
+  explicit TiledMap(const pcl::PointCloud<PointT> & map)
   {
     std::unordered_map<std::uint64_t, std::size_t> tile_of_key;
     std::uint64_t last_key = 0;
     std::size_t last_tile = 0;
     bool have_last = false;
     // Neighbours in the map mostly share a tile: look it up only when it changes.
-    const auto tile_of = [&](const pcl::PointXYZI & point) {
+    const auto tile_of = [&](const PointT & point) {
         const std::int32_t ix = tileIndex(point.x);
         const std::int32_t iy = tileIndex(point.y);
         const std::uint64_t key =
@@ -130,7 +132,8 @@ private:
     std::size_t count;
   };
 
-  static bool isFinite(const pcl::PointXYZI & point)
+  template<typename PointT>
+  static bool isFinite(const PointT & point)
   {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z);
   }

@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **G2 answers on a busy computer.** With `bbs_num_threads: 4` and two of four cores taken by
+  other programs, waiting OpenMP threads spun and no search finished within the supervisor's
+  45 s: the robot never recovered. The node now sets `OMP_WAIT_POLICY=passive` unless the
+  environment sets it, and the same searches take 9-10 s (docs/global_localization.md).
+- G2 keeps the map for registration at 12 bytes a point instead of 32 and crops it from tiles, as
+  the localizer does: 582 instead of 936 MB of anonymous memory after loading the Istanbul map
+  (18.7 million points), with the same answers. Only with `ndt_local_map_radius` above 0.
 - New opt-in settings for a robot that stops after losing its place and so asks G2 about the
   same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
   18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7;
