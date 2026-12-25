@@ -12,6 +12,7 @@ paths for launch-file and downstream compatibility.
 | `nav2_humble_pointcloud.yaml` | Companion Nav2 stack configuration |
 | `mid360_legged.yaml` | Jetson + Livox MID-360 legged-robot preset |
 | `mid360_legged_low_resource.yaml` | The same with about a quarter less CPU, for a small Jetson; needs odometry |
+| `vehicle_edge.yaml` | Road vehicle with a twist and a city map on a small computer, for `vehicle_edge.launch.py` ([docs](../docs/edge_vehicle.md)) |
 | `nav2_replay_safe.yaml` | Single-thread NDT replay/debug fallback |
 
 The localizer and Nav2 configurations are separate. A normal Nav2 launch uses
