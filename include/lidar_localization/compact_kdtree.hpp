@@ -33,8 +33,9 @@ namespace lidar_localization
 // mapping: about 40 bytes a point, 70-80 MB for a 2.0M-point map.
 //
 // It returns the same squared distances as FLANN's exact search (epsilon 0), computed
-// the same way in float, so the fitness score does not change. Among points at the
-// same distance the index may differ.
+// the same way in float, so the fitness score does not change (on ARM, where the
+// compiler fuses multiplies and adds, up to the last digits). Among points at the same
+// distance the index may differ.
 //
 // It derives from pcl::search::KdTree only so that pcl::Registration takes it as its
 // target search method; the FLANN tree of the base class stays empty. The searches are

@@ -429,6 +429,9 @@ if(pybind11_FOUND AND lidar_localization_python_dev_FOUND)
   pybind11_add_module(bbs_cpp src/bbs_pybind.cpp)
   target_include_directories(bbs_cpp PRIVATE include)
   target_compile_features(bbs_cpp PRIVATE cxx_std_17)
+  # On ARM the compiler fuses a multiply and an add into one rounding, which moves a
+  # point on a cell border to the next cell, away from what the Python search counts.
+  target_compile_options(bbs_cpp PRIVATE -ffp-contract=off)
   install(TARGETS bbs_cpp
     LIBRARY DESTINATION lib/${PROJECT_NAME})
   set(BBS_CPP_BACKEND_BUILT TRUE)

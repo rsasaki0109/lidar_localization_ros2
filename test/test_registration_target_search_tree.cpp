@@ -74,7 +74,13 @@ Result alignOnce(pcl::Registration<Point, Point> & registration, const Cloud::Pt
 
 void assertSame(const Result & a, const Result & b)
 {
-  assert(std::abs(a.fitness - b.fitness) <= 1e-12 * std::max(1.0, std::abs(a.fitness)));
+#ifdef __FP_FAST_FMAF
+  // Fused multiply-adds (ARM): PCL's prebuilt tree rounds a float distance differently.
+  const double tolerance = 1e-6;
+#else
+  const double tolerance = 1e-12;
+#endif
+  assert(std::abs(a.fitness - b.fitness) <= tolerance * std::max(1.0, std::abs(a.fitness)));
   assert((a.transform - b.transform).cwiseAbs().maxCoeff() < 1e-6f);
 }
 

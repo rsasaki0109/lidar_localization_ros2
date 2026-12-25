@@ -11,7 +11,21 @@ Current validation status:
   after the MID-360 bringup merge
 - latest public replay snapshot:
   [public_validation_log.md](dev/public_validation_log.md#2026-05-22-main-after-mid-360-bringup-merge)
+- the package builds for ARM (aarch64, Ubuntu 22.04, Humble) and its C++ and Python
+  tests were run there under emulation, which says nothing about speed
 - Jetson + MID-360 hardware validation has not been run in this workspace
+
+## Building on the Jetson
+
+One compiler process of this package takes up to 4 GB of memory, and four of them
+together took 11.6 GB (GCC 11, aarch64). With 8 GB build one file at a time, and add
+swap if the compiler is still killed:
+
+```bash
+MAKEFLAGS=-j1 colcon build --executor sequential --packages-up-to lidar_localization_ros2
+```
+
+With 16 GB use `-j3`. The limit is for the build only, not for running the localizer.
 
 ## Runtime Contract
 
