@@ -610,7 +610,8 @@ around each), one run each on 2026-12-24, the result was weaker:
   the side, at a place where the reference itself is in doubt: the scan fits the map (mostly
   60-90% of its points) while the offset shrinks smoothly to nothing in 35 s of driving.
 - Two never moved. At one, the near search found the place (1.1 m off) but its registration
-  fitness of 3.35 is above `near_answer_max_fitness` (3.0), three runs of three. At the
+  fitness of 3.35 is above `near_answer_max_fitness` (3.0), three runs of three;
+  [two settings](#a-better-registration-in-g2) solve that. At the
   other, no answer was near the place; there tracking had already been lost without a kidnap.
 - Three moved and then stopped for good, two after about 4 s and one after 40 s. The same
   recorded stretches without a kidnap show tracking that is weak (two) or lost (one) as well.
@@ -685,6 +686,39 @@ With the smoother's default weights the 13 were more than 2 m off for 103.9 s.
 - The smoother takes about 2.5 ms per scan with its 50 pose window (release build).
 - `param/istanbul_gtsam_smoother.yaml` keeps its weights. These were tried on this one drive,
   with a twist from the vehicle; one from wheels that slip needs a larger `gtsam_odom_sigma_x`.
+
+##### A better registration in G2
+
+The place whose near answer had a fitness of 3.35 is on a road of about 7 deg. G2 registered
+every candidate from a level pose and stopped short of the slope. Two settings, for a G2 that
+gets no levelled scan and for `supervisor_seed_refined_pose`
+([details](global_localization.md#g2-on-demand-relocalization-service)):
+
+```bash
+g2_registration_seed_slope:=true     # default false: also start at the slope of the map
+g2_registration_restarts:=true       # default false: refine the best answer from 27 starts
+```
+
+The same kidnaps with all the settings of the two sections above, one run each:
+
+| | without the two | with the two |
+| --- | --- | --- |
+| 18 places over the drive: moved again | 16 of 18, median 19.8 s, at most 35.5 s | **17 of 18**, median 22.4 s, at most 31.0 s |
+| and still moving at the end | 15 | **17** |
+| 18 kidnaps of the tuned stretch: moved again | 18 of 18, median 19.9 s, at most 37.5 s | 18 of 18, median 23.2 s, at most 27.3 s |
+| gate open, pose more than 2 m off (without the place with the doubtful reference) | 0 s | 0 s |
+| time of a G2 query, median (18 places / tuned stretch) | 4.5 / 4.0 s | 6.2 / 5.6 s |
+
+- The place on the slope moved again in three runs of three, after 24.8-25.9 s, and in none of
+  the runs without the settings. The one left has no answer near it.
+- **It costs about 3 s** until the vehicle moves (medians), more than the searches it saves.
+- They were developed on some of these places. Starting from the slope only, instead of from
+  both, gave 15 of 18: one place registered into a poorer optimum and one was withheld as
+  aliased.
+- A search in the wrong place is still refused, with less to spare: 108 scans over the drive,
+  105 of them also searched for more than 400 m away, gave no usable answer there with or
+  without the slope, but the best fitness there was 3.65 instead of 4.36; the limit is 3.0. The
+  restarts do not change the fitness an answer is judged by.
 
 An earlier version of the section above said 6 of 18 without the settings, and that no robot moved
 with a wrong pose. Both came from a replay that repeated a recorded cloud until the vehicle

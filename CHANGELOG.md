@@ -27,6 +27,13 @@
   `supervisor_standdown_rearm_sec`): a reinitialization request raised again while a reset was
   being checked no longer leaves the supervisor waiting for it to clear and the stopped robot
   waiting for the gate.
+- New opt-in G2 settings for a better registration, both for a scan that is not levelled:
+  `registration_seed_slope` (default false; launch argument `g2_registration_seed_slope`) starts
+  each candidate also at the slope of the map's ground, and `registration_restarts` (default
+  false; launch argument `g2_registration_restarts`) refines the best answer from 27 starts for
+  `supervisor_seed_refined_pose`. With them 17 of the 18 places above moved again and kept
+  moving, instead of 16 and 15, about 3 s later (docs/runtime.md, "A better registration in
+  G2"). `g2_ndt_score` takes poses with roll and pitch and has a new method `ground_tilt`.
 - `istanbul_dropout_replay.py --obey-gate` replays a vehicle that brakes, stands and drives
   again as the safety gate says.
 - The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same
