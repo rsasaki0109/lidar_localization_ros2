@@ -1,0 +1,63 @@
+# Preset: road vehicle with a twist and a large city map, on a small shared computer.
+# Status: draft.
+/**:
+  ros__parameters:
+    registration_method: NDT_OMP
+    score_threshold: 6.0
+    ndt_resolution: 1.0
+    ndt_step_size: 0.1
+    ndt_num_threads: 4
+    ndt_max_iterations: 35
+    transform_epsilon: 0.01
+
+    voxel_leaf_size: 1.0
+    scan_max_range: 100.0
+    scan_min_range: 1.0
+    scan_period: 0.1
+
+    use_pcd_map: true
+    map_path: "/map/map.pcd"
+    set_initial_pose: false
+    enable_local_map_crop: true
+    local_map_radius: 150.0
+    local_map_update_distance: 20.0
+    local_map_async_rebuild: true
+
+    use_odom: false
+    use_twist_prediction: true
+    twist_prediction_use_angular_velocity: true
+    max_twist_prediction_dt: 0.5
+    predict_pose_from_previous_delta: false
+    use_gtsam_smoother: true
+    gtsam_odom_sigma_x: 0.01
+    gtsam_odom_sigma_y: 0.02
+    gtsam_odom_sigma_yaw: 0.01
+    gtsam_ndt_sigma_x: 0.5
+    gtsam_ndt_sigma_y: 0.3
+    gtsam_ndt_sigma_yaw: 0.02
+    gtsam_fitness_nominal: 0.2
+    gtsam_fitness_scale_factor: 2.0
+    gtsam_fitness_reject: 50.0
+    gtsam_huber_k: 1.345
+    gtsam_initial_sigma_xy: 1.0
+    gtsam_initial_sigma_yaw: 0.1
+    gtsam_z_gain: 0.4
+    gtsam_roll_pitch_gain: 0.4
+
+    reject_above_score_threshold: true
+    enable_stale_reset_replay: true
+    stale_reset_replay_max_age_sec: 30.0
+    reinitialization_trigger_gap_scale_sec: 5.0
+    reinitialization_trigger_reject_streak_scale: 30.0
+    reinitialization_trigger_min_inlier_ratio: 0.5
+    health_localization_warn_sec: 0.75
+    health_localization_error_sec: 1.5
+    health_localization_min_inlier_ratio: 0.5
+
+    global_frame_id: map
+    odom_frame_id: odom
+    base_frame_id: base_link
+    enable_map_odom_tf: false
+    enable_timer_publishing: false
+    publish_initial_map: false
+    enable_debug: false

@@ -157,6 +157,53 @@ def nav2_launch_node_parameters(yaml_parameters: dict, **launch_arguments) -> di
         return merged
 
 
+def vehicle_edge_node_parameters(**launch_arguments) -> dict:
+    """The parameters vehicle_edge.launch.py starts each node with, by node name."""
+    import yaml
+    from launch_ros.actions import LifecycleNode, Node
+    from launch_ros.utilities import evaluate_parameters
+
+    from launch import LaunchContext
+
+    context = LaunchContext()
+    context.launch_configurations.update(launch_arguments)
+    found = {}
+
+    def visit(entity):
+        condition = getattr(entity, "condition", None)
+        if condition is not None and not condition.evaluate(context):
+            return
+        if isinstance(entity, (Node, LifecycleNode)):
+            merged = {}
+            for source in evaluate_parameters(context, entity._Node__parameters or []):
+                if not isinstance(source, dict):
+                    data = yaml.safe_load(Path(source).read_text(encoding="utf-8"))
+                    source = data["/**"]["ros__parameters"]
+                merged.update(source)
+            found.setdefault(entity._Node__node_name, {}).update(merged)
+            return
+        if type(entity).__name__ in (
+            "DeclareLaunchArgument",
+            "GroupAction",
+            "IncludeLaunchDescription",
+            "LaunchDescription",
+            "OpaqueFunction",
+            "PopLaunchConfigurations",
+            "PushLaunchConfigurations",
+            "SetLaunchConfiguration",
+        ):
+            for child in entity.visit(context) or []:
+                visit(child)
+
+    path = REPO_ROOT / "launch" / "vehicle_edge.launch.py"
+    spec = importlib.util.spec_from_file_location("vehicle_edge_launch", path)
+    launch_file = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(launch_file)
+    visit(launch_file.generate_launch_description())
+    return found
+
+
 class TestLaunchArgumentContract(unittest.TestCase):
     def test_user_facing_launches_enable_deskew_by_default(self):
         for launch_file in ("global_localization_recovery.launch.py",):
@@ -204,6 +251,38 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(parameters["base_frame_id"], "base_footprint")
         self.assertIs(parameters["enable_map_odom_tf"], True)
         self.assertIs(parameters["use_imu_preintegration"], False)
+
+    def test_vehicle_edge_launch_reaches_every_node(self):
+        try:
+            nodes = vehicle_edge_node_parameters(
+                map_path="/maps/city.pcd",
+                occupancy_yaml="/maps/city.yaml",
+                supervisor_standdown_rearm_sec="7.0",
+            )
+        except LookupError as error:  # the package is not installed yet
+            self.skipTest(str(error))
+        localizer = nodes["lidar_localization"]
+        self.assertEqual(localizer["map_path"], "/maps/city.pcd")
+        self.assertIs(localizer["use_gtsam_smoother"], True)
+        self.assertIs(localizer["reject_above_score_threshold"], True)
+        # The recovery launch would turn these two on.
+        self.assertIs(localizer["use_imu_preintegration"], False)
+        self.assertIs(localizer["use_continuous_time_deskew"], False)
+        g2 = nodes["global_localization_node"]
+        self.assertEqual(g2["map_path"], "/maps/city.pcd")
+        self.assertEqual(g2["occupancy_yaml"], "/maps/city.yaml")
+        self.assertEqual(g2["bbs_num_threads"], 4)
+        self.assertEqual(g2["near_search_radius_m"], 150.0)
+        self.assertEqual(g2["registration_sensor_height_m"], 0.0)
+        self.assertIs(g2["registration_seed_slope"], True)
+        self.assertIs(g2["registration_restarts"], True)
+        supervisor = nodes["reinitialization_supervisor_node"]
+        self.assertIs(supervisor["seed_refined_pose"], True)
+        self.assertEqual(supervisor["cross_check_ambiguous_retries"], 3)
+        self.assertEqual(supervisor["max_walk_answer_age_sec"], 25.0)
+        self.assertEqual(supervisor["standdown_rearm_sec"], 7.0)  # as given
+        gate = nodes["localization_safety_gate"]
+        self.assertIs(gate["hold_until_reset_verified"], True)
 
     def test_presets_with_an_initial_pose_have_a_unit_quaternion(self):
         import yaml

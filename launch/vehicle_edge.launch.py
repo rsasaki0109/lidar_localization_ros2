@@ -1,0 +1,79 @@
+"""The settings for a road vehicle on a small computer, in one launch (docs/edge_vehicle.md).
+
+localization_safety_stack.launch.py with automatic reinitialization, param/vehicle_edge.yaml
+for the localizer and the matching settings of G2, the supervisor and the safety gate.
+None of these are defaults elsewhere.
+
+  ros2 launch lidar_localization_ros2 vehicle_edge.launch.py \\
+    map_path:=/path/to/map.pcd occupancy_yaml:=/path/to/occupancy.yaml \\
+    cloud_topic:=/points twist_topic:=/twist \\
+    cmd_vel_in:=/cmd_vel_nav cmd_vel_out:=/cmd_vel
+
+Every argument of the included launch files can be given too and wins over SETTINGS.
+"""
+
+import os
+import tempfile
+
+from ament_index_python.packages import get_package_share_directory
+from launch import LaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import OpaqueFunction, SetLaunchConfiguration
+from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.substitutions import LaunchConfiguration
+import yaml
+
+# Arguments of the included launch files whose defaults differ here.
+SETTINGS = {
+    'auto_reinit': 'true',
+    # The recovery launch turns these on whatever the parameter file says.
+    'use_imu_preintegration': 'false',
+    'use_continuous_time_deskew': 'false',
+    # G2: search faster, also near the last trusted pose, and register on slopes.
+    'g2_bbs_num_threads': '4',
+    'g2_near_search_radius_m': '150.0',
+    'g2_registration_seed_slope': 'true',
+    'g2_registration_restarts': 'true',
+    # base_link on the ground; else its height above the ground.
+    'g2_registration_sensor_height_m': '0.0',
+    'supervisor_max_walk_answer_age_sec': '25.0',
+    'supervisor_cross_check_ambiguous_retries': '3',
+    'supervisor_seed_refined_pose': 'true',
+    'supervisor_standdown_rearm_sec': '5.0',
+    # Stand until the supervisor has checked its reset.
+    'hold_until_reset_verified': 'true',
+}
+
+
+def one_map(context):
+    """Give the localizer and G2 the same map: map_path, or the parameter file's."""
+    source = LaunchConfiguration('localization_param_dir').perform(context)
+    with open(source, encoding='utf-8') as stream:
+        config = yaml.safe_load(stream)
+    parameters = config['/**']['ros__parameters']
+    map_path = LaunchConfiguration('map_path').perform(context)
+    if not map_path:
+        return [SetLaunchConfiguration('map_path', parameters['map_path'])]
+    parameters['map_path'] = map_path
+    fd, path = tempfile.mkstemp(prefix='vehicle_edge_', suffix='.yaml')
+    with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+        yaml.safe_dump(config, stream)
+    return [SetLaunchConfiguration('localization_param_dir', path)]
+
+
+def generate_launch_description():
+    """The safety stack with the settings above."""
+    share = get_package_share_directory('lidar_localization_ros2')
+    return LaunchDescription([
+        DeclareLaunchArgument(
+            'localization_param_dir',
+            default_value=os.path.join(share, 'param', 'vehicle_edge.yaml'),
+            description='parameter file of the localizer'),
+        DeclareLaunchArgument(
+            'map_path', default_value='',
+            description='map for the localizer and G2 (default: map_path of the parameter file)'),
+        *[DeclareLaunchArgument(name, default_value=value) for name, value in SETTINGS.items()],
+        OpaqueFunction(function=one_map),
+        IncludeLaunchDescription(PythonLaunchDescriptionSource(
+            os.path.join(share, 'launch', 'localization_safety_stack.launch.py'))),
+    ])
