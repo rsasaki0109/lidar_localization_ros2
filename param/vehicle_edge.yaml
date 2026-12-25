@@ -1,15 +1,21 @@
 # Preset: road vehicle with a twist and a large city map, on a small shared computer.
-# Status: draft.
+# Status: replay-validated on one public drive (Autoware Istanbul) on 4 x86 cores; not yet
+# run on a Jetson or on another vehicle. Measurements: docs/edge_vehicle.md.
+# Use it with launch/vehicle_edge.launch.py, which adds the matching settings of G2, the
+# supervisor and the safety gate. It needs a twist with the yaw rate.
 /**:
   ros__parameters:
     registration_method: NDT_OMP
     score_threshold: 6.0
     ndt_resolution: 1.0
     ndt_step_size: 0.1
+    # 1 takes about 0.04 cores less and twice the alignment time.
     ndt_num_threads: 4
     ndt_max_iterations: 35
     transform_epsilon: 0.01
 
+    # Caps the cost of a dense raw scan; 0.2 to 1.5 made no difference on Istanbul's
+    # already thinned clouds.
     voxel_leaf_size: 1.0
     scan_max_range: 100.0
     scan_min_range: 1.0
@@ -18,6 +24,7 @@
     use_pcd_map: true
     map_path: "/map/map.pcd"
     set_initial_pose: false
+    # Hold the map at 12 bytes a point and register against a crop of it.
     enable_local_map_crop: true
     local_map_radius: 150.0
     local_map_update_distance: 20.0
@@ -28,6 +35,8 @@
     twist_prediction_use_angular_velocity: true
     max_twist_prediction_dt: 0.5
     predict_pose_from_previous_delta: false
+    # Average NDT's jumps along the road over the last scans (docs/runtime.md, "Keeping
+    # the pose after a recovery"). Wheels that slip need a larger gtsam_odom_sigma_x.
     use_gtsam_smoother: true
     gtsam_odom_sigma_x: 0.01
     gtsam_odom_sigma_y: 0.02
@@ -44,6 +53,8 @@
     gtsam_z_gain: 0.4
     gtsam_roll_pitch_gain: 0.4
 
+    # Notice a lost pose within seconds and ask for a search (docs/runtime.md, "Stopping
+    # sooner" and "Recovering sooner").
     reject_above_score_threshold: true
     enable_stale_reset_replay: true
     stale_reset_replay_max_age_sec: 30.0
@@ -59,5 +70,6 @@
     base_frame_id: base_link
     enable_map_odom_tf: false
     enable_timer_publishing: false
+    # No /initial_map for RViz: it would hold the whole map a second time.
     publish_initial_map: false
     enable_debug: false

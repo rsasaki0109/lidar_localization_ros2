@@ -39,6 +39,7 @@ you have them, and works standalone or as the localization source for Nav2.
 | Navigate with Nav2 | [Nav2](#nav2) |
 | Try it without a robot | [Run the public dataset](#try-it-without-a-robot) |
 | See how accurate it is | [Benchmark](#benchmark) |
+| Run it on a road vehicle with a small computer | [One launch for the edge](docs/edge_vehicle.md) |
 | Fix a bringup that does not work | [Troubleshooting](docs/troubleshooting.md) |
 | Operate it in the field: what each fault does and what to do | [Field operations runbook](docs/field_operations.md) |
 

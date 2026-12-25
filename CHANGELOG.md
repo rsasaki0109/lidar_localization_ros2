@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **`vehicle_edge.launch.py` and `param/vehicle_edge.yaml`**: the settings that save CPU and
+  memory and that recover a lost pose, in one launch for a road vehicle (docs/edge_vehicle.md).
+  On the Istanbul map the localizer takes 302 instead of 586 MB while driving and 0.33 instead
+  of 0.40 cores, with the same error and the same 17 of 18 recoveries. No default changed.
 - **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
   C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
   ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up

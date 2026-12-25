@@ -665,6 +665,8 @@ What to take from it:
 - **Memory** is set by the map, not by these knobs: see the previous section. A coarser
   map costs accuracy.
 
+For a road vehicle with a twist, [`vehicle_edge.launch.py`](edge_vehicle.md) collects the
+settings of this and the previous section together with the recovery.
 `param/mid360_legged_low_resource.yaml` collects the knobs for a Go2-class robot with
 odometry ([measured](mid360_legged_jetson.md#low-resource-preset)); for another
 platform copy its parameter file and change only the rows above that held for you,
