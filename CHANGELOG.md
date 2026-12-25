@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **ARM (aarch64).** The package was built for ARM and its tests run there under emulation. The
+- **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
   C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
   ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up
   to 4 GB of memory per compiler process (docs/mid360_legged_jetson.md, "Building on the Jetson").
