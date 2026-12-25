@@ -89,8 +89,9 @@ class GlobalLocalizationConfig:
     # Score a candidate without a height of its own at the map's ground under it
     # plus this sensor height; a negative value uses registration_seed_z_m.
     registration_sensor_height_m: float = -1.0
-    # Opt-in: start the registration of a candidate at the tilt of the map's ground
-    # there instead of level. Only for a scan that was not levelled (scan_levelled).
+    # Opt-in: register a candidate also from the tilt of the map's ground there, not
+    # only from level, and keep the better fit. Only for a scan that was not levelled
+    # (scan_levelled).
     registration_seed_slope: bool = False
     # Opt-in: use the compiled C++ branch-and-bound backend (bbs_cpp) when it is
     # importable. Defaults to False so a stock checkout runs pure Python; if the
@@ -106,10 +107,10 @@ class GlobalLocalizationConfig:
     # points the right place was found but often not distinct.
     near_search_angular_resolution_rad: float = math.radians(3.0)
     near_search_max_scan_points: int = 1024
-    # Opt-in: register the near answer's top candidate again from starts around where it
+    # Opt-in: register the top candidate again from starts around where it
     # ended (RESTART_*) and report the best fitting one as its refined pose. The fitness
     # it is judged by stays the first one, so no answer is accepted for its restarts.
-    near_search_restarts: bool = False
+    registration_restarts: bool = False
     # Opt-in: re-rank BBS candidates by NDT registration fitness against map_path.
     enable_registration_scoring: bool = False
     # Opt-in: report the NDT-refined pose of a converged candidate instead of the raw
@@ -411,7 +412,7 @@ class GlobalLocalizationCandidate:
     # Where NDT converged from this candidate: x, y, z, roll, pitch, yaw (ZYX, of the
     # levelled scan). The fitness is this pose's; None if it did not converge.
     refined_pose: tuple[float, float, float, float, float, float] | None = None
-    # Fitness of refined_pose where near_search_restarts found a better one.
+    # Fitness of refined_pose where registration_restarts found a better one.
     refined_fitness: float | None = None
 
 
@@ -473,12 +474,21 @@ class TrustedPose:
         self._recent.append((stamp_sec, x, y))
 
 
-# Starts of near_search_restarts: along the heading (m), above the ground (m), pitch (rad).
+# A ground more level than this (rad) needs no second start.
+MIN_SEED_TILT_RAD = 0.02
+# Starts of registration_restarts: along the heading (m), above the ground (m), pitch (rad).
 RESTART_ALONG_M = (-1.5, 0.0, 1.5)
 RESTART_HEIGHT_M = (-0.5, 0.0, 0.5)
 RESTART_PITCH_RAD = (-0.035, 0.0, 0.035)
 # A restart that ends farther than this from the candidate's cell is another place.
 RESTART_MAX_SHIFT_M = 3.0
+
+
+def _fitness_or_inf(result) -> float:
+    """Fitness of a registration result, infinite where it did not converge."""
+    if result.converged and math.isfinite(result.fitness):
+        return float(result.fitness)
+    return float("inf")
 
 
 def _refined_pose(result):
@@ -803,9 +813,7 @@ class GlobalLocalizationEngine:
         best, best_fitness = None, top.registration_fitness
         for end in ends:
             if (
-                end.converged
-                and math.isfinite(end.fitness)
-                and end.fitness < best_fitness
+                _fitness_or_inf(end) < best_fitness
                 and math.hypot(end.refined_x - top.x_m, end.refined_y - top.y_m)
                 <= RESTART_MAX_SHIFT_M
             ):
@@ -832,31 +840,27 @@ class GlobalLocalizationEngine:
         points_xyz = registration_scan_points(
             points_xyz, self.config.ndt_scan_max_range
         )
+        starts = [
+            (candidate.x_m, candidate.y_m, score_z, candidate.yaw_rad)
+            for candidate, score_z in zip(candidates, score_zs)
+        ]
+        tilts = [self._registration_seed_tilt(candidate) for candidate in candidates]
+        tilted = [
+            i for i, t in enumerate(tilts) if t and math.hypot(*t) >= MIN_SEED_TILT_RAD
+        ]
+        starts += [(*starts[i], *tilts[i]) for i in tilted]
         # One call, so the scorer can share a map crop among nearby candidates.
-        results = self.registration_scorer.score_candidates(
-            points_xyz,
-            [
-                (
-                    candidate.x_m,
-                    candidate.y_m,
-                    score_z,
-                    candidate.yaw_rad,
-                    *self._registration_seed_tilt(candidate),
-                )
-                for candidate, score_z in zip(candidates, score_zs)
-            ],
-        )
-        if len(results) != len(candidates):
+        results = list(self.registration_scorer.score_candidates(points_xyz, starts))
+        if len(results) != len(starts):
             raise ValueError(
-                f"scorer returned {len(results)} results for {len(candidates)} candidates"
+                f"scorer returned {len(results)} results for {len(starts)} starts"
             )
+        for i, result in zip(tilted, results[len(candidates) :]):
+            if _fitness_or_inf(result) < _fitness_or_inf(results[i]):
+                results[i] = result
         ranked = []
         for candidate, score_z, result in zip(candidates, score_zs, results):
-            fitness = (
-                float(result.fitness)
-                if result.converged and math.isfinite(result.fitness)
-                else float("inf")
-            )
+            fitness = _fitness_or_inf(result)
             refined = refine and bool(result.converged) and math.isfinite(fitness)
             if refine:
                 pose_x, pose_y, pose_z, pose_yaw = (
@@ -1047,10 +1051,7 @@ class GlobalLocalizationEngine:
         area = self.grid_area(x_m, y_m, self.config.near_search_radius_m)
         if area is None:
             return None
-        result = self._query_bbs2d(points_xyz, area=area)
-        if self.config.near_search_restarts:
-            result = self._restart_registration(points_xyz, result)
-        return result
+        return self._query_bbs2d(points_xyz, area=area)
 
     def _query_bbs(self, points_xyz, progress_callback=None):
         if self.global_search_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
@@ -1167,9 +1168,7 @@ class GlobalLocalizationEngine:
                 points_xyz, candidates, refine=True if sparse_band else None
             )
 
-        if progress_callback is not None:
-            progress_callback("done", 1, 1)
-        return GlobalLocalizationResult(
+        result = GlobalLocalizationResult(
             candidates=candidates,
             scan_point_count=int(scan_xy.shape[0]),
             sparse_band_search=sparse_band,
@@ -1180,6 +1179,11 @@ class GlobalLocalizationEngine:
             registration_scoring_error=self.registration_scoring_error,
             candidate_source=CANDIDATE_SOURCE_BBS,
         )
+        if config.registration_restarts:
+            result = self._restart_registration(points_xyz, result)
+        if progress_callback is not None:
+            progress_callback("done", 1, 1)
+        return result
 
     def _query_bbs3d(self, points_xyz, progress_callback=None):
         config = self.config

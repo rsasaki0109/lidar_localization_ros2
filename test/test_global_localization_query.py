@@ -817,7 +817,7 @@ class _SlopeScorer(_GroundScorer):
         return (0.01, -0.1)
 
 
-def test_candidates_are_registered_from_the_slope_only_when_asked():
+def test_candidates_are_registered_also_from_the_slope_when_asked():
     candidate = glq.GlobalLocalizationCandidate(
         x_m=5.0,
         y_m=0.0,
@@ -850,7 +850,55 @@ def test_candidates_are_registered_from_the_slope_only_when_asked():
             engine._score_with_registration(
                 np.zeros((8, 3), dtype=np.float64), [candidate]
             )
-            assert scorer.poses == [(5.0, 0.0, -10.0, 0.3, *tilt)]
+            level = (5.0, 0.0, -10.0, 0.3)
+            assert scorer.poses == ([level, (*level, *tilt)] if tilt else [level])
+
+
+class _StartScorer(_SlopeScorer):
+    """FITNESS (level start, tilted start) of a candidate; ends 1 m or 2 m further."""
+
+    def __init__(self, fitness):
+        super().__init__()
+        self.fitness = fitness
+
+    def score_candidates(self, scan_xyz, poses):
+        ends = [(p, self.fitness[len(p) == 6]) for p in poses]
+        return [
+            _FakeScoreResult(
+                fit, math.isfinite(fit), p[0] + len(p) / 2 - 1, p[1], p[2], p[3]
+            )
+            for p, fit in ends
+        ]
+
+
+def test_the_better_of_the_level_and_the_tilted_start_counts():
+    candidate = glq.GlobalLocalizationCandidate(
+        x_m=5.0,
+        y_m=0.0,
+        z_m=0.0,
+        yaw_rad=0.3,
+        score=0.9,
+        hit_count=100,
+        point_count=512,
+        bbs_score=0.9,
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(
+                registration_sensor_height_m=0.0, registration_seed_slope=True
+            ),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        for fitness, best, end_x in (
+            ((8.0, 0.4), 0.4, 7.0),
+            ((0.2, 0.4), 0.2, 6.0),
+            ((float("inf"), 0.4), 0.4, 7.0),
+            ((0.2, float("inf")), 0.2, 6.0),
+        ):
+            engine.registration_scorer = _StartScorer(fitness)
+            (scored,) = engine._score_with_registration(np.zeros((8, 3)), [candidate])
+            assert scored.registration_fitness == best
+            assert scored.refined_pose[0] == end_x
 
 
 class _RestartScorer(_SlopeScorer):
@@ -889,7 +937,7 @@ def test_restarts_change_only_the_refined_pose_of_the_top_candidate():
             glq.GlobalLocalizationConfig(
                 registration_sensor_height_m=0.0,
                 registration_seed_slope=True,
-                near_search_restarts=True,
+                registration_restarts=True,
             ),
             occupancy_yaml=write_occupancy_map(Path(tmp)),
         )

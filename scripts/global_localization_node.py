@@ -140,9 +140,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("near_search_min_inlier_ratio", 0.5)
         self.declare_parameter("near_search_angular_resolution_deg", 3.0)
         self.declare_parameter("near_search_max_scan_points", 1024)
-        # Opt-in: refine the near answer's top candidate from 27 starts around it. Its
+        # Opt-in: refine the top candidate from 27 starts around where it ended. Its
         # registration_fitness, which decides whether it is used, does not change.
-        self.declare_parameter("near_search_restarts", False)
+        self.declare_parameter("registration_restarts", False)
         # A map-wide answer that names a place but registers worse than this is
         # searched again around that place: the coarse search can start the
         # registration where it ends a metre and some degrees off.
@@ -171,8 +171,8 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("ndt_scan_max_range", 0.0)
         self.declare_parameter("registration_seed_z_m", 0.0)
         self.declare_parameter("registration_sensor_height_m", -1.0)
-        # Opt-in: register each candidate from the tilt of the map's ground there, not
-        # level. Without effect on a scan levelled with odom_frame_id -> base_frame_id.
+        # Opt-in: register each candidate also from the tilt of the map's ground
+        # there and keep the better fit. Without effect on a scan levelled with odom_frame_id -> base_frame_id.
         self.declare_parameter("registration_seed_slope", False)
         self.declare_parameter("candidate_source", "bbs")
         self.declare_parameter("reference_csv", "")
@@ -236,7 +236,9 @@ class GlobalLocalizationNode(Node):
             near_search_max_scan_points=int(
                 self.get_parameter("near_search_max_scan_points").value
             ),
-            near_search_restarts=bool(self.get_parameter("near_search_restarts").value),
+            registration_restarts=bool(
+                self.get_parameter("registration_restarts").value
+            ),
             enable_registration_scoring=enable_registration_scoring,
             registration_refine_candidates=bool(
                 self.get_parameter("registration_refine_candidates").value

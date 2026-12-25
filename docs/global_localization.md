@@ -169,15 +169,15 @@ place more than 200 m away it accepted none of 63: the best registration fitness
 robot carried to a place that looks the same as one near its last pose would be misplaced.
 
 **`registration_seed_slope`** (default false; launch argument `g2_registration_seed_slope`)
-starts the registration of each candidate at the tilt of the map's ground under it, instead of
-level. On a steep road the registration can stop short of the slope: on a 7 deg one the right
+registers each candidate also from the tilt of the map's ground under it, not only from level,
+and keeps the better fit. On a steep road the registration can stop short of the slope: on a 7 deg one the right
 place had a fitness of 8.0 from a level start and 0.46 from the map's slope. The tilt comes from the lowest
 map points in the 13 x 7 m around the candidate; where the map shows less than half of that
-ground, or a slope above 0.3, the start stays level. It has no effect on a scan levelled with
+ground, or a slope above 0.3 or below 0.02, there is only the level start. It has no effect on a scan levelled with
 `odom_frame_id` -> `base_frame_id`.
 
-**`near_search_restarts`** (default false; launch argument `g2_near_search_restarts`)
-registers the best near answer again from 27 starts around where it ended (1.5 m along, 0.5 m
+**`registration_restarts`** (default false; launch argument `g2_registration_restarts`)
+registers the best answer again from 27 starts around where it ended (1.5 m along, 0.5 m
 up and down, 2 deg of pitch) and reports the best fitting pose, at most 3 m from the search
 cell, as its `refined` one with that `fitness`. It is for `supervisor_seed_refined_pose`: a
 standing robot that starts from a poor local optimum stays there. The `registration_fitness`

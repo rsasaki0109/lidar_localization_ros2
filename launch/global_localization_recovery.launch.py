@@ -168,8 +168,8 @@ def generate_launch_description():
                         'Negative uses g2_registration_seed_z_m.'),
         DeclareLaunchArgument(
             'g2_registration_seed_slope', default_value='false',
-            description='Register each candidate from the tilt of the map ground under '
-                        'it instead of level. No effect when the scan is levelled with '
+            description='Register each candidate also from the tilt of the map ground '
+                        'under it and keep the better fit. No effect when the scan is levelled with '
                         'the odometry attitude.'),
         DeclareLaunchArgument(
             'global_frame_id', default_value='map',
@@ -395,9 +395,9 @@ def generate_launch_description():
                         'cover the way from there to where the robot stops, plus what the '
                         'scan sees around it.'),
         DeclareLaunchArgument(
-            'g2_near_search_restarts', default_value='false',
-            description='Refine the best answer around the last trusted pose from 27 '
-                        'starts and report the best fitting pose as its refined one, for '
+            'g2_registration_restarts', default_value='false',
+            description='Refine the best answer from 27 starts around it and report the '
+                        'best fitting pose as its refined one, for '
                         'supervisor_seed_refined_pose. Whether it is used does not change.'),
         DeclareLaunchArgument(
             'g2_near_search_min_inlier_ratio', default_value='0.5',
@@ -557,8 +557,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_bbs_num_threads'), value_type=int),
             'near_search_radius_m': ParameterValue(
                 LaunchConfiguration('g2_near_search_radius_m'), value_type=float),
-            'near_search_restarts': ParameterValue(
-                LaunchConfiguration('g2_near_search_restarts'), value_type=bool),
+            'registration_restarts': ParameterValue(
+                LaunchConfiguration('g2_registration_restarts'), value_type=bool),
             'near_search_min_inlier_ratio': ParameterValue(
                 LaunchConfiguration('g2_near_search_min_inlier_ratio'), value_type=float),
             'ndt_local_map_radius': ParameterValue(
