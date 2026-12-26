@@ -274,6 +274,11 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(g2["bbs_num_threads"], 4)
         self.assertEqual(g2["near_search_radius_m"], 150.0)
         self.assertEqual(g2["registration_sensor_height_m"], 0.0)
+        # Both match the same part of the scan.
+        self.assertEqual(g2["max_range_m"], localizer["scan_max_range"])
+        self.assertEqual(g2["ndt_scan_max_range"], localizer["scan_max_range"])
+        self.assertEqual(g2["ndt_num_threads"], 4)
+        self.assertEqual(g2["z_min_m"], 2.0)
         self.assertIs(g2["registration_seed_slope"], True)
         self.assertIs(g2["registration_restarts"], True)
         supervisor = nodes["reinitialization_supervisor_node"]
@@ -283,6 +288,23 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(supervisor["standdown_rearm_sec"], 7.0)  # as given
         gate = nodes["localization_safety_gate"]
         self.assertIs(gate["hold_until_reset_verified"], True)
+
+    def test_vehicle_edge_launch_receives_the_cloud_reliably_only_when_asked(self):
+        key = "qos_overrides./lidar/points.subscription.reliability"
+        for value, wanted in (("false", None), ("true", "reliable")):
+            with self.subTest(cloud_reliable=value):
+                try:
+                    nodes = vehicle_edge_node_parameters(
+                        map_path="/maps/city.pcd",
+                        occupancy_yaml="/maps/city.yaml",
+                        cloud_topic="/lidar/points",
+                        cloud_reliable=value,
+                    )
+                except LookupError as error:  # the package is not installed yet
+                    self.skipTest(str(error))
+                localizer = nodes["lidar_localization"]
+                self.assertEqual(localizer.get(key), wanted)
+                self.assertEqual(localizer["map_path"], "/maps/city.pcd")
 
     def test_presets_with_an_initial_pose_have_a_unit_quaternion(self):
         import yaml
@@ -431,6 +453,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_nms_radius_m",
             "g2_z_min_m",
             "g2_z_max_m",
+            "g2_max_range_m",
             "g2_sparse_band_min_points",
             "g2_global_search_engine",
             "g2_bbs3d_top_k",

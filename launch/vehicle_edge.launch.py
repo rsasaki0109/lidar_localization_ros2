@@ -32,8 +32,14 @@ SETTINGS = {
     # G2: search faster, also near the last trusted pose, and register on slopes.
     'g2_bbs_num_threads': '4',
     'g2_near_search_radius_m': '150.0',
+    'g2_ndt_num_threads': '4',
     'g2_registration_seed_slope': 'true',
     'g2_registration_restarts': 'true',
+    # Only what the map covers: scan_max_range of the parameter file, for both.
+    'g2_max_range_m': '60.0',
+    'g2_ndt_scan_max_range': '60.0',
+    # Above cars and people; the occupancy grid needs the same band (docs/edge_vehicle.md).
+    'g2_z_min_m': '2.0',
     # base_link on the ground; else its height above the ground.
     'g2_registration_sensor_height_m': '0.0',
     'supervisor_max_walk_answer_age_sec': '25.0',
@@ -45,20 +51,28 @@ SETTINGS = {
 }
 
 
-def one_map(context):
-    """Give the localizer and G2 the same map: map_path, or the parameter file's."""
+def localizer_file(context):
+    """One map for the localizer and G2 (map_path, or the parameter file's), and its QoS."""
     source = LaunchConfiguration('localization_param_dir').perform(context)
     with open(source, encoding='utf-8') as stream:
         config = yaml.safe_load(stream)
     parameters = config['/**']['ros__parameters']
     map_path = LaunchConfiguration('map_path').perform(context)
-    if not map_path:
+    reliable = LaunchConfiguration('cloud_reliable').perform(context).lower() in ('true', '1')
+    if not map_path and not reliable:
         return [SetLaunchConfiguration('map_path', parameters['map_path'])]
+    map_path = map_path or parameters['map_path']
     parameters['map_path'] = map_path
+    if reliable:
+        topic = LaunchConfiguration('cloud_topic').perform(context)
+        parameters[f"qos_overrides./{topic.lstrip('/')}.subscription.reliability"] = 'reliable'
+        # Foxy has no QoS overrides.
+        parameters['cloud_reliable_qos'] = os.environ.get('ROS_DISTRO') == 'foxy'
     fd, path = tempfile.mkstemp(prefix='vehicle_edge_', suffix='.yaml')
     with os.fdopen(fd, 'w', encoding='utf-8') as stream:
         yaml.safe_dump(config, stream)
-    return [SetLaunchConfiguration('localization_param_dir', path)]
+    return [SetLaunchConfiguration('localization_param_dir', path),
+            SetLaunchConfiguration('map_path', map_path)]
 
 
 def generate_launch_description():
@@ -72,8 +86,14 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'map_path', default_value='',
             description='map for the localizer and G2 (default: map_path of the parameter file)'),
+        DeclareLaunchArgument(
+            'cloud_topic', default_value='/velodyne_points', description='LiDAR points'),
+        DeclareLaunchArgument(
+            'cloud_reliable', default_value='false',
+            description='receive the points reliably, so that large clouds are not lost; '
+                        'only if the driver publishes them reliably, else none arrive'),
         *[DeclareLaunchArgument(name, default_value=value) for name, value in SETTINGS.items()],
-        OpaqueFunction(function=one_map),
+        OpaqueFunction(function=localizer_file),
         IncludeLaunchDescription(PythonLaunchDescriptionSource(
             os.path.join(share, 'launch', 'localization_safety_stack.launch.py'))),
     ])

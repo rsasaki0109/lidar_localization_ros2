@@ -529,6 +529,7 @@ def prepare_scan_xy(
     voxel_size_m: float,
     max_scan_points: int,
     min_range_m: float = 1.0,
+    max_range_m: float = 0.0,
 ) -> np.ndarray:
     if points_xyz.size == 0:
         return np.empty((0, 2), dtype=np.float64)
@@ -537,7 +538,10 @@ def prepare_scan_xy(
     height_band = (points_xyz[:, 2] >= z_min_m) & (points_xyz[:, 2] <= z_max_m)
     # Livox-style invalid returns are zero-filled at the origin; a minimum
     # range removes them and the sensor-adjacent clutter.
-    in_range = np.hypot(points_xyz[:, 0], points_xyz[:, 1]) >= max(0.0, min_range_m)
+    range_m = np.hypot(points_xyz[:, 0], points_xyz[:, 1])
+    in_range = range_m >= max(0.0, min_range_m)
+    if max_range_m > 0.0:
+        in_range &= range_m <= max_range_m
     xy = points_xyz[finite & height_band & in_range, :2]
     xy = voxel_downsample_2d(xy, voxel_size_m)
     if max_scan_points > 0 and xy.shape[0] > max_scan_points:
