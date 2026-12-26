@@ -35,6 +35,9 @@ struct ReinitializationTriggerParams
   double fitness_explosion_threshold{1000.0};
   // 0 = off. See updateLowInlierStreak.
   double min_inlier_ratio{0.0};
+  // The same for scans that lie farther from the map than this registration fitness
+  // (mean squared distance, m^2). 0 = off.
+  double max_fitness{0.0};
 };
 
 // Scans since the last one that both registered and lay on the map.
@@ -42,6 +45,8 @@ struct LowInlierStreak
 {
   std::size_t count{0};
   double since_stamp_sec{0.0};
+  // Whether the last of them had too few points on the map (else too high a fitness).
+  bool low_inlier{true};
 };
 
 struct ReinitializationTriggerInput
@@ -201,8 +206,8 @@ inline ReinitializationRequestDecision computeReinitializationRequest(
   return decision;
 }
 
-// An accepted scan with less than min_inlier_ratio of its points on the map can be a wrong
-// pose that registers under score_threshold, which a standing robot holds for good: every
+// An accepted scan with less than min_inlier_ratio of its points on the map, or with a
+// registration fitness above max_fitness, can be a wrong pose that registers under score_threshold, which a standing robot holds for good: every
 // scan is accepted, so computeReinitializationRequest never asks. Such scans, and the
 // rejected ones between them, count here until one is accepted with enough points on the
 // map. A scan without a ratio (never registered, e.g. empty) says nothing either way.
@@ -211,14 +216,22 @@ inline LowInlierStreak updateLowInlierStreak(
   LowInlierStreak streak,
   bool accepted,
   double inlier_ratio,
-  double stamp_sec)
+  double stamp_sec,
+  double fitness = std::numeric_limits<double>::quiet_NaN())
 {
-  if (params.min_inlier_ratio <= 0.0 || (accepted && inlier_ratio >= params.min_inlier_ratio)) {
+  const bool low_inlier =
+    params.min_inlier_ratio > 0.0 && !(inlier_ratio >= params.min_inlier_ratio);
+  const bool high_fitness = params.max_fitness > 0.0 && !(fitness <= params.max_fitness);
+  if (
+    (params.min_inlier_ratio <= 0.0 && params.max_fitness <= 0.0) ||
+    (accepted && !low_inlier && !high_fitness))
+  {
     return {};
   }
-  if (!std::isfinite(inlier_ratio)) {
+  if (!std::isfinite(inlier_ratio) && !(params.max_fitness > 0.0 && std::isfinite(fitness))) {
     return streak;
   }
+  streak.low_inlier = low_inlier;
   if (streak.count == 0) {
     streak.since_stamp_sec = stamp_sec;
   }
@@ -234,7 +247,8 @@ inline ReinitializationRequestDecision requestOnLowInlierStreak(
   ReinitializationRequestDecision decision)
 {
   if (
-    decision.requested || params.min_inlier_ratio <= 0.0 || streak.count == 0 ||
+    decision.requested || streak.count == 0 ||
+    (params.min_inlier_ratio <= 0.0 && params.max_fitness <= 0.0) ||
     static_cast<double>(streak.count) < params.reject_streak_scale ||
     stamp_sec - streak.since_stamp_sec < params.gap_scale_sec)
   {
@@ -242,7 +256,8 @@ inline ReinitializationRequestDecision requestOnLowInlierStreak(
   }
   decision.requested = true;
   decision.score = std::max(1.0, params.threshold);
-  decision.reason = "low_inlier_ratio_reinit_requested";
+  decision.reason = streak.low_inlier || params.max_fitness <= 0.0 ?
+    "low_inlier_ratio_reinit_requested" : "high_fitness_reinit_requested";
   return decision;
 }
 
