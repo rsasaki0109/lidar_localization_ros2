@@ -72,6 +72,10 @@ class CmdVelOdomPublisher(Node):
         now = self.get_clock().now()
         dt = (now - self.last_tick_time).nanoseconds * 1e-9
         self.last_tick_time = now
+        if dt < 0.0:
+            # The clock went back (a bag replayed in a loop): the last command is
+            # now "in the future" and would never time out.
+            self.last_cmd_time = None
         if dt <= 0.0:
             return
 

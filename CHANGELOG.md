@@ -129,6 +129,9 @@
   blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
   `use_odom` dropped every odometry message, and the twist history kept the samples of
   the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
+- `publish_cmd_vel_odom.py`: a clock that goes back no longer keeps the last `cmd_vel`
+  alive. Its age was negative until the clock caught up, so `cmd_vel_timeout_sec` never
+  ended it and the simulated odometry kept driving.
 - A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
   now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
   next scan cropped the file's map again and the topic's map was never used.
