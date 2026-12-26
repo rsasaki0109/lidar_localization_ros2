@@ -113,6 +113,7 @@ consumer such as the safety gate must not read as healthy.
 | `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
 | `health_localization_min_inlier_ratio` | 0.0 | an accepted scan whose `inlier_ratio` (share of its points within `inlier_ratio_distance_m` of the map) is below this, or unknown, does not count as localized for the two times above; 0 = every accepted scan counts |
+| `health_localization_max_fitness` | 0.0 | an accepted scan whose registration fitness (mean squared distance to the map, m²) is above this, or unknown, does not count as localized either; 0 = off |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
 | `health_pose_consistency_window_sec` | 0.0 | the window the `pose consistency` task sums corrections over; 0 = off |
@@ -429,7 +430,13 @@ before the bag ended. The settings change when the robot stops, not how it recov
 of the kidnaps run with G2, defaults and these settings alternating, were back within 2 m
 after 46 and 50 s, 66 and 64 s, and in neither run of the third before the window ended.
 
-The defaults stay as they are, because the ratio depends on the map and the sensor. Record
+On a dense map a wrong pose can pass the ratio as well: in a street, 10 m farther on, up to
+0.78 of the points still lie near the map. `health_localization_max_fitness` also stops
+counting accepted scans whose fitness is too high; the ratio counts how many points fit, the
+fitness how far off the others are. [`param/vehicle_edge.yaml`](../param/vehicle_edge.yaml)
+sets it to 0.5, with [replays on two maps](edge_vehicle.md#measured).
+
+The defaults stay as they are, because both depend on the map and the sensor. Record
 `/alignment_status` on a drive that tracks well and choose a value below nearly all of its
 `inlier_ratio`; a map that lacks much of what the sensor sees needs a lower one. The
 settings were chosen on the drive they were measured on.
@@ -556,6 +563,9 @@ ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
   between them, ask for one after `reinitialization_trigger_gap_scale_sec` and
   `reinitialization_trigger_reject_streak_scale` scans (reason
   `low_inlier_ratio_reinit_requested`). Use the same value as for the watchdog.
+  `reinitialization_trigger_max_fitness` (default 0, off) does the same for accepted scans
+  with a higher fitness (reason `high_fitness_reinit_requested`); set it whenever
+  `health_localization_max_fitness` is set, or the robot stops and nothing asks for a search.
 - `g2_near_search_radius_m`: G2 also searches around the last trusted pose when the map-wide
   answer names no place, and finer around a map-wide answer that registers poorly
   ([details](global_localization.md#g2-on-demand-relocalization-service)).

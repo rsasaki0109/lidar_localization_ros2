@@ -77,6 +77,10 @@ struct RuntimeHealthParams
   // can keep passing the score threshold; far fewer of its points land on the map.
   // The pose is still published and tracking does not change. 0 = every accepted scan.
   double localization_min_inlier_ratio{0.0};
+  // The same for an accepted scan whose registration fitness (mean squared distance to
+  // the map, m^2) is above this, or unknown. Along a street a pose 10 m off can keep
+  // most of its points near the map; its fitness still stands out. 0 = off.
+  double localization_max_fitness{0.0};
   // An alignment status at ERROR (the scan could not be prepared or registered)
   // turns localization ERROR only once consecutive ERROR statuses have lasted
   // this long; a shorter run is a WARN, so one empty or sparse scan does not
@@ -314,23 +318,29 @@ public:
   }
   // correction_*: the accepted pose minus its seed in the map frame (x, y in m,
   // yaw in rad), for the pose consistency task; NaN when unknown. inlier_ratio: the
-  // share of the scan's points on the map, for localization_min_inlier_ratio.
+  // share of the scan's points on the map, for localization_min_inlier_ratio; fitness:
+  // its registration fitness, for localization_max_fitness.
   void noteScanAccepted(
     double now_sec,
     double correction_x_m = std::numeric_limits<double>::quiet_NaN(),
     double correction_y_m = std::numeric_limits<double>::quiet_NaN(),
     double correction_yaw_rad = std::numeric_limits<double>::quiet_NaN(),
-    double inlier_ratio = std::numeric_limits<double>::quiet_NaN())
+    double inlier_ratio = std::numeric_limits<double>::quiet_NaN(),
+    double fitness = std::numeric_limits<double>::quiet_NaN())
   {
     std::lock_guard<std::mutex> lock(mutex_);
     ++s_.accepted_total_;
     s_.last_inlier_ratio_ = inlier_ratio;
+    s_.last_fitness_ = fitness;
     s_.last_accepted_low_inlier_ =
       s_.params_.localization_min_inlier_ratio > 0.0 &&
       !(inlier_ratio >= s_.params_.localization_min_inlier_ratio);
-    if (s_.last_accepted_low_inlier_) {
-      ++s_.low_inlier_total_;
-    } else {
+    s_.last_accepted_high_fitness_ =
+      s_.params_.localization_max_fitness > 0.0 &&
+      !(fitness <= s_.params_.localization_max_fitness);
+    if (s_.last_accepted_low_inlier_) {++s_.low_inlier_total_;}
+    if (s_.last_accepted_high_fitness_) {++s_.high_fitness_total_;}
+    if (!s_.last_accepted_low_inlier_ && !s_.last_accepted_high_fitness_) {
       s_.last_localized_sec_ = now_sec;
       s_.reset_while_lost_ = false;
     }
@@ -504,8 +514,11 @@ private:
     double last_localized_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint64_t accepted_total_{0};
     std::uint64_t low_inlier_total_{0};
+    std::uint64_t high_fitness_total_{0};
     double last_inlier_ratio_{std::numeric_limits<double>::quiet_NaN()};
+    double last_fitness_{std::numeric_limits<double>::quiet_NaN()};
     bool last_accepted_low_inlier_{false};
+    bool last_accepted_high_fitness_{false};
     double last_alignment_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint8_t last_alignment_level_{0};
     std::string last_alignment_message_;
@@ -744,7 +757,10 @@ private:
       "initial_pose_received", s_.initial_pose_received_ ? "true" : "false");
     report.values.emplace_back("accepted_scan_count", std::to_string(s_.accepted_total_));
     report.values.emplace_back("low_inlier_scan_count", std::to_string(s_.low_inlier_total_));
+    report.values.emplace_back(
+      "high_fitness_scan_count", std::to_string(s_.high_fitness_total_));
     report.values.emplace_back("last_inlier_ratio", formatHealthNumber(s_.last_inlier_ratio_));
+    report.values.emplace_back("last_fitness", formatHealthNumber(s_.last_fitness_));
     report.values.emplace_back("reset_while_lost", s_.reset_while_lost_ ? "true" : "false");
     report.values.emplace_back("since_last_accepted_sec", formatHealthNumber(since_localized));
     report.values.emplace_back(
@@ -781,6 +797,10 @@ private:
         "no scan matched the map well (last accepted inlier ratio " +
         formatHealthNumber(s_.last_inlier_ratio_, 2) + ", minimum " +
         formatHealthNumber(s_.params_.localization_min_inlier_ratio, 2) + ") for " :
+        s_.last_accepted_high_fitness_ ?
+        "no scan matched the map well (last accepted fitness " +
+        formatHealthNumber(s_.last_fitness_, 2) + ", maximum " +
+        formatHealthNumber(s_.params_.localization_max_fitness, 2) + ") for " :
         "no scan accepted for ";
       if (
         s_.params_.localization_error_sec > 0.0 &&

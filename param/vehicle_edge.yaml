@@ -63,9 +63,12 @@
     reinitialization_trigger_gap_scale_sec: 5.0
     reinitialization_trigger_reject_streak_scale: 30.0
     reinitialization_trigger_min_inlier_ratio: 0.5
+    reinitialization_trigger_max_fitness: 0.5
     health_localization_warn_sec: 0.75
     health_localization_error_sec: 1.5
     health_localization_min_inlier_ratio: 0.5
+    # A pose 10 m along the street keeps most points near the map, but not this close.
+    health_localization_max_fitness: 0.5
 
     global_frame_id: map
     odom_frame_id: odom

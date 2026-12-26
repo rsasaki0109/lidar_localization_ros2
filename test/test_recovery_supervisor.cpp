@@ -286,8 +286,38 @@ void test_accepted_scans_off_the_map_request_reinitialization()
     "other");
 }
 
+void test_accepted_scans_with_a_high_fitness_request_reinitialization()
+{
+  ll::ReinitializationTriggerParams params;
+  params.gap_scale_sec = 5.0;
+  params.reject_streak_scale = 30.0;
+  const auto run = [&params](double ratio, double fitness) {
+      ll::LowInlierStreak streak;
+      ll::ReinitializationRequestDecision decision;
+      for (int i = 0; i <= 60; ++i) {
+        const double stamp = 100.0 + 0.1 * i;
+        streak = ll::updateLowInlierStreak(params, streak, true, ratio, stamp, fitness);
+        decision = ll::requestOnLowInlierStreak(params, streak, stamp, {});
+      }
+      return decision;
+    };
+  assert(!run(0.7, 1.6).requested);  // off by default
+  params.max_fitness = 0.5;
+  assert(run(0.7, 1.6).reason == "high_fitness_reinit_requested");
+  assert(!run(0.7, 0.4).requested);
+  assert(!run(0.2, 0.4).requested);  // the ratio is off
+  params.min_inlier_ratio = 0.5;
+  assert(run(0.7, 1.6).reason == "high_fitness_reinit_requested");
+  assert(run(0.2, 0.4).reason == "low_inlier_ratio_reinit_requested");
+  assert(!run(0.7, 0.4).requested);
+  // A scan that never registered neither counts nor clears.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  assert(ll::updateLowInlierStreak(params, {7, 1.0}, false, nan, 2.0, nan).count == 7);
+}
+
 int main()
 {
+  test_accepted_scans_with_a_high_fitness_request_reinitialization();
   test_accepted_scans_off_the_map_request_reinitialization();
   test_seed_correction_guard_counts_as_rejected_measurement();
   test_smoother_rejection_counts_as_rejected_measurement();
