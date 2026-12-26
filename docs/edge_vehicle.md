@@ -78,13 +78,14 @@ new map crop every 20 m instead of 10 m, and the scan voxel at 1.0 instead of 0.
 | horizontal RMSE | 0.29 m | 0.29 m |
 
 **After a wrong pose** (10-100 m and 0-90 deg off), at 18 places, with a vehicle that stops
-when the gate says so. The last column adds what the launch sets now: the 2-5 m grid and 4
-threads for G2's registration.
+when the gate says so. The last column adds what the launch sets now: the 2-5 m grid, 4
+threads for G2's registration and the fitness limit
+([below](#a-wrong-pose-along-the-road)).
 
 | | before | `vehicle_edge.yaml` | the launch |
 | --- | --- | --- | --- |
 | moved again | 17 of 18 | 17 of 18 | 17 of 18 |
-| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 16.3 s, 23.4 s |
+| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 17.4 s, 26.5 s |
 | gate open, pose more than 2 m off, later than 2 s after the wrong pose, 17 places | 0 s | 0 s | 0 s |
 
 - With `scan_max_range:=60.0` only 13 of 18 moved again: this map reaches farther, and the
@@ -120,26 +121,47 @@ The localizer peaked at 1.0 GB.
 
 **After a wrong pose** (10-100 m and 0-90 deg off), at 12 places:
 
-| | 100 m, before this change | 60 m, 2-5 m grid, 4 threads |
+| | 100 m, before this change | 60 m, 2-5 m grid, 4 threads, fitness limit |
 | --- | --- | --- |
-| moving at the end | 2 of 12 | 12 of 12 |
-| recovered by G2 | 0 | 11 |
-| after (median, at most) | - | 39.1 s, 43.4 s |
+| moving at the end | 2 of 12 | 11 of 12 |
+| after (median, at most) | - | 41.1 s, 53.5 s |
+| on the wrong pose, gate open, at most | - | 1.6 s, 21 m |
 
 - Before, every map-wide search ran into the supervisor's 45 s.
-- **The gate does not catch every wrong pose at once.** At 3 of the 12 places, all 10 m off, the
-  gate stayed open for 4.1, 5.7 and 12.7 s from the wrong pose on, and the vehicle drove 18, 52
-  and 69 m. Scans along a street fit well enough 10 m farther on: 0.47-0.61 of the points were
-  on the map, and the gate stops below 0.5. At the other 9 it stopped within 1.5 s, or at once.
-  Keep an independent obstacle stop.
-- **A wrong pose 10 m along the road, with the right heading, can go unnoticed.** That is the
-  worst case, tried at 10 other places: 6 vehicles drove on it until the end (72 s) and 4 slid
-  back to the right pose after 7 to 43 s. On Istanbul, 2 of 8 such vehicles drove 12 s, up to
-  264 m, before the gate stopped them; the others stopped within 2 s. Give the first pose with
-  care, and do not rely on the gate alone to reject it. Raising both `..._min_inlier_ratio`
-  parameters to 0.6 did not solve it.
-- 4 of the 12 vehicles stopped once more after they had moved on, and went on by themselves.
-- G2 peaked at 1.2 GB (median; at most 1.3 GB).
+- The one that stayed stopped: the search found two similar places and the supervisor refused to
+  choose. A standing vehicle asks about the same scan every time, so it waits for an
+  `/initialpose`. Without the fitness limit it stopped 13 m farther on, and recovered there.
+- G2 peaked at 1.2 GB (median; at most 1.3 GB), measured without the fitness limit.
+
+### A wrong pose along the road
+
+The hardest wrong pose has the right heading and lies along the road: a street looks much the
+same 10 m farther on, and up to 0.78 of the scan still fits the map. The share of points on the
+map (`..._min_inlier_ratio: 0.5`) alone did not stop these vehicles in time.
+`vehicle_edge.yaml` therefore also sets `health_localization_max_fitness` and `reinitialization_trigger_max_fitness` to 0.5:
+
+| wrong pose along the road | places | ratio only | ratio and fitness |
+| --- | --- | --- | --- |
+| Boreas, 10 m: drove on it, median and at most | 10 | 69.7 s, 71.9 s (the end) | 1.5 s, 1.6 s |
+| Istanbul, 10 m: drove on it, median and at most | 8 | 1.6 s, 12.4 s | 1.6 s, 1.7 s |
+| Boreas, 6, 10 or 15 m, places not used to choose the value | 8 | not run | 1.5 s, 1.6 s |
+| Istanbul, 6, 10 or 15 m, places not used to choose the value | 8 | not run | 1.6 s, 1.6 s |
+
+- With the limit, over these and the random wrong poses above, the gate shut within 1.7 s at 63 of
+  64 places, after at most 36 m. The 64th is the Istanbul place with the doubtful reference.
+- 17 of the 18 Boreas vehicles stopped and moved again after 37 s (median; at most 55 s); one slid
+  back to the right pose within a second. On Istanbul 15 of 16 moved again, after 18 s (at most
+  30 s), and 14 were moving at the end. The one that did not got its pose back, 0.4 m off, but its
+  thin scan (470 points) stayed just past both limits (0.48 of the points, fitness 0.61), so the
+  gate stayed shut. With the ratio only it did not recover either.
+- **More stops at the right pose**, computed from recorded drives without a wrong pose: 1 of 2 s in
+  the 17 minutes of Boreas, and 78 s instead of 68 s in 24 minutes of Istanbul.
+- 7 of the 30 Boreas vehicles stopped again after they had moved on, always because no cloud had
+  arrived for a second (see [If poses are missing](#if-poses-are-missing)).
+- The limit depends on the map and the sensor. At the right pose 99.9 % of the Boreas scans were
+  below 0.19 and 95 % of the Istanbul ones below 0.45; wrong ones had a median of 1.65 on Boreas.
+  Check `registration_fitness_score` on `/alignment_status` on your own drive.
+- 1.6 s are still 20 to 35 m at city speed. Keep an independent obstacle stop.
 
 **What this does not show**: how fast it is on a Jetson, with unthinned scans, or on steep hills (this
 drive climbs 11 m). The CPU and the search times will be higher on smaller cores: the denser scans of
