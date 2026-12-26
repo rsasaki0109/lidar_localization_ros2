@@ -132,6 +132,12 @@ The localizer peaked at 1.0 GB.
   and 69 m. Scans along a street fit well enough 10 m farther on: 0.47-0.61 of the points were
   on the map, and the gate stops below 0.5. At the other 9 it stopped within 1.5 s, or at once.
   Keep an independent obstacle stop.
+- **A wrong pose 10 m along the road, with the right heading, can go unnoticed.** That is the
+  worst case, tried at 10 other places: 6 vehicles drove on it until the end (72 s) and 4 slid
+  back to the right pose after 7 to 43 s. On Istanbul, 2 of 8 such vehicles drove 12 s, up to
+  264 m, before the gate stopped them; the others stopped within 2 s. Give the first pose with
+  care, and do not rely on the gate alone to reject it. Raising both `..._min_inlier_ratio`
+  parameters to 0.6 did not solve it.
 - 4 of the 12 vehicles stopped once more after they had moved on, and went on by themselves.
 - G2 peaked at 1.2 GB (median; at most 1.3 GB).
 
