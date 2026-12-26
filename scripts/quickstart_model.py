@@ -910,10 +910,31 @@ def registration_high_confidence(
     return float(fitness) <= threshold
 
 
+# Two candidates whose registrations end this close are one answer.
+SAME_REFINED_POSE_M = 1.0
+SAME_REFINED_POSE_DEG = 10.0
+
+
+def same_refined_pose(first: dict, second: dict) -> bool:
+    """Whether the registrations of two candidates, both reported, ended at one pose."""
+    a, b = first.get("refined"), second.get("refined")
+    if not a or not b:
+        return False
+    turned = math.radians(float(a["yaw_deg"]) - float(b["yaw_deg"]))
+    return (
+        math.hypot(float(a["x"]) - float(b["x"]), float(a["y"]) - float(b["y"]))
+        <= SAME_REFINED_POSE_M
+        and math.degrees(abs(math.remainder(turned, math.tau))) <= SAME_REFINED_POSE_DEG
+    )
+
+
 def alternative_registration_fitness(
     candidates: Sequence[dict], min_separation_m: float, index: int = 0
 ) -> float | None:
-    """Best finite NDT fitness among candidates away from candidate ``index``."""
+    """Best finite NDT fitness among candidates away from candidate ``index``.
+
+    A candidate that started away but registered to the same pose is no alternative.
+    """
     if index >= len(candidates):
         return None
     reference = candidates[index]
@@ -928,7 +949,7 @@ def alternative_registration_fitness(
             float(candidate["x"]) - float(reference["x"]),
             float(candidate["y"]) - float(reference["y"]),
         )
-        if separation < min_separation_m:
+        if separation < min_separation_m or same_refined_pose(reference, candidate):
             continue
         if best is None or float(fitness) < best:
             best = float(fitness)

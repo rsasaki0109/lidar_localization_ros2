@@ -35,9 +35,6 @@ SETTINGS = {
     'g2_ndt_num_threads': '4',
     'g2_registration_seed_slope': 'true',
     'g2_registration_restarts': 'true',
-    # Only what the map covers: scan_max_range of the parameter file, for both.
-    'g2_max_range_m': '60.0',
-    'g2_ndt_scan_max_range': '60.0',
     # Above cars and people; the occupancy grid needs the same band (docs/edge_vehicle.md).
     'g2_z_min_m': '2.0',
     # base_link on the ground; else its height above the ground.
@@ -52,17 +49,17 @@ SETTINGS = {
 
 
 def localizer_file(context):
-    """One map for the localizer and G2 (map_path, or the parameter file's), and its QoS."""
+    """The localizer's file with the arguments given; G2 gets its map and scan range."""
     source = LaunchConfiguration('localization_param_dir').perform(context)
     with open(source, encoding='utf-8') as stream:
         config = yaml.safe_load(stream)
     parameters = config['/**']['ros__parameters']
-    map_path = LaunchConfiguration('map_path').perform(context)
+    map_path = LaunchConfiguration('map_path').perform(context) or parameters['map_path']
+    max_range = float(LaunchConfiguration('scan_max_range').perform(context)
+                      or parameters['scan_max_range'])
     reliable = LaunchConfiguration('cloud_reliable').perform(context).lower() in ('true', '1')
-    if not map_path and not reliable:
-        return [SetLaunchConfiguration('map_path', parameters['map_path'])]
-    map_path = map_path or parameters['map_path']
     parameters['map_path'] = map_path
+    parameters['scan_max_range'] = max_range
     if reliable:
         topic = LaunchConfiguration('cloud_topic').perform(context)
         parameters[f"qos_overrides./{topic.lstrip('/')}.subscription.reliability"] = 'reliable'
@@ -72,7 +69,10 @@ def localizer_file(context):
     with os.fdopen(fd, 'w', encoding='utf-8') as stream:
         yaml.safe_dump(config, stream)
     return [SetLaunchConfiguration('localization_param_dir', path),
-            SetLaunchConfiguration('map_path', map_path)]
+            SetLaunchConfiguration('map_path', map_path),
+            *[SetLaunchConfiguration(name, str(max_range))
+              for name in ('g2_max_range_m', 'g2_ndt_scan_max_range')
+              if name not in context.launch_configurations]]
 
 
 def generate_launch_description():
@@ -86,6 +86,11 @@ def generate_launch_description():
         DeclareLaunchArgument(
             'map_path', default_value='',
             description='map for the localizer and G2 (default: map_path of the parameter file)'),
+        DeclareLaunchArgument(
+            'scan_max_range', default_value='',
+            description='use only points within this range (m), in the localizer and in G2: '
+                        'less than how far from the road the map reaches (default: '
+                        'scan_max_range of the parameter file)'),
         DeclareLaunchArgument(
             'cloud_topic', default_value='/velodyne_points', description='LiDAR points'),
         DeclareLaunchArgument(

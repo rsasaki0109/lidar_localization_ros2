@@ -17,9 +17,9 @@
     # Caps the cost of a dense raw scan; 0.2 to 1.5 made no difference on Istanbul's
     # already thinned clouds.
     voxel_leaf_size: 1.0
-    # Not beyond what the map covers beside the road: points past it fail the fitness gate
-    # at the right pose. The launch limits G2 to the same range.
-    scan_max_range: 60.0
+    # Below how far from the road the map reaches: points past it fail the fitness gate at
+    # the right pose. The launch limits G2 to the same range (scan_max_range:=).
+    scan_max_range: 100.0
     scan_min_range: 1.0
     scan_period: 0.1
 

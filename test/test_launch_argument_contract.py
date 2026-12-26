@@ -274,7 +274,8 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(g2["bbs_num_threads"], 4)
         self.assertEqual(g2["near_search_radius_m"], 150.0)
         self.assertEqual(g2["registration_sensor_height_m"], 0.0)
-        # Both match the same part of the scan.
+        # Both match the same part of the scan: the parameter file's, or as given.
+        self.assertEqual(localizer["scan_max_range"], 100.0)
         self.assertEqual(g2["max_range_m"], localizer["scan_max_range"])
         self.assertEqual(g2["ndt_scan_max_range"], localizer["scan_max_range"])
         self.assertEqual(g2["ndt_num_threads"], 4)
@@ -299,11 +300,17 @@ class TestLaunchArgumentContract(unittest.TestCase):
                         occupancy_yaml="/maps/city.yaml",
                         cloud_topic="/lidar/points",
                         cloud_reliable=value,
+                        scan_max_range="60",
+                        g2_ndt_scan_max_range="50",
                     )
                 except LookupError as error:  # the package is not installed yet
                     self.skipTest(str(error))
                 localizer = nodes["lidar_localization"]
                 self.assertEqual(localizer.get(key), wanted)
+                self.assertEqual(localizer["scan_max_range"], 60.0)
+                g2 = nodes["global_localization_node"]
+                self.assertEqual(g2["max_range_m"], 60.0)
+                self.assertEqual(g2["ndt_scan_max_range"], 50.0)  # as given
                 self.assertEqual(localizer["map_path"], "/maps/city.pcd")
 
     def test_presets_with_an_initial_pose_have_a_unit_quaternion(self):
