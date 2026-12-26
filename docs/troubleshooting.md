@@ -880,6 +880,8 @@ ros2 run lidar_localization_ros2 generate_occupancy_map_from_pcd \
 # and classifies cells relative to its median height, which keeps canopy out of the grid
 ```
 
+For a road vehicle and a city map, [build it from 2 to 5 m above the ground](edge_vehicle.md#what-it-needs).
+
 ### Height drifts while bridging on odometry
 
 `map -> odom` is frozen from the last accepted registration. If that registration was

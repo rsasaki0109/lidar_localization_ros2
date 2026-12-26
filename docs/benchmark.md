@@ -1157,7 +1157,8 @@ python3 tools/benchmark/boreas_replay.py /tmp/boreas_fixture /tmp/boreas_run --w
 - **The map** holds the other run's scans within 60 m of the window's path, every 2 m,
   at their ground-truth poses, thinned to 0.3 m.
 - **The fixture has no twist.** The post-processed ground-truth velocity is not a
-  runtime input.
+  runtime input. The dataset's wheel encoder and raw IMU can give one:
+  [the whole drive with a twist](edge_vehicle.md#boreas).
 
 `boreas_replay.py` runs `param/boreas_ndt_velodyne.yaml` with the fixture's map, the
 first ground-truth pose, and `base_frame_id: velodyne`. `--set KEY=VALUE` overrides a

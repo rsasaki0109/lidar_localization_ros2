@@ -96,6 +96,32 @@ def test_query_handles_empty_scan():
         assert result.scan_point_count == 0
 
 
+def test_the_2d_search_drops_points_beyond_the_range():
+    # Points beyond what the map covers: with them the right place scores no better.
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        true_x, true_y, true_yaw = -1.0, 7.0, math.radians(30.0)
+        scan = make_scan(yaml_path, true_x, true_y, true_yaw)
+        angle = np.linspace(-math.pi, math.pi, len(scan), endpoint=False)
+        far = 200.0 * np.stack([np.cos(angle), np.sin(angle), 0.0 * angle], axis=1)
+        far[:, 2] = 1.0
+
+        def query(max_range_m):
+            config = glq.GlobalLocalizationConfig(
+                angular_resolution_rad=math.radians(15.0),
+                max_candidates=8,
+                max_range_m=max_range_m,
+            )
+            engine = glq.GlobalLocalizationEngine(config, occupancy_yaml=yaml_path)
+            return engine.query(np.vstack([scan, far]))
+
+        assert query(0.0).candidates[0].score < 0.7
+        result = query(100.0)
+        top = result.candidates[0]
+        assert top.score > 0.9, top.score
+        assert math.hypot(top.x_m - true_x, top.y_m - true_y) <= 1.0, (top.x_m, top.y_m)
+
+
 def test_sparse_height_band_is_searched_again_from_the_sensor_plane():
     # A sensor low above the ground: the walls show up below the default band
     # (0.5-5 m above the sensor), so the band holds almost nothing.
@@ -1258,6 +1284,7 @@ def test_lower_thread_priority_reports_why_it_failed():
 if __name__ == "__main__":
     test_query_recovers_known_pose()
     test_query_handles_empty_scan()
+    test_the_2d_search_drops_points_beyond_the_range()
     test_bbs_cpp_search_path_includes_installed_lib_dir()
     test_score_with_registration_rewrites_converged_candidate_pose()
     test_score_with_registration_keeps_raw_pose_by_default()

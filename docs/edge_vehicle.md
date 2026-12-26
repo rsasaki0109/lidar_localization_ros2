@@ -1,8 +1,8 @@
 # A road vehicle on a small computer
 
 One launch with the settings that save CPU and memory and that recover a lost pose, for a
-vehicle with a prior map of a city. None of them are defaults, because each was tried on
-one drive only.
+vehicle with a prior map of a city. None of them are defaults: they were tried on two drives
+in two cities, not on a vehicle.
 
 ```bash
 ros2 launch lidar_localization_ros2 vehicle_edge.launch.py \
@@ -20,8 +20,22 @@ commands. Then give the initial pose on `/initialpose` (RViz: "2D Pose Estimate"
 
 - **A twist** (`geometry_msgs/TwistWithCovarianceStamped`) with speed and yaw rate. It seeds
   every scan and the smoother.
-- **An occupancy grid** of the same map for the search:
-  [how to build it](troubleshooting.md#symptom-tracking-does-not-recover-after-leaving-the-map-with-external-odometry).
+- **An occupancy grid** of the same map for the search, made of what stands 2 to 5 m above the
+  ground:
+
+  ```bash
+  ros2 run lidar_localization_ros2 generate_occupancy_map_from_pcd \
+    --pcd /path/to/map.pcd --output-dir maps --map-name city \
+    --obstacle-height-m 2.0 --max-obstacle-height-m 5.0 \
+    --min-points-per-cell 1 --inflate-radius-m 0.2
+  ```
+
+  The launch compares it with the scan points from 2 m up (`g2_z_min_m`). For a grid made with
+  the tool's defaults pass `g2_z_min_m:=0.5`.
+- **The range the map covers.** Points past the map's edge fail the fitness checks at the right
+  pose. If the map ends 80 m from the road, pass `scan_max_range:=60.0`, which limits the
+  localizer and G2 alike. The default is 100 m; do not lower it where the map reaches farther
+  ([measured](#measured)).
 - **`base_link` on the ground.** Otherwise pass its height above the ground:
   `g2_registration_sensor_height_m:=1.8`.
 - **The LiDAR's mounting pose**: `publish_lidar_tf:=false` if your robot description
@@ -29,6 +43,13 @@ commands. Then give the initial pose on `/initialpose` (RViz: "2D Pose Estimate"
 
 Without a twist, or on a legged or indoor robot, start from
 [Running on small computers](troubleshooting.md#running-on-small-computers) instead.
+
+## If poses are missing
+
+Compare `ros2 topic hz` of the points and of `/pcl_pose`. Large clouds (1.3 MB each on Boreas
+below) get lost on the way under the default best-effort subscription. `cloud_reliable:=true` receives
+them reliably. Use it only if the driver publishes reliably (`ros2 topic info -v`): from a
+best-effort driver it receives nothing.
 
 ## Changing it
 
@@ -39,12 +60,15 @@ the replays below ran without them.
 
 ## Measured
 
-Autoware's public Istanbul localization bag, 18.7 million map points, on 4 cores of an x86
-server, 2026-12-25. "Before" is `istanbul_gtsam_smoother.yaml` with the same recovery and
+On 4 cores of an x86 server, 2026-12-25 and 26, one run each.
+
+### Istanbul
+
+Autoware's public localization bag, 18.7 million map points. "Before" is `istanbul_gtsam_smoother.yaml` with the same recovery and
 smoother settings, so the difference is only what saves CPU and memory: `/initial_map` off, a
 new map crop every 20 m instead of 10 m, and the scan voxel at 1.0 instead of 0.2 m.
 
-**Driving without a fault**, 100 s from each of 5 places, medians of one run each:
+**Driving without a fault**, 100 s from each of 5 places, medians:
 
 | | before | `vehicle_edge.yaml` |
 | --- | --- | --- |
@@ -54,27 +78,65 @@ new map crop every 20 m instead of 10 m, and the scan voxel at 1.0 instead of 0.
 | horizontal RMSE | 0.29 m | 0.29 m |
 
 **After a wrong pose** (10-100 m and 0-90 deg off), at 18 places, with a vehicle that stops
-when the gate says so, one run each:
+when the gate says so. The last column adds what the launch sets now: the 2-5 m grid and 4
+threads for G2's registration.
 
-| | before | `vehicle_edge.yaml` |
-| --- | --- | --- |
-| moved again | 17 of 18 | 17 of 18 |
-| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s |
-| gate open, pose more than 2 m off, 17 places | 0 s | 0 s |
+| | before | `vehicle_edge.yaml` | the launch |
+| --- | --- | --- | --- |
+| moved again | 17 of 18 | 17 of 18 | 17 of 18 |
+| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 16.3 s, 23.4 s |
+| gate open, pose more than 2 m off, 17 places | 0 s | 0 s | 0 s |
 
-- The difference in time is within what one run varies.
+- With `scan_max_range:=60.0` only 13 of 18 moved again: this map reaches farther, and the
+  distant points tell similar places apart.
 - The 18th place, left out of the last row, has a doubtful reference: the pose was 4.9 m off it
   before the kidnap already.
-- One vehicle stood until the end in both: no search found its place.
+- One vehicle stood until the end in all three: no search found its place.
 - With `vehicle_edge.yaml` another one stopped again 50 s after it had moved on, in a stretch
   where the scans do not fit the map. Without a kidnap that stretch also cost some of the runs
   15-23 s of poses, with either parameter file.
-- G2 needs its own memory: 681 MB while it waits, 1.1 GB at the peak (median; at most 1.4 GB).
-  Plan for about 1 GB for both while driving and 2.3 GB at the peak.
+- G2 needs its own memory: 681 MB while it waits, 1.1 GB at the peak (median; at most 1.6 GB).
+  Plan for about 1 GB for both while driving and 2.6 GB at the peak.
 
-**What this does not show**: how fast it is on a Jetson, a raw LiDAR scan (these were thinned
-already), another vehicle or another city. The CPU and the search times will be higher on
-smaller cores.
+### Boreas
+
+The [Boreas dataset](https://www.boreas.utias.utoronto.ca/) (Burnett et al., 2023), Toronto:
+all of `boreas-2021-09-02-11-42` (8.0 km, 17 minutes, a 128-beam LiDAR) on a map of
+`boreas-2020-11-26-13-58`, nine months older, 20.9 million points up to 80 m from the road. The
+speed comes from the wheel encoder and the yaw rate from the raw IMU. The scans were thinned to
+0.25 m, 1.3 MB each. The settings are those of
+Istanbul; only `scan_max_range:=60.0` was given for this map.
+
+**Driving without a fault**, the whole drive:
+
+| | 100 m, before this change | 60 m | 60 m, `cloud_reliable:=true` |
+| --- | --- | --- | --- |
+| scans with a pose, of 9967 | 6612 | 7754 | 9936 |
+| gaps of more than 1.5 s | 14, up to 7.1 s | none | none |
+| horizontal RMSE, max | 0.12 m, 0.47 m | 0.09 m, 0.41 m | 0.09 m, 0.41 m |
+| CPU of the localizer | 1.50 cores | 1.05 cores | 1.38 cores |
+
+The localizer peaked at 1.0 GB.
+
+**After a wrong pose** (10-100 m and 0-90 deg off), at 12 places:
+
+| | 100 m, before this change | 60 m, 2-5 m grid, 4 threads |
+| --- | --- | --- |
+| moving at the end | 2 of 12 | 12 of 12 |
+| recovered by G2 | 0 | 11 |
+| after (median, at most) | - | 39.1 s, 43.4 s |
+
+- Before, every map-wide search ran into the supervisor's 45 s.
+- **The gate does not catch every wrong pose at once.** At 3 of the 12 places, all 10 m off, the
+  vehicle drove for 1.3, 1.7 and 4.8 s while the pose was more than 2 m off (up to 34 m in the
+  longest). Scans along a street fit well enough 10 m farther on. Keep an independent
+  obstacle stop.
+- 4 of the 12 vehicles stopped once more after they had moved on, and went on by themselves.
+- G2 peaked at 1.2 GB (median; at most 1.3 GB).
+
+**What this does not show**: how fast it is on a Jetson, with unthinned scans, or on steep hills (this
+drive climbs 11 m). The CPU and the search times will be higher on smaller cores: the denser scans of
+Boreas already take 3 to 4 times the CPU of Istanbul's thinned clouds.
 
 ## Building on the device
 

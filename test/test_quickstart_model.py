@@ -576,6 +576,23 @@ class TestStartupPolicy(unittest.TestCase):
         self.assertEqual(MODEL.alternative_registration_fitness(candidates, 0.0), 0.06)
         self.assertIsNone(MODEL.alternative_registration_fitness(candidates[:1], 5.0))
 
+    def test_an_answer_that_registered_to_the_same_pose_is_no_alternative(self):
+        # Boreas: two starts 5.01 m apart ended at one pose, and the right answer was
+        # withheld as ambiguous.
+        def candidate(x, y, fitness, end_x, end_y, end_yaw):
+            refined = {"x": end_x, "y": end_y, "yaw_deg": end_yaw}
+            return {"x": x, "y": y, "registration_fitness": fitness, "refined": refined}
+
+        top = candidate(-873.794, 2041.766, 0.0721, -872.764, 2043.632, -179.9)
+        same = candidate(-871.394, 2046.166, 0.0735, -872.645, 2043.805, 179.8)
+        away = candidate(-825.594, 2103.966, 1.4761, -824.998, 2103.519, -132.5)
+        fitness = MODEL.alternative_registration_fitness
+        self.assertEqual(fitness([top, same, away], 5.0), 1.4761)
+        turned = {**same, "refined": {**same["refined"], "yaw_deg": 0.0}}
+        self.assertEqual(fitness([top, turned, away], 5.0), 0.0735)
+        shifted = {**same, "refined": {**same["refined"], "x": -870.0}}
+        self.assertEqual(fitness([top, shifted, away], 5.0), 0.0735)
+
     def test_aliased_registration_is_retried_and_distinct_one_proceeds(self):
         # Koide outdoor: an aliased area scored many similar mediocre poses, while
         # the true pose registered an order of magnitude better than anywhere else.

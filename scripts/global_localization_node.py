@@ -126,6 +126,8 @@ class GlobalLocalizationNode(Node):
         # band holds fewer 2D points than this (a sensor mounted low).
         self.declare_parameter("sparse_band_min_points", 0)
         self.declare_parameter("min_range_m", 1.0)
+        # Opt-in (0 = off): the 2D search uses only scan points within this range (m).
+        self.declare_parameter("max_range_m", 0.0)
         self.declare_parameter("max_scan_points", 512)
         self.declare_parameter("angular_resolution_deg", 5.0)
         self.declare_parameter("pyramid_depth", 4)
@@ -222,6 +224,7 @@ class GlobalLocalizationNode(Node):
                 self.get_parameter("sparse_band_min_points").value
             ),
             min_range_m=self.get_parameter("min_range_m").value,
+            max_range_m=float(self.get_parameter("max_range_m").value),
             max_scan_points=int(self.get_parameter("max_scan_points").value),
             angular_resolution_rad=math.radians(
                 self.get_parameter("angular_resolution_deg").value
@@ -442,6 +445,7 @@ class GlobalLocalizationNode(Node):
             f"global localization service ready: source={self.engine.candidate_source} map={occupancy_yaml or reference_csv} scan={cloud_topic} backend={self.engine.backend} "
             f"bbs_threads={config.bbs_num_threads} "
             f"z_band=[{config.z_min_m:g}, {config.z_max_m:g}] m "
+            f"max_range_m={config.max_range_m:g} "
             f"sparse_band_min_points={config.sparse_band_min_points}"
         )
 

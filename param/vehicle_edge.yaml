@@ -1,6 +1,6 @@
 # Preset: road vehicle with a twist and a large city map, on a small shared computer.
-# Status: replay-validated on one public drive (Autoware Istanbul) on 4 x86 cores; not yet
-# run on a Jetson or on another vehicle. Measurements: docs/edge_vehicle.md.
+# Status: replay-validated on two public drives (Autoware Istanbul, Boreas) on 4 x86 cores;
+# not yet run on a Jetson or on a vehicle. Measurements: docs/edge_vehicle.md.
 # Use it with launch/vehicle_edge.launch.py, which adds the matching settings of G2, the
 # supervisor and the safety gate. It needs a twist with the yaw rate.
 /**:
@@ -17,6 +17,8 @@
     # Caps the cost of a dense raw scan; 0.2 to 1.5 made no difference on Istanbul's
     # already thinned clouds.
     voxel_leaf_size: 1.0
+    # Below how far from the road the map reaches: points past it fail the fitness gate at
+    # the right pose. The launch limits G2 to the same range (scan_max_range:=).
     scan_max_range: 100.0
     scan_min_range: 1.0
     scan_period: 0.1

@@ -433,6 +433,11 @@ def generate_launch_description():
             'g2_z_max_m', default_value='5.0',
             description='G2 scan height band, upper edge in the levelled base frame.'),
         DeclareLaunchArgument(
+            'g2_max_range_m', default_value='0.0',
+            description='G2 2D search uses only scan points within this range (m); '
+                        '0 keeps them all. Set it, and g2_ndt_scan_max_range, when the '
+                        'scan reaches beyond the mapped area.'),
+        DeclareLaunchArgument(
             'g2_sparse_band_min_points', default_value='0',
             description='Search again from the sensor plane up when the G2 height band '
                         'holds fewer 2D points than this (0 = off).'),
@@ -590,6 +595,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_nms_radius_m'), value_type=float),
             'z_min_m': ParameterValue(
                 LaunchConfiguration('g2_z_min_m'), value_type=float),
+            'max_range_m': ParameterValue(
+                LaunchConfiguration('g2_max_range_m'), value_type=float),
             'z_max_m': ParameterValue(
                 LaunchConfiguration('g2_z_max_m'), value_type=float),
             'sparse_band_min_points': ParameterValue(

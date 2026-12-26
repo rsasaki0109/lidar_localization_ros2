@@ -6,6 +6,17 @@
   memory and that recover a lost pose, in one launch for a road vehicle (docs/edge_vehicle.md).
   On the Istanbul map the localizer takes 302 instead of 586 MB while driving and 0.33 instead
   of 0.40 cores, with the same error and the same 17 of 18 recoveries. No default changed.
+  - `scan_max_range:=` limits the localizer and G2 to the range the map covers, and
+    `cloud_reliable:=true` keeps large clouds from getting lost. On a whole Boreas drive (8 km),
+    with a map that ends 80 m from the road, both together give a pose for 9936 of 9967 scans
+    instead of 6612 and no gap instead of 14.
+  - G2 registers on 4 threads and searches a grid of what stands 2 to 5 m above the ground:
+    after a wrong pose, and with that range, 12 of 12 Boreas vehicles moved on instead of 2, and the Istanbul ones
+    after 16 s instead of 20 s (median).
+- G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
+  points beyond this range.
+- Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which
+  had made the supervisor and the quickstart startup refuse a right one.
 - **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
   C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
   ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up

@@ -522,7 +522,8 @@ Leave IMU TF publication off as appropriate.
   3D registration scoring, a top `registration_fitness` at or below **0.5** bypasses this
   gate and publishes after localizer verification instead.
 - `ambiguous_registration_retry`: the top candidate's `registration_fitness` is not at
-  most half of the best fitness at another place (>= 5 m away). Aliased areas score many
+  most half of the best fitness at another place (>= 5 m away). A candidate that registered to
+  the same pose as the top (within 1 m and 10 degrees) is not another place. Aliased areas score many
   similar, mediocre poses; on the Koide outdoor map they scored 0.8–2.0 with a runner-up
   close behind, while the true pose scored 0.04 against 0.82 elsewhere. Tune with the
   startup node's `max_registration_fitness_ratio` (0 disables) and

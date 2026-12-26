@@ -78,6 +78,10 @@ class GlobalLocalizationConfig:
     z_min_m: float = 0.5
     z_max_m: float = 5.0
     min_range_m: float = 1.0
+    # Opt-in (0 = off): the 2D search uses only scan points within this range (m).
+    # Points beyond where the map was built match nothing at the right place too, and
+    # with them the search takes far longer. ndt_scan_max_range is the registration's.
+    max_range_m: float = 0.0
     max_scan_points: int = 512
     angular_resolution_rad: float = math.radians(5.0)
     pyramid_depth: int = 4
@@ -1075,6 +1079,7 @@ class GlobalLocalizationEngine:
             resolution_m,
             config.max_scan_points,
             min_range_m=config.min_range_m,
+            max_range_m=config.max_range_m,
         )
         # Counted before the max_scan_points cap: on the Go2 a capped band can
         # still be saturated, while a handheld sensor holds over 1000 points.
@@ -1087,6 +1092,7 @@ class GlobalLocalizationEngine:
                 resolution_m,
                 0,
                 min_range_m=config.min_range_m,
+                max_range_m=config.max_range_m,
             ).shape[0]
             < config.sparse_band_min_points
         )
@@ -1099,6 +1105,7 @@ class GlobalLocalizationEngine:
                 resolution_m,
                 max(config.max_scan_points, SPARSE_BAND_MAX_SCAN_POINTS),
                 min_range_m=config.min_range_m,
+                max_range_m=config.max_range_m,
             )
             max_candidates = max(max_candidates, SPARSE_BAND_MAX_CANDIDATES)
         if scan_xy.shape[0] == 0:
