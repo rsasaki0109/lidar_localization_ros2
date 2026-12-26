@@ -85,7 +85,7 @@ threads for G2's registration.
 | --- | --- | --- | --- |
 | moved again | 17 of 18 | 17 of 18 | 17 of 18 |
 | after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 16.3 s, 23.4 s |
-| gate open, pose more than 2 m off, 17 places | 0 s | 0 s | 0 s |
+| gate open, pose more than 2 m off, later than 2 s after the wrong pose, 17 places | 0 s | 0 s | 0 s |
 
 - With `scan_max_range:=60.0` only 13 of 18 moved again: this map reaches farther, and the
   distant points tell similar places apart.
@@ -128,9 +128,10 @@ The localizer peaked at 1.0 GB.
 
 - Before, every map-wide search ran into the supervisor's 45 s.
 - **The gate does not catch every wrong pose at once.** At 3 of the 12 places, all 10 m off, the
-  vehicle drove for 1.3, 1.7 and 4.8 s while the pose was more than 2 m off (up to 34 m in the
-  longest). Scans along a street fit well enough 10 m farther on. Keep an independent
-  obstacle stop.
+  gate stayed open for 4.1, 5.7 and 12.7 s from the wrong pose on, and the vehicle drove 18, 52
+  and 69 m. Scans along a street fit well enough 10 m farther on: 0.47-0.61 of the points were
+  on the map, and the gate stops below 0.5. At the other 9 it stopped within 1.5 s, or at once.
+  Keep an independent obstacle stop.
 - 4 of the 12 vehicles stopped once more after they had moved on, and went on by themselves.
 - G2 peaked at 1.2 GB (median; at most 1.3 GB).
 
