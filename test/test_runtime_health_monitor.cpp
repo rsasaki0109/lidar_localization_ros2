@@ -607,6 +607,45 @@ void test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized()
   }
 }
 
+// 10 m along a street: most points are near the map, but not close to it.
+void test_accepted_scans_with_a_high_fitness_do_not_count_as_localized()
+{
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const auto feed = [nan](ll::RuntimeHealthMonitor & m, double from, double to, double fitness) {
+      for (double t = from; t < to; t += 0.1) {
+        m.noteCloudReceived(t, 0.05);
+        m.noteScanAccepted(t, nan, nan, nan, 0.7, fitness);
+        m.noteAlignmentStatus(t, 0, "ok");
+      }
+    };
+  ll::RuntimeHealthParams params;
+  params.localization_error_sec = 1.0;
+  params.localization_min_inlier_ratio = 0.5;
+  for (const double maximum : {0.0, 0.5}) {
+    params.localization_max_fitness = maximum;
+    ll::RuntimeHealthMonitor monitor;
+    setup(monitor, {}, params);
+    monitor.setMapLoaded(true);
+    monitor.noteInitialPose(0.0);
+    feed(monitor, 0.0, 3.0, 0.1);
+    assert(find(monitor.evaluate(3.0), "localization").level == ll::HealthLevel::kOk);
+    feed(monitor, 3.0, 5.0, 1.6);
+    auto report = find(monitor.evaluate(5.0), "localization");
+    if (maximum == 0.0) {
+      assert(report.level == ll::HealthLevel::kOk);
+      continue;
+    }
+    assert(report.level == ll::HealthLevel::kError);
+    assert(contains(report.message, "fitness 1.60, maximum 0.50"));
+    assert(value(report, "high_fitness_scan_count") != "0");
+    assert(value(report, "low_inlier_scan_count") == "0");
+    feed(monitor, 5.0, 5.5, nan);
+    assert(find(monitor.evaluate(5.5), "localization").level == ll::HealthLevel::kError);
+    feed(monitor, 5.5, 5.6, 0.1);
+    assert(find(monitor.evaluate(5.6), "localization").level == ll::HealthLevel::kOk);
+  }
+}
+
 }  // namespace
 
 // Scans that arrive but never match, as after a kidnap or a wrong reset.
@@ -691,5 +730,6 @@ int main()
   test_pose_consistency_warns_on_a_one_way_slide_only();
   test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose();
   test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized();
+  test_accepted_scans_with_a_high_fitness_do_not_count_as_localized();
   return 0;
 }

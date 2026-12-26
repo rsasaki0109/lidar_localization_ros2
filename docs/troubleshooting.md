@@ -285,7 +285,8 @@ before choosing the value: where the map
 misses much of what the sensor sees, a right seed can stay below it and is then refused.
 
 To stop the robot on such a lock without changing which scans tracking accepts, set
-`health_localization_min_inlier_ratio` (docs/runtime.md, "Stopping sooner").
+`health_localization_min_inlier_ratio`, and `health_localization_max_fitness` where a wrong
+pose still covers most points (docs/runtime.md, "Stopping sooner").
 
 ## Symptom: Good Alignments Rejected Where the Map Misses Structure
 

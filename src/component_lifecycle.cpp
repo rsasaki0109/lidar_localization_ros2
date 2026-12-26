@@ -188,6 +188,7 @@ PCLLocalization::PCLLocalization(const rclcpp::NodeOptions & options)
   declare_parameter("reinitialization_trigger_reject_streak_scale", 200.0);
   declare_parameter("reinitialization_trigger_fitness_explosion_threshold", 1000.0);
   declare_parameter("reinitialization_trigger_min_inlier_ratio", 0.0);
+  declare_parameter("reinitialization_trigger_max_fitness", 0.0);
   declare_parameter("diagnostics_weak_overlap_min_filtered_points", 100);
   declare_parameter("diagnostics_stale_prediction_min_gap_sec", 2.0);
   declare_parameter("diagnostics_overload_alignment_time_sec", 0.3);

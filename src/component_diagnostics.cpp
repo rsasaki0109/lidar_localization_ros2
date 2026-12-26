@@ -176,7 +176,7 @@ PCLLocalization::AlignmentStatusEvaluation PCLLocalization::evaluateAlignmentSta
   low_inlier_streak_ = lidar_localization::updateLowInlierStreak(
     reinitialization_trigger_config_, low_inlier_streak_,
     evaluation.status_input.level == diagnostic_msgs::msg::DiagnosticStatus::OK,
-    status_inlier_ratio_, stamp_sec);
+    status_inlier_ratio_, stamp_sec, status_registration_fitness_score_);
   evaluation.reinitialization_request =
     applyReinitializationRequestLatch(
       stamp,

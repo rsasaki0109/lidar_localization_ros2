@@ -11,8 +11,14 @@
     with a map that ends 80 m from the road, both together give a pose for 9936 of 9967 scans
     instead of 6612 and no gap instead of 14.
   - G2 registers on 4 threads and searches a grid of what stands 2 to 5 m above the ground:
-    after a wrong pose, and with that range, 12 of 12 Boreas vehicles moved on instead of 2, and the Istanbul ones
-    after 16 s instead of 20 s (median).
+    after a wrong pose, and with that range, 11 of 12 Boreas vehicles moved on instead of 2, and
+    the Istanbul ones after 17 s instead of 20 s (median).
+- **Wrong poses along the road stop the vehicle sooner.** `health_localization_max_fitness` and
+  `reinitialization_trigger_max_fitness` (both default 0, off; 0.5 in `param/vehicle_edge.yaml`):
+  accepted scans with a higher registration fitness do not count as localized, and count towards
+  a reinitialization request. 10 m off along a street, vehicles had driven on for up to 72 s; with
+  the limit the gate shut within 1.7 s, at 16 places not used to choose it too
+  (docs/edge_vehicle.md, which also corrects earlier, too short times on a wrong pose).
 - G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
   points beyond this range.
 - Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which
