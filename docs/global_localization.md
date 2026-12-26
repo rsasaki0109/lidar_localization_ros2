@@ -54,7 +54,10 @@ default 0.5 / 5.0 m; the startup log line reports it), `sparse_band_min_points`
 (launch arg `g2_sparse_band_min_points`, node default 0 = off, quickstart 512: when the band holds fewer
 2D points than this, counted before the `max_scan_points` cap, the query searches
 again from the sensor plane up with 1024 points, 32 candidates and NDT-refined poses;
-each answer reports `sparse_band_search`), `max_scan_points`, `angular_resolution_deg`, `pyramid_depth`,
+each answer reports `sparse_band_search`), `max_range_m` (launch arg
+`g2_max_range_m`, default 0 = off: the 2D search drops scan points beyond this range, for a map
+that ends closer to the road than the LiDAR sees; `ndt_scan_max_range` below does the same for the
+registration), `max_scan_points`, `angular_resolution_deg`, `pyramid_depth`,
 `max_candidates`, `nms_radius_m` (node default 2.0 m; launch arg `g2_nms_radius_m`,
 3.0 m; quickstart `--global-nms-radius-m`, 3.0 m, or 1.5 m with odometry prediction),
 `registration_refine_candidates` (node param;
