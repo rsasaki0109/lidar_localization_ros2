@@ -145,6 +145,10 @@ class GlobalLocalizationNode(Node):
         # trusted after 10 accepted scans in a row with at least
         # near_search_min_inlier_ratio of their points on the map.
         self.declare_parameter("near_search_radius_m", 0.0)
+        # Opt-in (0 = off): when neither the map-wide nor the near search names a
+        # place, search once more within this half-width (m) of the trusted pose. The
+        # wider search can fill its candidates with places that only look alike in 2D.
+        self.declare_parameter("near_search_retry_radius_m", 0.0)
         self.declare_parameter("near_search_min_inlier_ratio", 0.5)
         self.declare_parameter("near_search_angular_resolution_deg", 3.0)
         self.declare_parameter("near_search_max_scan_points", 1024)
@@ -238,6 +242,9 @@ class GlobalLocalizationNode(Node):
             bbs_num_threads=int(self.get_parameter("bbs_num_threads").value),
             near_search_radius_m=float(
                 self.get_parameter("near_search_radius_m").value
+            ),
+            near_search_retry_radius_m=float(
+                self.get_parameter("near_search_retry_radius_m").value
             ),
             near_search_angular_resolution_rad=math.radians(
                 self.get_parameter("near_search_angular_resolution_deg").value
@@ -477,12 +484,17 @@ class GlobalLocalizationNode(Node):
         By the supervisor's default distinctiveness, with half the fitness gate: a
         doubtful case costs one more search, not the near answer.
         """
+        return (
+            quickstart_model.distinct_near_answer(ranked, *self._distinctiveness())
+            is not None
+        )
+
+    def _distinctiveness(self):
         params = quickstart_model.StartupParams(
             max_registration_fitness_ratio=0.5,
             registration_alternative_min_separation_m=5.0,
         )
-        gate = 0.5 * self.engine.config.registration_score_gate
-        return quickstart_model.distinct_near_answer(ranked, params, gate) is not None
+        return params, 0.5 * self.engine.config.registration_score_gate
 
     def _query_near(
         self, points_xyz, scan_stamp_sec, prior, roll, pitch, around="trusted_pose"
@@ -506,6 +518,28 @@ class GlobalLocalizationNode(Node):
         else:
             near["candidates"] = self._ranked_entries(result, roll, pitch)
         return near
+
+    def _retry_closer(self, points_xyz, near, ranked, roll, pitch) -> None:
+        """Search closer to the trusted pose if NEAR names no place, and add it there."""
+        radius_m = self.engine.config.near_search_retry_radius_m
+        found = near.get("candidates")
+        if radius_m <= 0.0 or found is None or self._names_a_place(found):
+            return
+        started = time.monotonic()
+        result = self.search_runner.run(
+            self.engine.query_near, points_xyz, near["x"], near["y"], radius_m
+        )
+        closer = []
+        if result is not None:
+            closer = quickstart_model.closer_answer(
+                self._ranked_entries(result, roll, pitch),
+                [*found, *ranked],
+                *self._distinctiveness(),
+            )
+        near["retry_runtime_sec"] = round(time.monotonic() - started, 3)
+        if closer:
+            near["radius_m"] = radius_m
+            near["candidates"] = [*closer, *found]
 
     @staticmethod
     def _ranked_entries(result, roll, pitch):
@@ -652,6 +686,7 @@ class GlobalLocalizationNode(Node):
                 near = self._query_near(
                     points_xyz, scan_stamp_sec, self.trusted_pose.pose, roll, pitch
                 )
+                self._retry_closer(points_xyz, near, ranked, roll, pitch)
             elif ranked[0]["registration_fitness"] > self.near_search_sharpen_fitness:
                 top = result.candidates[0]
                 near = self._query_near(

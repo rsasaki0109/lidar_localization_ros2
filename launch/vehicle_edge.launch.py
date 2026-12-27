@@ -32,6 +32,8 @@ SETTINGS = {
     # G2: search faster, also near the last trusted pose, and register on slopes.
     'g2_bbs_num_threads': '4',
     'g2_near_search_radius_m': '150.0',
+    'g2_near_search_retry_radius_m': '40.0',
+    'g2_angular_resolution_deg': '5.0',
     'g2_ndt_num_threads': '4',
     'g2_registration_seed_slope': 'true',
     'g2_registration_restarts': 'true',

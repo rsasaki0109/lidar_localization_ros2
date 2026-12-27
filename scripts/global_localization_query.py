@@ -107,6 +107,7 @@ class GlobalLocalizationConfig:
     # trusted pose, for a consumer that cannot use the map-wide answer. The grid is cut
     # there: it needs the way the robot can have moved plus what the scan sees.
     near_search_radius_m: float = 0.0
+    near_search_retry_radius_m: float = 0.0
     # Finer than the map-wide search, which the small area affords: at 10 deg and 256
     # points the right place was found but often not distinct.
     near_search_angular_resolution_rad: float = math.radians(3.0)
@@ -625,6 +626,13 @@ class GlobalLocalizationEngine:
             self.backend = self._bbs_backend
         if config.near_search_radius_m > 0.0 and self.occupancy_map is None:
             raise ValueError("near_search_radius_m needs an occupancy grid")
+        if (
+            config.near_search_retry_radius_m > 0.0
+            and not config.near_search_retry_radius_m < config.near_search_radius_m
+        ):
+            raise ValueError(
+                "near_search_retry_radius_m must be below near_search_radius_m"
+            )
         if requested_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
             self._load_bbs3d(config)
         self._init_registration_scorer(config)
@@ -1049,10 +1057,12 @@ class GlobalLocalizationEngine:
             np.ascontiguousarray(self.matching_grid[window]),
         )
 
-    def query_near(self, points_xyz, x_m: float, y_m: float):
+    def query_near(self, points_xyz, x_m: float, y_m: float, radius_m=None):
         """Answer the scan from the grid around a map position only, by BBS on the 2D
         grid whatever engine answers the map-wide search. None off the grid."""
-        area = self.grid_area(x_m, y_m, self.config.near_search_radius_m)
+        if radius_m is None:
+            radius_m = self.config.near_search_radius_m
+        area = self.grid_area(x_m, y_m, radius_m)
         if area is None:
             return None
         return self._query_bbs2d(points_xyz, area=area)

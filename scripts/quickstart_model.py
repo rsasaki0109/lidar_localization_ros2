@@ -1060,6 +1060,22 @@ def distinct_near_answer(
     return None if registration_ambiguous(params, float(fitness), alternative) else top
 
 
+def closer_answer(
+    closer: Sequence[dict],
+    others: Sequence[dict],
+    params: StartupParams,
+    max_fitness: float,
+) -> list[dict]:
+    """The candidates of a smaller search, if its top stands alone among all of them.
+
+    The smaller search cannot see a similar place outside its area, so its top must
+    also register clearly better than everything the wider searches found.
+    """
+    if distinct_near_answer([*closer, *others], params, max_fitness) is None:
+        return []
+    return list(closer)
+
+
 def consensus_bounds(params: StartupParams, refined: bool) -> tuple[float, float]:
     """Translation (m, before the per-metre term) and yaw (deg) two fixes must meet."""
     translation = params.global_consensus_translation_m

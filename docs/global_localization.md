@@ -158,6 +158,14 @@ in the reply as `near`, with the pose it was searched `around`, or `error`
 (`no_trusted_pose`, `off_the_grid`); `candidates` and `~/candidates` stay map-wide. The
 supervisor uses it as `near_answer_max_fitness` says ([below](#safety-guards)).
 
+**`near_search_retry_radius_m`** (default 0 = off, below `near_search_radius_m`; launch argument
+`g2_near_search_retry_radius_m`) searches once more, closer to the trusted pose, when the near
+search names no place either: the wide area can fill all `max_candidates` with places that fit
+only in 2D. The closer search cannot see a similar place outside its area. Its answer is
+therefore used only if it also registers clearly better than every candidate of the two wider
+searches. `near` then holds its candidates first and its `radius_m`, and always the time it took
+(`retry_runtime_sec`).
+
 A map-wide answer that does name a place, but with a registration fitness above
 `near_search_sharpen_fitness` (0.5), is searched again the same way around that place
 (`around: map_wide_answer`): from the coarse search's cell the registration can end a metre
