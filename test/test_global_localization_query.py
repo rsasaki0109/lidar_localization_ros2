@@ -252,6 +252,9 @@ def test_near_query_searches_only_around_the_given_position():
             far = engine.query_near(scan, x - s * 18.0, y + c * 18.0).candidates
             assert all(math.hypot(a.x_m - x, a.y_m - y) > 3.0 for a in far)
             assert engine.query_near(scan, x + 500.0, y) is None
+            # A smaller half-width than the configured one leaves the place out.
+            closer = engine.query_near(scan, x + 8.0, y - 8.0, 3.0).candidates
+            assert all(math.hypot(c.x_m - x, c.y_m - y) > 1.0 for c in closer)
             # The map-wide search still covers the whole map.
             whole = engine.query(scan).candidates[0]
             assert math.hypot(whole.x_m - x, whole.y_m - y) <= 1.0
@@ -275,6 +278,21 @@ def test_near_search_needs_a_grid():
             assert "near_search_radius_m" in str(exc)
         else:
             raise AssertionError("near_search_radius_m without a grid was accepted")
+
+
+def test_near_search_retry_must_be_closer():
+    with tempfile.TemporaryDirectory() as tmp:
+        yaml_path = write_occupancy_map(Path(tmp))
+        for near_m, retry_m, valid in ((50.0, 40.0, True), (50.0, 50.0, False)):
+            config = glq.GlobalLocalizationConfig(
+                near_search_radius_m=near_m, near_search_retry_radius_m=retry_m
+            )
+            try:
+                glq.GlobalLocalizationEngine(config, occupancy_yaml=yaml_path)
+            except ValueError as exc:
+                assert not valid and "near_search_retry_radius_m" in str(exc)
+            else:
+                assert valid
 
 
 def test_trusted_pose_stays_where_the_localizer_was_last_on_the_map():

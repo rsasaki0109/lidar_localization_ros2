@@ -576,6 +576,27 @@ class TestStartupPolicy(unittest.TestCase):
         self.assertEqual(MODEL.alternative_registration_fitness(candidates, 0.0), 0.06)
         self.assertIsNone(MODEL.alternative_registration_fitness(candidates[:1], 5.0))
 
+    def test_closer_search_must_stand_alone_among_the_wider_answers(self):
+        def candidate(x, fitness):
+            return {"x": x, "y": 0.0, "registration_fitness": fitness}
+
+        params = replace(
+            self.params,
+            max_registration_fitness_ratio=0.5,
+            registration_alternative_min_separation_m=5.0,
+        )
+        # Boreas: the wider searches had no candidate at the right place.
+        closer = [candidate(0.0, 0.10), candidate(20.0, 1.99)]
+        wider = [candidate(130.0, 0.84), candidate(-1200.0, 0.36)]
+        self.assertEqual(MODEL.closer_answer(closer, wider, params, 3.0), closer)
+        # A place farther away that registers as well makes it ambiguous.
+        alike = [*wider, candidate(900.0, 0.15)]
+        self.assertEqual(MODEL.closer_answer(closer, alike, params, 3.0), [])
+        self.assertEqual(MODEL.closer_answer([], wider, params, 3.0), [])
+        self.assertEqual(
+            MODEL.closer_answer([candidate(0.0, 4.0)], [], params, 3.0), []
+        )
+
     def test_an_answer_that_registered_to_the_same_pose_is_no_alternative(self):
         # Boreas: two starts 5.01 m apart ended at one pose, and the right answer was
         # withheld as ambiguous.

@@ -51,6 +51,10 @@ below) get lost on the way under the default best-effort subscription. `cloud_re
 them reliably. Use it only if the driver publishes reliably (`ros2 topic info -v`): from a
 best-effort driver it receives nothing.
 
+With large clouds try it before you rely on the recovery. The safety gate stops the vehicle when no
+cloud has arrived for a second. In a Boreas replay on a slower machine, vehicles that had their pose
+back within 0.1 m stood until the end for that reason alone: 1 of 2 clouds got lost.
+
 ## Changing it
 
 Every argument of `localization_safety_stack.launch.py` and of the launch files it includes
@@ -60,7 +64,7 @@ the replays below ran without them.
 
 ## Measured
 
-On 4 cores of an x86 server, 2026-12-25 and 26, one run each.
+On 4 cores of an x86 server, 2026-12-25 to 27, one run each.
 
 ### Istanbul
 
@@ -79,13 +83,14 @@ new map crop every 20 m instead of 10 m, and the scan voxel at 1.0 instead of 0.
 
 **After a wrong pose** (10-100 m and 0-90 deg off), at 18 places, with a vehicle that stops
 when the gate says so. The last column adds what the launch sets now: the 2-5 m grid, 4
-threads for G2's registration and the fitness limit
-([below](#a-wrong-pose-along-the-road)).
+threads for G2's registration, the fitness limit
+([below](#a-wrong-pose-along-the-road)), and the finer search
+([below](#a-search-that-finds-more-places)).
 
 | | before | `vehicle_edge.yaml` | the launch |
 | --- | --- | --- | --- |
 | moved again | 17 of 18 | 17 of 18 | 17 of 18 |
-| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 17.4 s, 26.5 s |
+| after (median, at most) | 22.4 s, 31.0 s | 20.4 s, 32.4 s | 23.0 s, 65.0 s |
 | gate open, pose more than 2 m off, later than 2 s after the wrong pose, 17 places | 0 s | 0 s | 0 s |
 
 - With `scan_max_range:=60.0` only 13 of 18 moved again: this map reaches farther, and the
@@ -93,6 +98,8 @@ threads for G2's registration and the fitness limit
 - The 18th place, left out of the last row, has a doubtful reference: the pose was 4.9 m off it
   before the kidnap already.
 - One vehicle stood until the end in all three: no search found its place.
+- The last column is slower because of the finer search and a slower machine. With 10 deg steps the
+  same vehicles moved again after 17.4 s (median; at most 26.5 s).
 - With `vehicle_edge.yaml` another one stopped again 50 s after it had moved on, in a stretch
   where the scans do not fit the map. Without a kidnap that stretch also cost some of the runs
   15-23 s of poses, with either parameter file.
@@ -121,17 +128,48 @@ The localizer peaked at 1.0 GB.
 
 **After a wrong pose** (10-100 m and 0-90 deg off), at 12 places:
 
-| | 100 m, before this change | 60 m, 2-5 m grid, 4 threads, fitness limit |
-| --- | --- | --- |
-| moving at the end | 2 of 12 | 11 of 12 |
-| after (median, at most) | - | 41.1 s, 53.5 s |
-| on the wrong pose, gate open, at most | - | 1.6 s, 21 m |
+| | 100 m, before this change | 60 m, 2-5 m grid, 4 threads, fitness limit | and the finer search, `cloud_reliable:=true` |
+| --- | --- | --- | --- |
+| moving at the end | 2 of 12 | 11 of 12 | 12 of 12 |
+| after (median, at most) | - | 41.1 s, 53.5 s | 42.2 s, 61.1 s |
+| on the wrong pose, gate open, at most | - | 1.6 s, 21 m | 2.2 s, 21 m |
 
 - Before, every map-wide search ran into the supervisor's 45 s.
-- The one that stayed stopped: the search found two similar places and the supervisor refused to
-  choose. A standing vehicle asks about the same scan every time, so it waits for an
-  `/initialpose`. Without the fitness limit it stopped 13 m farther on, and recovered there.
-- G2 peaked at 1.2 GB (median; at most 1.3 GB), measured without the fitness limit.
+- The one that stayed stopped: its place was not among the answers at all, and the best of them was
+  1.2 km away. The supervisor refused it. A standing vehicle asks about the same scan every time, so
+  it waited for an `/initialpose`. The [finer search](#a-search-that-finds-more-places) finds it.
+- G2 peaked at 1.2 GB (median; at most 1.3 GB), measured without the fitness limit and
+  the finer search.
+
+### A search that finds more places
+
+The launch searches the map in 5 deg steps of the heading (`g2_angular_resolution_deg`; the default is
+10), and if no answer names a place, once more within 40 m of the last trusted pose
+(`g2_near_search_retry_radius_m`). Tried with a vehicle that obeys the gate, on the places above and
+below and on 10 new ones in Boreas and 8 in Istanbul:
+
+| | Boreas, 10 deg and 40 m | Boreas, 5 deg and 40 m | Istanbul, 5 deg and 40 m |
+| --- | --- | --- | --- |
+| moving at the end, 72 s after the wrong pose | 35 of 40 | 39 of 40 | 39 of 41 |
+| moved again after (median, at most) | 47.5 s, 71.5 s | 42.2 s, 69.1 s | 23.9 s, 65.0 s |
+| resets to a wrong place | 0 | 0 | 0 |
+
+- **5 deg steps** put the right place first in 27 of 35 map-wide answers on Boreas, instead of 16 of 40.
+  With 10 deg steps one vehicle's right answer (fitness 0.07) was refused because the next one was too
+  close (0.13); with 5 deg steps the next one was at 0.81. The others that were not moving had the right
+  pose, but the record ended before the check was over, as for the one with 5 deg steps.
+- **They cost time where the search is quick anyway**: on Istanbul the same vehicles moved again 4.5 to
+  7.6 s later (median). To go back pass `g2_angular_resolution_deg:=10.0`.
+- **The 40 m search** ran for 1 of the 40 Boreas and 1 of the 41 Istanbul vehicles. The Boreas one had
+  stayed stopped before and moved again after 51 s; the Istanbul one stayed stopped. It needs a trusted pose
+  that is less than 40 m off.
+- The differences on Boreas are few vehicles in single runs. The two values were chosen on scans of 30
+  of the 40 Boreas and 34 of the 41 Istanbul places; at the 10 new Boreas ones 10 were moving with
+  5 deg steps, 8 with 10 deg, with or without the 40 m search, which never ran there.
+- On Boreas the clouds were received reliably on the whole way. Then no vehicle stopped again after it
+  had moved on.
+- A 42nd place in Istanbul is left out: the reference that gives the start pose lies 5 to 6 m above the
+  map there, so the localizer never started. The vehicle stood.
 
 ### A wrong pose along the road
 
@@ -157,7 +195,10 @@ map (`..._min_inlier_ratio: 0.5`) alone did not stop these vehicles in time.
 - **More stops at the right pose**, computed from recorded drives without a wrong pose: 1 of 2 s in
   the 17 minutes of Boreas, and 78 s instead of 68 s in 24 minutes of Istanbul.
 - 7 of the 30 Boreas vehicles stopped again after they had moved on, always because no cloud had
-  arrived for a second (see [If poses are missing](#if-poses-are-missing)).
+  arrived for a second. With reliable clouds none did (see [If poses are missing](#if-poses-are-missing)).
+- With the finer search and reliable clouds the gate shut within 2.2 s and 22 m at all 40 Boreas places,
+  and within 1.7 s and 36 m at 39 of the 41 in Istanbul. The other two drove through the stretch with
+  the doubtful reference.
 - The limit depends on the map and the sensor. At the right pose 99.9 % of the Boreas scans were
   below 0.19 and 95 % of the Istanbul ones below 0.45; wrong ones had a median of 1.65 on Boreas.
   Check `registration_fitness_score` on `/alignment_status` on your own drive.

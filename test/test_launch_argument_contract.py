@@ -273,6 +273,8 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(g2["occupancy_yaml"], "/maps/city.yaml")
         self.assertEqual(g2["bbs_num_threads"], 4)
         self.assertEqual(g2["near_search_radius_m"], 150.0)
+        self.assertEqual(g2["near_search_retry_radius_m"], 40.0)
+        self.assertEqual(g2["angular_resolution_deg"], 5.0)
         self.assertEqual(g2["registration_sensor_height_m"], 0.0)
         # Both match the same part of the scan: the parameter file's, or as given.
         self.assertEqual(localizer["scan_max_range"], 100.0)
@@ -472,6 +474,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "g2_ndt_num_threads",
             "g2_bbs_num_threads",
             "g2_near_search_radius_m",
+            "g2_near_search_retry_radius_m",
             "g2_registration_seed_slope",
             "g2_registration_restarts",
             "g2_near_search_min_inlier_ratio",

@@ -19,6 +19,13 @@
   a reinitialization request. 10 m off along a street, vehicles had driven on for up to 72 s; with
   the limit the gate shut within 1.7 s, at 16 places not used to choose it too
   (docs/edge_vehicle.md, which also corrects earlier, too short times on a wrong pose).
+- **Fewer vehicles that stay stopped.** G2 `near_search_retry_radius_m` (default 0, off; launch
+  argument `g2_near_search_retry_radius_m`) searches once more, closer to the last trusted pose, when
+  no answer names a place. `vehicle_edge.launch.py` sets it to 40 m and searches the map in 5 instead of
+  10 deg steps: 39 of 40 Boreas vehicles were moving 72 s after a wrong pose, 35 with 10 deg steps.
+  On Istanbul, 39 of 41, they moved on some 5 to 8 s later than with 10 deg steps
+  (docs/edge_vehicle.md, which also corrects why one Boreas vehicle had stayed stopped, and says
+  when large clouds need `cloud_reliable:=true`).
 - G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
   points beyond this range.
 - Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which

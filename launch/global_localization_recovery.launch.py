@@ -395,6 +395,11 @@ def generate_launch_description():
                         'cover the way from there to where the robot stops, plus what the '
                         'scan sees around it.'),
         DeclareLaunchArgument(
+            'g2_near_search_retry_radius_m', default_value='0.0',
+            description='When neither the map-wide nor the near search names a place, '
+                        'search once more within this half-width (m), below '
+                        'g2_near_search_radius_m, of the last trusted pose. 0 = off.'),
+        DeclareLaunchArgument(
             'g2_registration_restarts', default_value='false',
             description='Refine the best answer from 27 starts around it and report the '
                         'best fitting pose as its refined one, for '
@@ -564,6 +569,8 @@ def generate_launch_description():
                 LaunchConfiguration('g2_near_search_radius_m'), value_type=float),
             'registration_restarts': ParameterValue(
                 LaunchConfiguration('g2_registration_restarts'), value_type=bool),
+            'near_search_retry_radius_m': ParameterValue(
+                LaunchConfiguration('g2_near_search_retry_radius_m'), value_type=float),
             'near_search_min_inlier_ratio': ParameterValue(
                 LaunchConfiguration('g2_near_search_min_inlier_ratio'), value_type=float),
             'ndt_local_map_radius': ParameterValue(
