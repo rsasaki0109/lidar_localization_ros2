@@ -264,7 +264,7 @@ class SupervisorObservation:
     # transient low score from a degraded/recovering state.
     stable_tracking: bool | None = None
     # Distance (m) between the verify query's top raw fix and the localizer pose at
-    # the fix scan stamp; None when the node could not evaluate it.
+    # the fix scan stamp; None when the check failed without an answer.
     cross_check_mismatch_m: float | None = None
     # True when that reply only registered the earlier candidates again (the node's
     # light_cross_check). It can confirm the reset; anything else needs a search.
@@ -771,13 +771,14 @@ def decide(
     if name == STATE_VERIFYING:
         # Complete the cross-check even if the localizer reports tracking again
         # after a reset -- a false alias can look healthy until the verify reply.
+        # A check that failed or timed out says nothing: the reset stays unverified
+        # and the cooldown asks again (self_clear_cross_check_query), as often as it
+        # takes, or searches anew if the localizer requests it. Giving up instead
+        # would release the safety gate once no request is raised.
         reply_scores = _resolve_candidate_scores(obs)
         if reply_scores is not None:
             mismatch = obs.cross_check_mismatch_m
-            agrees = mismatch is None and not obs.cross_check_light
-            if agrees or (
-                mismatch is not None and mismatch <= params.cross_check_mismatch_m
-            ):
+            if mismatch is not None and mismatch <= params.cross_check_mismatch_m:
                 return SupervisorDecision(
                     ACTION_NONE, "recovery_confirmed", _standdown_confirmed(state)
                 )
@@ -788,6 +789,8 @@ def decide(
                     "cross_check_full_query",
                     replace(state, query_issued_sec=now),
                 )
+            if mismatch is None:
+                return _cooldown(state, now, "cross_check_no_answer")
             answer_names_a_place = bool(
                 reply_scores and reply_scores[0] >= params.min_candidate_score
             )
@@ -853,9 +856,7 @@ def decide(
             state.query_issued_sec is not None
             and now - state.query_issued_sec >= params.query_timeout_sec
         ):
-            return SupervisorDecision(
-                ACTION_NONE, "cross_check_timeout", _standdown_confirmed(state)
-            )
+            return _cooldown(state, now, "cross_check_timeout")
         return SupervisorDecision(ACTION_NONE, "verifying", state)
 
     if name == STATE_COOLDOWN:

@@ -653,6 +653,29 @@ def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
         rclpy.shutdown()
 
 
+def test_a_failed_check_query_does_not_verify_the_reset():
+    class _Failed:
+        def result(self):
+            return Trigger.Response(
+                success=False, message=json.dumps({"error": "no_scan_received"})
+            )
+
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        now = sup._wall_now_sec()
+        sup.state = rsn.rsp.SupervisorState(
+            name=rsn.rsp.STATE_VERIFYING, query_issued_sec=now, last_reset_sec=now
+        )
+        sup._on_query_response(_Failed())
+        sup._tick()
+        assert sup.state.name == rsn.rsp.STATE_COOLDOWN
+        assert rsn.rsp.reset_verification(sup.state)[0] is False
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
 def test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide():
     # The waiver reset the pose onto the last answer, 63 m from the ground truth
     # (fitness 4.05), 18 s after a 3.7 s odometry gap; motion compensation then

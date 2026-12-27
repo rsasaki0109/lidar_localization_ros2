@@ -948,7 +948,6 @@ class ReinitializationSupervisorNode(Node):
 
         if decision.reason in (
             "recovery_confirmed",
-            "cross_check_timeout",
             "request_cleared",
             "standdown_cleared",
             "exhausted_cleared",
@@ -956,7 +955,7 @@ class ReinitializationSupervisorNode(Node):
         ):
             self._clear_wall_seed_motion_history()
 
-        if decision.reason in ("recovery_confirmed", "cross_check_timeout"):
+        if decision.reason == "recovery_confirmed":
             self._awaiting_stable_window = True
             self._stable_window_count = 0
             self._stable_window_logged = False
@@ -975,6 +974,8 @@ class ReinitializationSupervisorNode(Node):
             "confirm_cross_check_query",
             "self_clear_cross_check_query",
             "cross_check_mismatch",
+            "cross_check_no_answer",
+            "cross_check_timeout",
             "cross_check_retry_query",
             "cross_check_full_query",
             "cross_check_reseed",
@@ -1613,9 +1614,7 @@ class ReinitializationSupervisorNode(Node):
         # confirm recovery off an empty/weak reply -- see g3_live_closed_loop
         # postmortem -- while the localizer was still clearly lost, standing
         # the supervisor down for the rest of the run instead of retrying.)
-        # The one deliberate exception is the query timeout path in the
-        # policy (STATE_VERIFYING's own fail-open when no reply arrives at
-        # all), which this function has no say over.
+        # A query that failed or timed out never gets here: the policy asks again.
         if top_candidate is None:
             return math.inf
         try:

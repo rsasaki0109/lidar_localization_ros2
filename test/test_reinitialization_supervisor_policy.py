@@ -1112,21 +1112,99 @@ def _verifying_state(**kwargs):
     return rsp.SupervisorState(**defaults)
 
 
-def test_verifying_mismatch_none_fail_open_confirms():
-    params = rsp.SupervisorParams(cross_check_mismatch_m=5.0)
+@pytest.mark.parametrize("light", [False, True])
+@pytest.mark.parametrize("scores", [(), (0.9,)])
+def test_a_check_without_an_answer_does_not_confirm(scores, light):
     dec = rsp.decide(
-        params,
-        _verifying_state(),
+        rsp.SupervisorParams(),
+        _verifying_state(last_reset_sec=95.0),
         rsp.SupervisorObservation(
             now_sec=101.0,
-            reinitialization_requested=True,
-            candidate_scores=(0.9,),
+            reinitialization_requested=False,
+            candidate_scores=scores,
             cross_check_mismatch_m=None,
+            cross_check_light=light,
+        ),
+    )
+    assert dec.reason == (
+        "cross_check_full_query" if light else "cross_check_no_answer"
+    )
+    assert rsp.reset_verification(dec.state)[0] is False
+
+
+def _run_unanswered_checks(answer, seconds, **state):
+    """A tracking localizer whose checks get ``answer`` (None: no reply at all)."""
+    params = rsp.SupervisorParams(query_timeout_sec=10.0, max_attempts=3)
+    state = _verifying_state(query_issued_sec=100.0, last_reset_sec=95.0, **state)
+    asked, now, reply = [], 100.0, answer
+    while now < 100.0 + seconds:
+        now += 0.5
+        dec = rsp.decide(
+            params,
+            state,
+            rsp.SupervisorObservation(
+                now_sec=now,
+                reinitialization_requested=False,
+                candidate_scores=reply,
+                stable_tracking=True,
+            ),
+        )
+        state, reply = dec.state, None
+        assert rsp.reset_verification(state)[0] is False, (now, dec.reason)
+        assert dec.action in (rsp.ACTION_NONE, rsp.ACTION_QUERY), (now, dec.reason)
+        if dec.action == rsp.ACTION_QUERY:
+            asked.append(now)
+            reply = answer
+    return params, state, asked, now
+
+
+@pytest.mark.parametrize("answer", [(), None])
+@pytest.mark.parametrize("attempts", [1, 3])
+def test_unanswered_checks_repeat_until_g2_answers(answer, attempts):
+    params, state, asked, now = _run_unanswered_checks(answer, 300.0, attempts=attempts)
+    assert len(asked) >= 10
+    gaps = [b - a for a, b in zip(asked, asked[1:])]
+    assert min(gaps) >= params.min_seconds_between_attempts
+    assert state.attempts == attempts
+
+    while state.name != rsp.STATE_VERIFYING:
+        now += 0.5
+        obs = rsp.SupervisorObservation(now_sec=now, reinitialization_requested=False)
+        state = rsp.decide(params, state, obs).state
+    dec = rsp.decide(
+        params,
+        state,
+        rsp.SupervisorObservation(
+            now_sec=now + 0.5,
+            reinitialization_requested=False,
+            candidate_scores=(0.9,),
+            cross_check_mismatch_m=0.4,
         ),
     )
     assert dec.reason == "recovery_confirmed"
-    assert dec.state.name == rsp.STATE_STANDDOWN
-    assert dec.state.attempts == 0
+    assert rsp.reset_verification(dec.state)[0] is True
+
+
+def test_an_unanswered_check_of_a_lost_localizer_searches_again():
+    params = rsp.SupervisorParams(max_attempts=3)
+    state = _verifying_state(attempts=1, last_reset_sec=95.0)
+    reasons = []
+    for i in range(20):
+        dec = rsp.decide(
+            params,
+            state,
+            rsp.SupervisorObservation(
+                now_sec=101.0 + 0.5 * i,
+                reinitialization_requested=True,
+                candidate_scores=() if i == 0 else None,
+            ),
+        )
+        state = dec.state
+        reasons.append(dec.reason)
+        assert rsp.reset_verification(state)[0] is False
+    assert reasons[0] == "cross_check_no_answer"
+    assert "query_issued" in reasons
+    assert "self_clear_cross_check_query" not in reasons
 
 
 def test_verifying_mismatch_within_threshold_confirms():
@@ -1268,19 +1346,20 @@ def test_verifying_mismatch_at_max_attempts_exhausted():
     assert dec.state.attempts == 3
 
 
-def test_verifying_timeout_fail_open_confirms():
+def test_verifying_timeout_does_not_confirm():
     params = rsp.SupervisorParams(query_timeout_sec=10.0)
     dec = rsp.decide(
         params,
-        _verifying_state(query_issued_sec=100.0, attempts=2),
+        _verifying_state(query_issued_sec=100.0, last_reset_sec=95.0, attempts=2),
         rsp.SupervisorObservation(
             now_sec=110.0,
             reinitialization_requested=True,
         ),
     )
     assert dec.reason == "cross_check_timeout"
-    assert dec.state.name == rsp.STATE_STANDDOWN
-    assert dec.state.attempts == 0
+    assert dec.state.name == rsp.STATE_COOLDOWN
+    assert dec.state.attempts == 2
+    assert rsp.reset_verification(dec.state)[0] is False
 
 
 def test_verifying_ignores_reinitialization_cleared():
