@@ -80,6 +80,7 @@ Conventions
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field, replace
 
 # Supervisor states. The names mirror the C++ RecoverySupervisorState vocabulary
@@ -265,6 +266,9 @@ class SupervisorObservation:
     # Distance (m) between the verify query's top raw fix and the localizer pose at
     # the fix scan stamp; None when the node could not evaluate it.
     cross_check_mismatch_m: float | None = None
+    # True when that reply only registered the earlier candidates again (the node's
+    # light_cross_check). It can confirm the reset; anything else needs a search.
+    cross_check_light: bool = False
     # True when the node currently has a usable odom-bridge candidate (a fresh
     # TF lookup of global_frame_id -> base_frame_id composed from the frozen
     # map -> odom offset and the live external odom -> base_link). The policy
@@ -409,6 +413,48 @@ def _resolve_candidate_scores(
     if obs.best_candidate_score is not None:
         return (obs.best_candidate_score,)
     return None
+
+
+class TravelLog:
+    """How far the robot drove between two stamps, at most, from its measured speed."""
+
+    def __init__(self, max_gap_sec: float = 1.0, keep_sec: float = 180.0):
+        self.max_gap_sec = max_gap_sec
+        self.keep_sec = keep_sec
+        self._samples: deque = deque()
+
+    def add(self, stamp_sec: float, speed_mps: float) -> None:
+        samples = self._samples
+        if samples and stamp_sec < samples[-1][0]:
+            samples.clear()  # the clock went back
+        speed = abs(speed_mps) if math.isfinite(speed_mps) else math.inf
+        samples.append((stamp_sec, speed))
+        while stamp_sec - samples[0][0] > self.keep_sec:
+            samples.popleft()
+
+    def travelled(self, from_sec: float, to_sec: float) -> float | None:
+        """Metres along the way; None where the speed is not known all the time."""
+        before = [s for s in self._samples if s[0] <= from_sec][-1:]
+        within = [s for s in self._samples if from_sec < s[0] < to_sec]
+        after = [s for s in self._samples if s[0] >= max(from_sec, to_sec)][:1]
+        samples = [*before, *within, *after]
+        if (
+            not samples
+            or samples[0][0] - from_sec > self.max_gap_sec
+            or to_sec - samples[-1][0] > self.max_gap_sec
+        ):
+            return None
+        # Beyond the first and the last sample the speed is taken as theirs.
+        samples = [(-math.inf, samples[0][1]), *samples, (math.inf, samples[-1][1])]
+        total = 0.0
+        for (start, speed), (end, next_speed) in zip(samples, samples[1:]):
+            part = min(end, to_sec) - max(start, from_sec)
+            if part <= 0.0:
+                continue
+            if math.isfinite(end - start) and end - start > self.max_gap_sec:
+                return None
+            total += max(speed, next_speed) * part
+        return total
 
 
 def decide(
@@ -728,9 +774,19 @@ def decide(
         reply_scores = _resolve_candidate_scores(obs)
         if reply_scores is not None:
             mismatch = obs.cross_check_mismatch_m
-            if mismatch is None or mismatch <= params.cross_check_mismatch_m:
+            agrees = mismatch is None and not obs.cross_check_light
+            if agrees or (
+                mismatch is not None and mismatch <= params.cross_check_mismatch_m
+            ):
                 return SupervisorDecision(
                     ACTION_NONE, "recovery_confirmed", _standdown_confirmed(state)
+                )
+            if obs.cross_check_light:
+                # Still VERIFYING, and not one of the repeats: this is the check.
+                return SupervisorDecision(
+                    ACTION_QUERY,
+                    "cross_check_full_query",
+                    replace(state, query_issued_sec=now),
                 )
             answer_names_a_place = bool(
                 reply_scores and reply_scores[0] >= params.min_candidate_score

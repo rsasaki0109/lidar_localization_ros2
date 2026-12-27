@@ -275,6 +275,11 @@ def generate_launch_description():
                         'names no place (empty, weak or aliased) and the localizer '
                         'tracks stably, instead of searching for a new reset at once.'),
         DeclareLaunchArgument(
+            'supervisor_light_cross_check', default_value='false',
+            description='While the vehicle stands (twist_topic), check a reset by '
+                        'registering the candidates of the last answer with the newest '
+                        'scan. If that does not confirm it, search as without this.'),
+        DeclareLaunchArgument(
             'supervisor_standdown_rearm_sec', default_value='0.0',
             description='After a confirmed recovery, resume when the reinitialization '
                         'request stays raised this long (s) without clearing once. '
@@ -676,6 +681,9 @@ def generate_launch_description():
             'cross_check_ambiguous_retries': ParameterValue(
                 LaunchConfiguration('supervisor_cross_check_ambiguous_retries'),
                 value_type=int),
+            'light_cross_check': ParameterValue(
+                LaunchConfiguration('supervisor_light_cross_check'), value_type=bool),
+            'twist_topic': twist_topic,
             'standdown_rearm_sec': ParameterValue(
                 LaunchConfiguration('supervisor_standdown_rearm_sec'), value_type=float),
             'enable_bbs_shadow_motion_gate': ParameterValue(

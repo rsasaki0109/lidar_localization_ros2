@@ -386,6 +386,10 @@ class GlobalLocalizationNode(Node):
             self.get_parameter("global_frame_id").get_parameter_value().string_value
         )
         self.latest_cloud = None
+        # Candidates of the last search, for ~/recheck: map-wide, and near the trusted
+        # pose with the radius of that search.
+        self._searched = None
+        self._near_searched = None
         self.base_frame_id = self.get_parameter("base_frame_id").value
         self.odom_frame_id = self.get_parameter("odom_frame_id").value
         self.tf_buffer = Buffer()
@@ -448,6 +452,11 @@ class GlobalLocalizationNode(Node):
                 "localizer leave idle)" % self.search_runner.nice
             )
         self.query_srv = self.create_service(Trigger, "~/query", self.handle_query)
+        # Registers the candidates of the last answer with the newest scan, without a
+        # search: a quick second look for a robot that has not moved since.
+        self.recheck_srv = self.create_service(
+            Trigger, "~/recheck", self.handle_recheck
+        )
         self.get_logger().info(
             f"global localization service ready: source={self.engine.candidate_source} map={occupancy_yaml or reference_csv} scan={cloud_topic} backend={self.engine.backend} "
             f"bbs_threads={config.bbs_num_threads} "
@@ -517,6 +526,8 @@ class GlobalLocalizationNode(Node):
             near["error"] = "off_the_grid"
         else:
             near["candidates"] = self._ranked_entries(result, roll, pitch)
+            if around == "trusted_pose":
+                self._near_searched = (result.candidates, near["radius_m"])
         return near
 
     def _retry_closer(self, points_xyz, near, ranked, roll, pitch) -> None:
@@ -540,6 +551,10 @@ class GlobalLocalizationNode(Node):
         if closer:
             near["radius_m"] = radius_m
             near["candidates"] = [*closer, *found]
+            self._near_searched = (
+                [*result.candidates, *self._near_searched[0]],
+                radius_m,
+            )
 
     @staticmethod
     def _ranked_entries(result, roll, pitch):
@@ -623,6 +638,58 @@ class GlobalLocalizationNode(Node):
             return points_xyz, roll, pitch
         return points_xyz @ rotation.T + translation, roll, pitch
 
+    def _recheck_near(self, points_xyz, ranked, roll, pitch):
+        """The near candidates of the last search registered with another scan."""
+        candidates, radius_m = self._near_searched
+        result = self.search_runner.run(self.engine.rescore, points_xyz, candidates)
+        found = self._ranked_entries(result, roll, pitch) if result else []
+        if radius_m == self.engine.config.near_search_retry_radius_m:
+            found = quickstart_model.closer_answer(
+                found, ranked, *self._distinctiveness()
+            )
+        return {"around": "trusted_pose", "radius_m": radius_m, "candidates": found}
+
+    def handle_recheck(self, request, response):
+        """Register the candidates of the last search with the newest scan.
+
+        The reply reads as one of ~/query, plus the stamp of the scan that was searched
+        (searched_scan_stamp_sec): whether the robot stood since is for the caller.
+        """
+        response.success = False
+        if self.latest_cloud is None or self._searched is None:
+            missing = "no_scan_received" if self.latest_cloud is None else "no_search"
+            response.message = json.dumps({"error": missing})
+            return response
+        cloud = self.latest_cloud
+        started = time.monotonic()
+        searched_stamp_sec, candidates = self._searched
+        points_xyz, roll, pitch = self._level_scan(
+            cloud, bbs_engine.pointcloud2_xyz_array(cloud)
+        )
+        result = self.search_runner.run(self.engine.rescore, points_xyz, candidates)
+        if result is None or points_xyz.shape[0] == 0:
+            response.message = json.dumps({"error": "no_registration_scoring"})
+            return response
+        ranked = self._ranked_entries(result, roll, pitch)
+        summary = {
+            "candidate_count": len(ranked),
+            "scan_point_count": int(points_xyz.shape[0]),
+            "scan_stamp_sec": round(_stamp_to_sec(cloud.header.stamp), 9),
+            "searched_scan_stamp_sec": round(searched_stamp_sec, 9),
+            "scan_frame_id": cloud.header.frame_id,
+            "candidate_source": result.candidate_source,
+            "registration_scoring_enabled": True,
+            "candidates": ranked,
+            "top": ranked[0],
+        }
+        if self._near_searched is not None and not self._names_a_place(ranked):
+            summary["near"] = self._recheck_near(points_xyz, ranked, roll, pitch)
+        summary["runtime_sec"] = round(time.monotonic() - started, 3)
+        response.success = True
+        response.message = json.dumps(summary)
+        self.get_logger().info(f"recheck answered: {response.message}")
+        return response
+
     def handle_query(self, request, response):
         if self.latest_cloud is None:
             response.success = False
@@ -680,6 +747,8 @@ class GlobalLocalizationNode(Node):
                 f"could not lower the search thread's priority: {self.search_runner.error}"
             )
         ranked = self._ranked_entries(result, roll, pitch)
+        self._searched = (scan_stamp_sec, result.candidates)
+        self._near_searched = None
         near = None
         if self.trusted_pose is not None:
             if not self._names_a_place(ranked):
