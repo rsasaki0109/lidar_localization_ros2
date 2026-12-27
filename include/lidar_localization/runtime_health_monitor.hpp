@@ -90,6 +90,10 @@ struct RuntimeHealthParams
   // WARN: use_sim_time off with a bag, an unsynchronized sensor clock, or scans
   // queued behind slow processing. 0 turns the check off.
   double max_scan_latency_sec{1.0};
+  // A larger share of scans missing over the last 10 s, estimated from the gaps
+  // between the header stamps, is a WARN: clouds lost on the way, or dropped because
+  // processing is too slow. A LiDAR that sends at a lower rate misses none. 0 = off.
+  double max_missing_scan_ratio{0.2};
   // How long a clock rewind or an out-of-order scan stays reported.
   double event_hold_sec{10.0};
   // A ROS time step back larger than this is a clock rewind.
@@ -201,6 +205,51 @@ inline HealthReport evaluateHealthStream(
   return report;
 }
 
+// The share of scans missing between the given header stamps (oldest first), and the
+// scan period it is based on; NaN with too few gaps to tell, or when they are no
+// multiples of one period (a LiDAR without a fixed rate, strongly jittering stamps).
+struct MissingScanEstimate
+{
+  double ratio{std::numeric_limits<double>::quiet_NaN()};
+  double period_sec{std::numeric_limits<double>::quiet_NaN()};
+};
+
+// Gaps above max_gap_sec are a stream that stopped, not single missing scans. The
+// shortest gaps give the period, so a stream where every second scan is missing
+// without exception looks like a complete one at half the rate.
+inline MissingScanEstimate estimateMissingScans(
+  const std::deque<double> & stamps, double max_gap_sec)
+{
+  MissingScanEstimate estimate;
+  std::vector<double> gaps;
+  for (std::size_t i = 1; i < stamps.size(); ++i) {
+    const double gap = stamps[i] - stamps[i - 1];
+    if (gap <= max_gap_sec) {
+      gaps.push_back(gap);
+    }
+  }
+  if (gaps.size() < 5) {
+    return estimate;
+  }
+  std::sort(gaps.begin(), gaps.end());
+  // The median of the gaps of one period, so that jitter does not shorten it.
+  const double shortest = gaps[(gaps.size() - 1) / 10];
+  const auto single_end = std::upper_bound(gaps.begin(), gaps.end(), 1.5 * shortest);
+  estimate.period_sec = gaps[static_cast<std::size_t>(single_end - gaps.begin()) / 2];
+  double sent = 0.0;
+  double off_grid = 0.0;
+  for (const double gap : gaps) {
+    const double periods = std::max(1.0, std::round(gap / estimate.period_sec));
+    sent += periods;
+    off_grid += std::abs(gap / estimate.period_sec - periods);
+  }
+  if (off_grid > 0.15 * static_cast<double>(gaps.size())) {
+    return MissingScanEstimate{};
+  }
+  estimate.ratio = 1.0 - static_cast<double>(gaps.size()) / sent;
+  return estimate;
+}
+
 // Thread-safe bookkeeping plus evaluation. All note* calls are cheap.
 class RuntimeHealthMonitor
 {
@@ -228,10 +277,16 @@ public:
     s_.window_start_sec_ = now_sec;
   }
 
-  void noteCloudReceived(double now_sec, double latency_sec)
+  // stamp_sec: the scan's header stamp, for the missing scans; NaN when unknown.
+  void noteCloudReceived(
+    double now_sec, double latency_sec,
+    double stamp_sec = std::numeric_limits<double>::quiet_NaN())
   {
     std::lock_guard<std::mutex> lock(mutex_);
     noteStream(s_.cloud_, now_sec);
+    if (std::isfinite(stamp_sec)) {
+      noteScanStampLocked(stamp_sec);
+    }
     if (std::isfinite(latency_sec)) {
       s_.latency_sum_sec_ += latency_sec;
       ++s_.latency_count_;
@@ -419,6 +474,7 @@ public:
         "cloud input", "point cloud", s_.cloud_, true, true, params.cloud_timeout_sec,
         now_sec, since_start, window_sec));
     appendLatency(reports.back());
+    appendMissingScans(reports.back());
     // IMU preintegration is on by default and falls back without an IMU, so an IMU
     // that never arrives is informational; one that stops is still an ERROR.
     reports.push_back(streamReport(
@@ -494,6 +550,7 @@ private:
     HealthStreamState imu_;
     HealthStreamState odom_;
     HealthStreamState twist_;
+    std::deque<double> scan_stamps_;  // of the last kMissingScanWindowSec
     double latency_sum_sec_{0.0};
     std::uint64_t latency_count_{0};
     double last_latency_sec_{std::numeric_limits<double>::quiet_NaN()};
@@ -544,6 +601,23 @@ private:
     };
     std::deque<Correction> corrections_;
   };
+
+  static constexpr double kMissingScanWindowSec = 10.0;
+
+  void noteScanStampLocked(double stamp_sec)
+  {
+    auto & stamps = s_.scan_stamps_;
+    if (!stamps.empty() && stamp_sec <= stamps.back()) {
+      if (stamps.back() - stamp_sec > 1.0) {
+        stamps.assign(1, stamp_sec);  // the clock started over
+      }
+      return;  // out of order or a duplicate
+    }
+    stamps.push_back(stamp_sec);
+    while (stamps.front() < stamp_sec - kMissingScanWindowSec) {
+      stamps.pop_front();
+    }
+  }
 
   static void noteStream(HealthStreamState & stream, double now_sec)
   {
@@ -600,6 +674,24 @@ private:
         " s ahead of the node clock: the sensor clock is not synchronized "
         "with this computer";
     }
+  }
+
+  void appendMissingScans(HealthReport & report) const
+  {
+    using detail::formatHealthNumber;
+    const double timeout = s_.params_.cloud_timeout_sec > 0.0 ? s_.params_.cloud_timeout_sec : 1.0;
+    const auto missing = estimateMissingScans(s_.scan_stamps_, timeout);
+    report.values.emplace_back("missing_scan_ratio", formatHealthNumber(missing.ratio));
+    report.values.emplace_back("scan_period_sec", formatHealthNumber(missing.period_sec));
+    const double limit = s_.params_.max_missing_scan_ratio;
+    if (report.level != HealthLevel::kOk || limit <= 0.0 || !(missing.ratio > limit)) {
+      return;
+    }
+    report.level = HealthLevel::kWarn;
+    report.message = "about " + formatHealthNumber(100.0 * missing.ratio, 0) +
+      " % of the scans are missing (one every " + formatHealthNumber(missing.period_sec, 2) +
+      " s expected): lost on the way, which reliable QoS prevents for large clouds, or "
+      "dropped because the driver or this node is too slow";
   }
 
   HealthReport odomTfReport(double /*now_sec*/) const

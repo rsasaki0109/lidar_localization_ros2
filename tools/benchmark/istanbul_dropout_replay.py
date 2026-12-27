@@ -38,6 +38,10 @@ The relay does that by playing the recorded clouds and twist late: each output s
 to the place the vehicle has reached. It sees the nearest recorded cloud, moved by the way
 between; a standing vehicle repeats it with a zero twist. The report is then against the
 GNSS pose of that place. The repeated cloud carries no new noise and nothing moves in it.
+
+--cloud-reliable plays, relays and receives the clouds with reliable QoS. Best effort
+(the default) loses large ones, as many as half of Boreas' 1.3 MB on a slow machine, and
+the gate then stops the vehicle for a relay it would not have on the road.
 """
 
 from __future__ import annotations
@@ -170,7 +174,7 @@ def driven_reference(ref, scans):
     return out[np.concatenate(([True], np.diff(out[:, 0]) > 0.0))]
 
 
-def probe(t_start, dropouts, out, kidnap=None, obey=None):
+def probe(t_start, dropouts, out, kidnap=None, obey=None, reliable=False):
     """Relay the clouds minus the dropouts, drive the gate, log what happens."""
     import rclpy
     from diagnostic_msgs.msg import DiagnosticArray
@@ -304,12 +308,12 @@ def probe(t_start, dropouts, out, kidnap=None, obey=None):
                 )
                 event("health", task=status.name.split(": ", 1)[1], level=level)
 
-    # The bag offers its recorded best-effort QoS.
+    # The bag offers its recorded best-effort QoS unless --cloud-reliable changes it.
     node.create_subscription(
         PointCloud2,
         ir.CLOUD,
         on_cloud_obeying if drive else on_cloud,
-        qos_profile_sensor_data,
+        10 if reliable else qos_profile_sensor_data,
     )
     if drive:
         node.create_subscription(
@@ -382,8 +386,16 @@ def run(args):
     dropouts = parse_dropouts(args.dropout)
     ref = ir.load_reference(fixture)
     t_start = ir.window_start_stamp(fixture, args.start)
+    settings, play_qos = list(args.set), ""
+    if args.cloud_reliable:
+        settings.append(f"qos_overrides.{RELAYED}.subscription.reliability=reliable")
+        qos = {
+            ir.CLOUD: {"reliability": "reliable", "history": "keep_last", "depth": 10}
+        }
+        (out / "play_qos.yaml").write_text(yaml.safe_dump(qos))
+        play_qos = f" --qos-profile-overrides-path {out}/play_qos.yaml"
     params = ir.window_params(
-        ir.REPO / "param" / args.preset, args.map, ref, t_start, args.set
+        ir.REPO / "param" / args.preset, args.map, ref, t_start, settings
     )
     (out / "params.yaml").write_text(yaml.safe_dump(params))
     env = dict(os.environ, ROS_DOMAIN_ID=str(args.domain), RCUTILS_COLORIZED_OUTPUT="0")
@@ -502,6 +514,7 @@ def run(args):
                 f"--out {out} "
                 + " ".join(f"--dropout {a}:{b}" for a, b in dropouts)
                 + (f" --kidnap-pose {kidnap_pose}" if kidnap_pose else "")
+                + (" --cloud-reliable" if args.cloud_reliable else "")
                 + (
                     f" --obey-gate --brake {args.brake} --speed-up {args.speed_up}"
                     if args.obey_gate
@@ -519,7 +532,8 @@ def run(args):
                 ir.shell(
                     args.ws,
                     f"{ir.ROS2} bag play {args.bag} --delay 2.0 --start-offset {args.start} "
-                    f"--playback-duration {args.duration} --topics /clock {ir.CLOUD} {ir.TWIST}",
+                    f"--playback-duration {args.duration} --topics /clock {ir.CLOUD} {ir.TWIST}"
+                    + play_qos,
                 ),
             ],
             env=env,
@@ -746,6 +760,11 @@ if __name__ == "__main__":
         action="store_true",
         help="after the kidnap the vehicle stops while the gate holds the commands",
     )
+    parser.add_argument(
+        "--cloud-reliable",
+        action="store_true",
+        help="reliable QoS for the clouds, from the bag to the localizer",
+    )
     parser.add_argument("--brake", type=float, default=3.0, help="m/s^2")
     parser.add_argument("--speed-up", type=float, default=1.5, help="m/s^2")
     parser.add_argument(
@@ -788,6 +807,7 @@ if __name__ == "__main__":
             Path(args.out),
             kidnap_pose,
             (args.brake, args.speed_up) if args.obey_gate else None,
+            args.cloud_reliable,
         )
     else:
         for name in ("ws", "fixture", "bag", "map"):

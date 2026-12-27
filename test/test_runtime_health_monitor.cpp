@@ -1,6 +1,7 @@
 #include "lidar_localization/runtime_health_monitor.hpp"
 
 #include <cassert>
+#include <cmath>
 #include <limits>
 #include <string>
 #include <vector>
@@ -702,6 +703,99 @@ void test_a_pose_set_while_tracking_restarts_the_clock()
   assert(value(find(reports, "localization"), "reset_while_lost") == "false");
 }
 
+// Scans every 0.1 s from `from` to `to`; keep(i) says which arrive.
+template<typename Keep>
+void feedStamps(ll::RuntimeHealthMonitor & monitor, int from, int to, Keep keep)
+{
+  for (int i = from; i < to; ++i) {
+    if (keep(i)) {
+      monitor.noteCloudReceived(0.1 * i, 0.05, 1000.0 + 0.1 * i);
+    }
+  }
+}
+
+double missingRatio(const ll::HealthReport & report)
+{
+  for (const auto & value : report.values) {
+    if (value.first == "missing_scan_ratio") {
+      return std::stod(value.second);
+    }
+  }
+  assert(false);
+  return 0.0;
+}
+
+void test_missing_scans_are_estimated_from_the_stamps()
+{
+  // 2 of 5 scans get lost on the way, in no regular pattern.
+  const auto lossy = [](int i) {return i % 5 != 1 && i % 5 != 2;};
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  feedStamps(monitor, 0, 5, lossy);  // 3 scans
+  assert(std::isnan(missingRatio(find(monitor.evaluate(0.5), "cloud input"))));  // too few
+  feedStamps(monitor, 5, 200, lossy);
+  auto cloud = find(monitor.evaluate(20.0), "cloud input");
+  assert(cloud.level == ll::HealthLevel::kWarn);  // never an ERROR: the gate stays open
+  assert(contains(cloud.message, "40 % of the scans are missing"));
+  assert(std::abs(missingRatio(cloud) - 0.4) < 0.03);
+
+  // The WARN clears once the last 10 s are complete.
+  feedStamps(monitor, 200, 310, [](int) {return true;});
+  cloud = find(monitor.evaluate(31.0), "cloud input");
+  assert(cloud.level == ll::HealthLevel::kOk);
+  assert(missingRatio(cloud) < 0.01);
+
+  // 1 of 10 is below the limit; 0 turns the WARN off and still reports the share.
+  ll::RuntimeHealthMonitor few;
+  setup(few);
+  feedStamps(few, 0, 200, [](int i) {return i % 10 != 3;});
+  cloud = find(few.evaluate(20.0), "cloud input");
+  assert(cloud.level == ll::HealthLevel::kOk);
+  assert(std::abs(missingRatio(cloud) - 0.1) < 0.02);
+  ll::RuntimeHealthParams off;
+  off.max_missing_scan_ratio = 0.0;
+  ll::RuntimeHealthMonitor unchecked;
+  setup(unchecked, {}, off);
+  feedStamps(unchecked, 0, 200, lossy);
+  cloud = find(unchecked.evaluate(20.0), "cloud input");
+  assert(cloud.level == ll::HealthLevel::kOk);
+  assert(missingRatio(cloud) > 0.3);
+}
+
+void test_jitter_a_pause_and_a_rewind_are_not_missing_scans()
+{
+  // Stamps set by software, up to 10 ms early or late.
+  const double jitter[] = {0.0, 1.0, -0.7, 0.3, -1.0, 0.7, -0.3};
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  for (int i = 0; i < 100; ++i) {
+    monitor.noteCloudReceived(0.1 * i, 0.05, 1000.0 + 0.1 * i + 0.01 * jitter[i % 7]);
+  }
+  assert(missingRatio(find(monitor.evaluate(10.0), "cloud input")) < 0.01);
+
+  // Up to 30 ms: no period to go by, so no estimate and no WARN.
+  ll::RuntimeHealthMonitor irregular;
+  setup(irregular);
+  for (int i = 0; i < 100; ++i) {
+    irregular.noteCloudReceived(0.1 * i, 0.05, 1000.0 + 0.1 * i + 0.03 * jitter[i % 7]);
+  }
+  auto report = find(irregular.evaluate(10.0), "cloud input");
+  assert(report.level == ll::HealthLevel::kOk);
+  assert(std::isnan(missingRatio(report)));
+
+  // A LiDAR that paused for 5 s is reported as stopped, not as missing scans.
+  feedStamps(monitor, 150, 200, [](int) {return true;});
+  auto cloud = find(monitor.evaluate(20.0), "cloud input");
+  assert(cloud.level == ll::HealthLevel::kOk);
+  assert(missingRatio(cloud) < 0.1);
+
+  // A bag that starts over: the stamps go back, nothing is missing.
+  for (int i = 0; i < 50; ++i) {
+    monitor.noteCloudReceived(20.0 + 0.1 * i, 0.05, 1000.0 + 0.1 * i);
+  }
+  assert(missingRatio(find(monitor.evaluate(25.0), "cloud input")) < 0.01);
+}
+
 int main()
 {
   test_cloud_never_received_is_an_error_after_the_timeout();
@@ -731,5 +825,7 @@ int main()
   test_pose_consistency_warns_on_yaw_and_clears_on_a_new_pose();
   test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized();
   test_accepted_scans_with_a_high_fitness_do_not_count_as_localized();
+  test_missing_scans_are_estimated_from_the_stamps();
+  test_jitter_a_pause_and_a_rewind_are_not_missing_scans();
   return 0;
 }

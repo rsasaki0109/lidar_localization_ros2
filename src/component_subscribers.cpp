@@ -664,10 +664,10 @@ void PCLLocalization::cloudReceived(const sensor_msgs::msg::PointCloud2::ConstSh
   if (msg) {
     // Before /clock has started (use_sim_time) the node time is 0: no latency then.
     const double node_now_sec = now().seconds();
+    const double stamp_sec = stamp_to_sec(msg->header.stamp);
     health_monitor_.noteCloudReceived(
-      steadyNowSec(), node_now_sec > 0.0 ?
-      node_now_sec - stamp_to_sec(msg->header.stamp) :
-      std::numeric_limits<double>::quiet_NaN());
+      steadyNowSec(), node_now_sec > 0.0 ? node_now_sec - stamp_sec :
+      std::numeric_limits<double>::quiet_NaN(), stamp_sec);
   }
   // Return the pages a target change freed once this scan is done and the state lock is
   // released, outside any alignment: a trim takes 1-3 ms (15 ms at most) and holds the
