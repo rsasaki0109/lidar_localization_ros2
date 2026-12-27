@@ -49,7 +49,12 @@ Without a twist, or on a legged or indoor robot, start from
 Compare `ros2 topic hz` of the points and of `/pcl_pose`. Large clouds (1.3 MB each on Boreas
 below) get lost on the way under the default best-effort subscription. `cloud_reliable:=true` receives
 them reliably. Use it only if the driver publishes reliably (`ros2 topic info -v`): from a
-best-effort driver it receives nothing.
+best-effort driver it receives nothing. With another launch set the parameter
+`qos_overrides./<cloud topic>.subscription.reliability: reliable` of the localizer instead
+(on Foxy `cloud_reliable_qos: true`).
+
+`/diagnostics` tells: above 20 % `cloud input` is a WARN, `about 53 % of the scans are missing`
+([`health_max_missing_scan_ratio`](runtime.md#runtime-health-watchdog-diagnostics)).
 
 With large clouds try it before you rely on the recovery. The safety gate stops the vehicle when no
 cloud has arrived for a second. In a Boreas replay on a slower machine, vehicles that had their pose

@@ -52,7 +52,7 @@ second it reports these tasks, named `<node name>: <task>`:
 
 | Task | OK | WARN | ERROR |
 | --- | --- | --- | --- |
-| `cloud input` | scans arrive | mean stamp latency above `health_max_scan_latency_sec` (or ahead of the clock by as much): `use_sim_time` off with a bag, an unsynchronized sensor clock | no scan after `health_cloud_timeout_sec`, or none for that long after some arrived |
+| `cloud input` | scans arrive | mean stamp latency above `health_max_scan_latency_sec` (or ahead of the clock by as much): `use_sim_time` off with a bag, an unsynchronized sensor clock. Or more than `health_max_missing_scan_ratio` of the scans missing | no scan after `health_cloud_timeout_sec`, or none for that long after some arrived |
 | `imu input`, `odom input`, `twist input` | arriving, or `not used` by the configuration; an IMU never received (IMU preintegration is on by default and runs without one) | odom or twist configured but never received | received, then none for `health_imu_timeout_sec` / `health_odom_timeout_sec` |
 | `odom tf` (with `use_odom_tf_prediction`) | every scan of the last second had an `odom -> base` TF | some scans had none, or none ever had | the TF existed before and no scan of the last second had it |
 | `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
@@ -116,6 +116,7 @@ consumer such as the safety gate must not read as healthy.
 | `health_localization_max_fitness` | 0.0 | an accepted scan whose registration fitness (mean squared distance to the map, m²) is above this, or unknown, does not count as localized either; 0 = off |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
 | `health_max_scan_latency_sec` | 1.0 | mean scan stamp latency that is a WARN; 0 = off |
+| `health_max_missing_scan_ratio` | 0.2 | share of the scans missing over the last 10 s that is a WARN; 0 = off. Estimated from the gaps between the header stamps (`missing_scan_ratio` and `scan_period_sec` of `cloud input`); `nan` when the stamps have no fixed period. It cannot see that every second scan is missing without exception |
 | `health_pose_consistency_window_sec` | 0.0 | the window the `pose consistency` task sums corrections over; 0 = off |
 | `health_pose_consistency_warn_m` | 1.0 | net translation of the corrections in the window that is a WARN; 0 = no translation check |
 | `health_pose_consistency_warn_yaw_deg` | 10.0 | net yaw of the corrections in the window that is a WARN; 0 = no yaw check |

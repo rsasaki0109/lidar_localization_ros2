@@ -17,6 +17,7 @@ void PCLLocalization::declareHealthParameters()
   declare_parameter("health_localization_max_fitness", 0.0);
   declare_parameter("health_alignment_error_sec", 1.0);
   declare_parameter("health_max_scan_latency_sec", 1.0);
+  declare_parameter("health_max_missing_scan_ratio", 0.2);
   declare_parameter("health_pose_consistency_window_sec", 0.0);
   declare_parameter("health_pose_consistency_warn_m", 1.0);
   declare_parameter("health_pose_consistency_warn_yaw_deg", 10.0);
@@ -39,6 +40,7 @@ void PCLLocalization::loadHealthParameters()
   get_parameter("health_localization_max_fitness", health_params_.localization_max_fitness);
   get_parameter("health_alignment_error_sec", health_params_.alignment_error_sec);
   get_parameter("health_max_scan_latency_sec", health_params_.max_scan_latency_sec);
+  get_parameter("health_max_missing_scan_ratio", health_params_.max_missing_scan_ratio);
   get_parameter(
     "health_pose_consistency_window_sec", health_params_.pose_consistency_window_sec);
   get_parameter("health_pose_consistency_warn_m", health_params_.pose_consistency_warn_m);
@@ -72,6 +74,7 @@ void PCLLocalization::loadHealthParameters()
   }
   non_negative(health_params_.alignment_error_sec);
   non_negative(health_params_.max_scan_latency_sec);
+  non_negative(health_params_.max_missing_scan_ratio);
   non_negative(health_params_.pose_consistency_window_sec);
   non_negative(health_params_.pose_consistency_warn_m);
   non_negative(health_params_.pose_consistency_warn_yaw_deg);
@@ -114,6 +117,9 @@ void PCLLocalization::loadHealthParameters()
   RCLCPP_INFO(
     get_logger(), "health_localization_max_fitness: %.2f (0 = every accepted scan counts)",
     health_params_.localization_max_fitness);
+  RCLCPP_INFO(
+    get_logger(), "health_max_missing_scan_ratio: %.2f (0 = off)",
+    health_params_.max_missing_scan_ratio);
   RCLCPP_INFO(
     get_logger(), "health pose consistency: window %.2f s (0 = off), warn %.2f m / %.2f deg",
     health_params_.pose_consistency_window_sec, health_params_.pose_consistency_warn_m,

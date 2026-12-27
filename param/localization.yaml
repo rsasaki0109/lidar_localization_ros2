@@ -98,6 +98,9 @@
       # this long turn localization ERROR; shorter is a WARN. 0 = at once.
       health_alignment_error_sec: 1.0
       health_max_scan_latency_sec: 1.0
+      # Share of the scans missing over 10 s (from the gaps between their stamps) that is
+      # a WARN: clouds lost on the way or dropped. 0 = off.
+      health_max_missing_scan_ratio: 0.2
       # Pose consistency (reporting only, WARN at most): the accepted scans' corrections
       # summed over this window; a sustained one-way sum is a slide or a wrong lock.
       # Thresholds are site-specific. 0 = off.

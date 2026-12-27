@@ -26,6 +26,10 @@
   On Istanbul, 39 of 41, they moved on some 5 to 8 s later than with 10 deg steps
   (docs/edge_vehicle.md, which also corrects why one Boreas vehicle had stayed stopped, and says
   when large clouds need `cloud_reliable:=true`).
+- **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
+  `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
+  estimated from the gaps between their stamps. It never stops the robot by itself.
+  `istanbul_dropout_replay.py --cloud-reliable` relays the bag's clouds without losing them.
 - G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
   points beyond this range.
 - Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which
