@@ -569,6 +569,9 @@ ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
 - `g2_near_search_radius_m`: G2 also searches around the last trusted pose when the map-wide
   answer names no place, and finer around a map-wide answer that registers poorly
   ([details](global_localization.md#g2-on-demand-relocalization-service)).
+  `g2_near_search_retry_radius_m` (default 0, off) searches once more, closer to that pose, when
+  the near answer names no place either
+  ([measured](edge_vehicle.md#a-search-that-finds-more-places)).
 - `supervisor_seed_refined_pose`: a reset starts where G2's registration converged, with its
   roll and pitch, instead of level at the search cell.
 
