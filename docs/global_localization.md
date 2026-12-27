@@ -611,7 +611,10 @@ later the supervisor reset a localizer that was tracking at 96% inliers to a pos
 After any terminal outcome (recovery or give-up) the supervisor waits for
 `/reinitialization_requested` to de-assert before it will act again, so a request
 line that stays (or is stuck) high cannot re-fire it — it is edge-triggered on the
-*next* problem.
+*next* problem. If the episode published a reset that nothing confirmed, a give-up ends only when a
+cross-check agrees (`exhausted_cross_check_query`, once the request has cleared, then at most every
+30 s) or someone publishes an `/initialpose`. It publishes no more resets meanwhile, and with
+`hold_until_reset_verified` the robot stays stopped.
 
 ### Status
 

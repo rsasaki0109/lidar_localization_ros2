@@ -2255,3 +2255,123 @@ def test_travel_log_knows_the_way_only_where_the_speed_is_known():
     log.add(3.0, 0.0)  # the clock went back
     assert log.travelled(25.0, 25.5) is None
     assert log.travelled(3.0, 3.5) == 0.0
+
+
+# --- Gate: an unverified reset outlives a give-up ------------------------------
+
+
+class _Loop:
+    """decide() at 2 Hz with the resets that it publishes really published."""
+
+    def __init__(self, **params):
+        params = {"max_attempts": 1, "settle_timeout_sec": 3.0, **params}
+        self.params = rsp.SupervisorParams(**params)
+        self.state, self.now, self.reasons = rsp.initial_state(), 100.0, []
+
+    def tick(self, requested, **obs):
+        self.now += 0.5
+        obs = rsp.SupervisorObservation(
+            now_sec=self.now, reinitialization_requested=requested, **obs
+        )
+        dec = rsp.decide(self.params, self.state, obs)
+        self.state = dec.state
+        self.reasons.append(dec.reason)
+        return dec
+
+    def until(self, reason, requested, limit=200, **obs):
+        for _ in range(limit):
+            dec = self.tick(requested, **obs)
+            if dec.reason == reason:
+                return dec
+        raise AssertionError((reason, self.reasons[-10:]))
+
+    def held(self):
+        return not rsp.reset_verification(self.state)[0]
+
+    def give_up_after_a_reset(self):
+        self.until("query_issued", True)
+        assert self.tick(True, candidate_scores=(0.9,)).reason == "reset_published"
+        self.until("recovery_failed_exhausted", True)
+
+
+def test_a_give_up_checks_its_reset_before_it_clears():
+    loop = _Loop()
+    loop.give_up_after_a_reset()
+    dec = loop.tick(False)
+    assert dec.reason == "exhausted_cross_check_query"
+    assert dec.action == rsp.ACTION_QUERY
+    assert loop.held()
+    dec = loop.tick(False, candidate_scores=(0.9,), cross_check_mismatch_m=0.3)
+    assert dec.reason == "recovery_confirmed"
+    assert not loop.held()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"candidate_scores": (0.9,), "cross_check_mismatch_m": 40.0},
+        {"candidate_scores": (0.0,), "cross_check_mismatch_m": math.inf},
+        {"candidate_scores": ()},
+    ],
+)
+def test_a_give_up_holds_until_a_check_agrees(answer):
+    loop = _Loop()
+    loop.give_up_after_a_reset()
+    asked = []
+    for _ in range(600):
+        dec = loop.tick(False, **(answer if asked and asked[-1] == loop.now else {}))
+        assert loop.held(), loop.reasons[-5:]
+        assert dec.action != rsp.ACTION_PUBLISH_RESET
+        if dec.action == rsp.ACTION_QUERY:
+            asked.append(loop.now)
+    gaps = [b - a for a, b in zip(asked, asked[1:])]
+    assert len(asked) >= 8
+    # An answer that does not agree needs a full search: not back to back.
+    assert min(gaps) >= (5.0 if answer["candidate_scores"] == () else 30.0)
+    while loop.state.name != rsp.STATE_VERIFYING:
+        loop.tick(False)
+    loop.tick(False, candidate_scores=(0.9,), cross_check_mismatch_m=0.3)
+    assert not loop.held()
+
+
+@pytest.mark.parametrize("requested", [False, True])
+def test_a_pose_from_an_operator_ends_the_hold_of_a_give_up(requested):
+    loop = _Loop()
+    loop.give_up_after_a_reset()
+    assert loop.held()
+    loop.tick(requested, external_reset=True)
+    assert not loop.held()
+    assert loop.tick(False).action == rsp.ACTION_NONE
+    assert loop.state.name == rsp.STATE_IDLE
+
+
+def test_a_give_up_waits_for_the_inputs_before_it_checks():
+    loop = _Loop()
+    loop.give_up_after_a_reset()
+    for _ in range(20):
+        assert loop.tick(False, inputs_healthy=False).action == rsp.ACTION_NONE
+        assert loop.held()
+    assert loop.tick(False, inputs_healthy=True).action == rsp.ACTION_QUERY
+
+
+def test_a_give_up_without_a_reset_or_a_check_clears_as_before():
+    loop = _Loop()
+    loop.until("query_issued", True)
+    loop.tick(True, candidate_scores=(0.0,))
+    loop.until("attempts_exhausted", True)
+    assert loop.tick(False).reason == "exhausted_cleared"
+    loop = _Loop(enable_confirm_cross_check=False)
+    loop.give_up_after_a_reset()
+    assert loop.tick(False).reason == "exhausted_cleared"
+
+
+def test_a_request_that_clears_before_the_next_query_still_checks_the_reset():
+    loop = _Loop(max_attempts=3)
+    loop.until("query_issued", True)
+    loop.tick(True, candidate_scores=(0.9,))
+    loop.until("cooldown_elapsed", True)
+    loop.tick(False)
+    assert loop.held()
+    dec = loop.until("self_clear_cross_check_query", False)
+    assert dec.action == rsp.ACTION_QUERY
+    assert loop.held()
