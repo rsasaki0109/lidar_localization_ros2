@@ -149,6 +149,9 @@
 - `publish_cmd_vel_odom.py`: a clock that goes back no longer keeps the last `cmd_vel`
   alive. Its age was negative until the clock caught up, so `cmd_vel_timeout_sec` never
   ended it and the simulated odometry kept driving.
+- `republish_initialpose_on_reinit.py`: a clock that goes back no longer keeps it from
+  answering a reinitialization request. The last publish was "in the future", so
+  `republish_cooldown_sec` ended only after the clock had caught up and passed it.
 - A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
   now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
   next scan cropped the file's map again and the topic's map was never used.

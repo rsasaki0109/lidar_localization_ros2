@@ -133,10 +133,24 @@ class ReinitializationSupervisor(Node):
         self.next_publish_time = None
 
     def _tick(self) -> None:
+        now = self.get_clock().now()
+        # The clock went back (a looped bag): times of the old clock would block
+        # publishing until the new clock has caught up with them. A step back of
+        # less than 1 s (a clock correction) does not end the cooldown.
+        if (
+            self.last_publish_time is not None
+            and self.last_publish_time - now > Duration(seconds=1.0)
+        ):
+            self.last_publish_time = None
+        if (
+            self.next_publish_time is not None
+            and self.next_publish_time - now > self.publish_interval
+        ):
+            self.next_publish_time = now
+
         if not self.request_active:
             return
 
-        now = self.get_clock().now()
         if self.pending_publish_count > 0:
             if self.next_publish_time is not None and now >= self.next_publish_time:
                 self._publish_once()
