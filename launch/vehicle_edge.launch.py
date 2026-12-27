@@ -44,6 +44,7 @@ SETTINGS = {
     'g2_registration_sensor_height_m': '0.0',
     'supervisor_max_walk_answer_age_sec': '25.0',
     'supervisor_cross_check_ambiguous_retries': '3',
+    'supervisor_light_cross_check': 'true',
     'supervisor_seed_refined_pose': 'true',
     'supervisor_standdown_rearm_sec': '5.0',
     # Stand until the supervisor has checked its reset.

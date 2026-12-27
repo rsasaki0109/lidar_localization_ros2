@@ -287,6 +287,8 @@ class TestLaunchArgumentContract(unittest.TestCase):
         supervisor = nodes["reinitialization_supervisor_node"]
         self.assertIs(supervisor["seed_refined_pose"], True)
         self.assertEqual(supervisor["cross_check_ambiguous_retries"], 3)
+        self.assertIs(supervisor["light_cross_check"], True)
+        self.assertEqual(supervisor["twist_topic"], "/twist")
         self.assertEqual(supervisor["max_walk_answer_age_sec"], 25.0)
         self.assertEqual(supervisor["standdown_rearm_sec"], 7.0)  # as given
         gate = nodes["localization_safety_gate"]
@@ -454,6 +456,7 @@ class TestLaunchArgumentContract(unittest.TestCase):
             "supervisor_confirm_cross_check",
             "supervisor_cross_check_mismatch_m",
             "supervisor_cross_check_ambiguous_retries",
+            "supervisor_light_cross_check",
             "supervisor_standdown_rearm_sec",
             "supervisor_max_seed_speed_mps",
             "supervisor_max_seed_latency_sec",

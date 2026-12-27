@@ -1324,3 +1324,60 @@ if __name__ == "__main__":
     test_search_runner_rejects_a_nice_value_out_of_range()
     test_lower_thread_priority_reports_why_it_failed()
     print("test_global_localization_query: all tests passed")
+
+
+def _registered(x_m, fitness, end_x_m):
+    return glq.GlobalLocalizationCandidate(
+        x_m=x_m,
+        y_m=0.0,
+        z_m=0.0,
+        yaw_rad=0.0,
+        score=0.9,
+        hit_count=100,
+        point_count=512,
+        bbs_score=0.9,
+        registration_fitness=fitness,
+        registration_converged=True,
+        refined_pose=(end_x_m, 0.0, 0.0, 0.0, 0.0, 0.0),
+    )
+
+
+def test_only_an_answer_that_can_name_a_place_is_refined_by_restarts():
+    top = _registered(5.0, 1.0, 5.5)
+    cases = (
+        ([], False),
+        ([top], True),
+        ([top, _registered(50.0, 3.0, 50.0)], True),
+        ([top, _registered(50.0, 1.9, 50.0)], False),
+        ([top, _registered(9.0, 1.1, 9.0)], True),  # the same place
+        ([top, _registered(50.0, 1.9, 7.0)], True),  # ends where the top may
+        ([_registered(5.0, 6.1, 5.0)], False),  # registers nowhere
+        ([_registered(5.0, float("inf"), 5.0)], False),
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(registration_score_gate=6.0),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        for candidates, wanted in cases:
+            assert engine._worth_restarting(candidates) is wanted, candidates
+
+
+def test_rescore_registers_earlier_candidates_with_another_scan():
+    with tempfile.TemporaryDirectory() as tmp:
+        engine = glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(),
+            occupancy_yaml=write_occupancy_map(Path(tmp)),
+        )
+        earlier = [_registered(5.0, 0.1, 5.0), _registered(50.0, 3.0, 50.0)]
+        assert engine.rescore(np.zeros((8, 3)), earlier) is None  # no registration
+        engine.registration_scorer = _RestartScorer({0: 4.0, 1: 0.2})
+        engine._registration_seed_tilt = lambda candidate: None
+        engine.registration_scorer.score_candidates = lambda scan, poses: [
+            _FakeScoreResult({5.0: 4.0, 50.0: 0.2}[p[0]], True, p[0], p[1], p[2], p[3])
+            for p in poses
+        ]
+        result = engine.rescore(np.zeros((8, 3)), earlier)
+        assert [c.x_m for c in result.candidates] == [50.0, 5.0]
+        assert [c.registration_fitness for c in result.candidates] == [0.2, 4.0]
+        assert engine.rescore(np.zeros((8, 3)), []) is None

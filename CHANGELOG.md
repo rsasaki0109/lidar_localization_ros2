@@ -26,6 +26,12 @@
   On Istanbul, 39 of 41, they moved on some 5 to 8 s later than with 10 deg steps
   (docs/edge_vehicle.md, which also corrects why one Boreas vehicle had stayed stopped, and says
   when large clouds need `cloud_reliable:=true`).
+- **A standing vehicle's reset is confirmed sooner.** `light_cross_check` of the supervisor (default
+  false; launch argument `supervisor_light_cross_check`, on in `vehicle_edge.launch.py`) registers the
+  last answer's candidates with a new scan (G2's new `~/recheck` service) instead of searching the map
+  again, if the vehicle has stood since. At the same places vehicles moved on 8 to 13 s sooner
+  on Boreas and 3 to 7 s on Istanbul. G2 also skips refining an answer that names no place, which
+  does not change the answer (docs/edge_vehicle.md).
 - **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
   `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
   estimated from the gaps between their stamps. It never stops the robot by itself.

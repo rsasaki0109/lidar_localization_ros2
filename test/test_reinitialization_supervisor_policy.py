@@ -13,6 +13,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
@@ -2124,3 +2126,53 @@ def test_standdown_rearm_gives_an_external_reset_its_full_time():
     assert dec.reason == "standdown"
     dec = _tick(params, dec.state, 111.5)
     assert dec.reason == "standdown_rearmed" and dec.state.attempts == 0
+
+
+def test_light_check_confirms_or_is_followed_by_the_search():
+    params = rsp.SupervisorParams(max_attempts=3)
+    state = _verifying_state(attempts=1, last_reset_sec=95.0)
+
+    def reply(now, **change):
+        fields = {"candidate_scores": (0.9,), "cross_check_light": True, **change}
+        return _ambiguous_answer(now, **fields)
+
+    dec = rsp.decide(params, state, reply(110.0, cross_check_mismatch_m=0.3))
+    assert dec.reason == "recovery_confirmed"
+    # Another place, no place, or no answer at all: the search decides, and neither
+    # reseeds, counts as a repeat nor spends an attempt before.
+    for change in (
+        {"cross_check_mismatch_m": 40.0},
+        {"candidate_scores": (0.0,), "cross_check_mismatch_m": math.inf},
+        {"candidate_scores": (), "cross_check_mismatch_m": None},
+    ):
+        dec = rsp.decide(params, state, reply(110.0, **change))
+        assert dec.action == rsp.ACTION_QUERY, change
+        assert dec.reason == "cross_check_full_query"
+        assert dec.state.name == rsp.STATE_VERIFYING
+        assert dec.state.query_issued_sec == 110.0
+        assert (dec.state.attempts, dec.state.cross_check_retries) == (1, 0)
+
+
+def test_travel_log_knows_the_way_only_where_the_speed_is_known():
+    log = rsp.TravelLog(max_gap_sec=1.0)
+    assert log.travelled(10.0, 20.0) is None
+    for i in range(101):  # 10 to 20 s: stands until 15 s, then 2 m/s backwards
+        log.add(10.0 + 0.1 * i, 0.0 if i <= 50 else -2.0)
+    assert log.travelled(10.0, 15.0) == 0.0
+    assert log.travelled(9.5, 14.95) == 0.0
+    assert log.travelled(16.0, 18.0) == pytest.approx(4.0)
+    assert log.travelled(18.0, 20.5) == pytest.approx(5.0)
+    assert log.travelled(14.0, 16.05) == pytest.approx(2.1)
+    assert log.travelled(12.03, 12.05) == 0.0  # between two samples
+    assert log.travelled(12.0, 12.0) == 0.0
+    # Not measured at either end or in between.
+    assert log.travelled(8.9, 15.0) is None
+    assert log.travelled(15.0, 21.1) is None
+    log.add(25.0, 0.0)
+    assert log.travelled(18.0, 25.0) is None
+    assert log.travelled(21.0, 22.0) is None
+    log.add(25.5, math.nan)
+    assert log.travelled(25.0, 25.5) == math.inf
+    log.add(3.0, 0.0)  # the clock went back
+    assert log.travelled(25.0, 25.5) is None
+    assert log.travelled(3.0, 3.5) == 0.0

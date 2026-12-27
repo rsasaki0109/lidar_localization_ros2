@@ -487,6 +487,10 @@ RESTART_HEIGHT_M = (-0.5, 0.0, 0.5)
 RESTART_PITCH_RAD = (-0.035, 0.0, 0.035)
 # A restart that ends farther than this from the candidate's cell is another place.
 RESTART_MAX_SHIFT_M = 3.0
+# An answer that fits this close to as well elsewhere names no place (the supervisor's and
+# the startup's default max_registration_fitness_ratio): its pose is not worth refining.
+RESTART_MAX_FITNESS_RATIO = 0.5
+RESTART_MIN_SEPARATION_M = 5.0
 
 
 def _fitness_or_inf(result) -> float:
@@ -790,6 +794,52 @@ class GlobalLocalizationEngine:
         ):
             return ()
         return tuple(ground_tilt(candidate.x_m, candidate.y_m, candidate.yaw_rad))
+
+    def _worth_restarting(self, candidates) -> bool:
+        """Whether the top candidate can name a place, so that its pose may be used.
+
+        Restarts move only the end of the top's registration, up to RESTART_MAX_SHIFT_M
+        from its cell. Another candidate that ends about there may turn out to be the
+        same answer, so it does not count against the top here.
+        """
+        top = candidates[0] if candidates else None
+        if top is None or top.registration_fitness is None:
+            return False
+        if not top.registration_fitness <= self.config.registration_score_gate:
+            return False
+        for other in candidates[1:]:
+            if (
+                other.registration_fitness is None
+                or top.registration_fitness
+                <= RESTART_MAX_FITNESS_RATIO * other.registration_fitness
+                or math.hypot(other.x_m - top.x_m, other.y_m - top.y_m)
+                < RESTART_MIN_SEPARATION_M
+            ):
+                continue
+            end = other.refined_pose
+            if (
+                end is None
+                or math.hypot(end[0] - top.x_m, end[1] - top.y_m)
+                > RESTART_MIN_SEPARATION_M
+            ):
+                return False
+        return True
+
+    def rescore(self, points_xyz, candidates):
+        """The candidates of an earlier answer registered with another scan, best first.
+
+        For a scan from the same place: it finds no place the earlier search missed.
+        None without registration scoring.
+        """
+        if self.registration_scorer is None or not candidates:
+            return None
+        return GlobalLocalizationResult(
+            candidates=self._score_with_registration(points_xyz, candidates),
+            scan_point_count=len(points_xyz),
+            registration_scoring_enabled=True,
+            registration_scoring_backend="g2_ndt_score",
+            candidate_source=self.candidate_source,
+        )
 
     def _restart_registration(self, points_xyz, result):
         """RESULT with the refined pose of its top candidate from the best restart."""
@@ -1196,7 +1246,7 @@ class GlobalLocalizationEngine:
             registration_scoring_error=self.registration_scoring_error,
             candidate_source=CANDIDATE_SOURCE_BBS,
         )
-        if config.registration_restarts:
+        if config.registration_restarts and self._worth_restarting(result.candidates):
             result = self._restart_registration(points_xyz, result)
         if progress_callback is not None:
             progress_callback("done", 1, 1)

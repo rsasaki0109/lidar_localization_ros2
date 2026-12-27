@@ -32,7 +32,7 @@ from diagnostic_msgs.msg import (
     DiagnosticStatus,
     KeyValue,
 )
-from geometry_msgs.msg import PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped, TwistWithCovarianceStamped
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
@@ -797,7 +797,7 @@ def test_segment_defer_holds_the_query_while_odometry_is_out(monkeypatch):
     rclpy.init(args=SEGMENT_DEFER_ARGS)
     sup = _dropout_supervisor(20.0, 100.0)
     queries = []
-    monkeypatch.setattr(sup, "_issue_query", lambda: queries.append(True))
+    monkeypatch.setattr(sup, "_issue_query", lambda *_: queries.append(True))
     try:
         sup._requested = True
         sup.state = replace(sup.state, name=rsn.rsp.STATE_AWAIT_QUERY)
@@ -1333,4 +1333,73 @@ def test_supervisor_hears_a_foreign_initialpose_over_ros():
         executor.shutdown()
         sup.destroy_node()
         other.destroy_node()
+        rclpy.shutdown()
+
+
+def test_light_cross_check_confirms_only_a_standing_robot():
+    def twist(stamp, speed):
+        msg = TwistWithCovarianceStamped()
+        msg.header.stamp.sec = int(stamp)
+        msg.header.stamp.nanosec = round((stamp % 1.0) * 1e9)
+        msg.twist.twist.linear.x = speed
+        return msg
+
+    def answer(sup, light, x=10.0, stamp=110.0, success=True):
+        reply = {
+            "scan_stamp_sec": stamp,
+            "searched_scan_stamp_sec": 100.0,
+            "candidates": [_candidate(x, 0.0, 0.3), _candidate(80.0, 0.0, 5.0)],
+        }
+
+        class _Future:
+            def result(self):
+                return Trigger.Response(success=success, message=json.dumps(reply))
+
+        sup._pending_reply = None
+        sup._on_query_response(_Future(), light=light)
+
+    class _Ready:
+        @staticmethod
+        def service_is_ready():
+            return True
+
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        assert not sup._can_recheck()  # off by default
+        sup.recheck_client = _Ready()
+        answer(sup, False, stamp=100.0)
+        assert sup._searched_scan_stamp_sec == 100.0 and not sup._pending_reply_light
+        sup._last_sim_stamp_sec = 110.0
+        assert not sup._can_recheck()  # no speed measured
+        for i in range(101):
+            sup._on_twist(twist(100.0 + 0.1 * i, 0.01))
+        assert sup._can_recheck()
+
+        sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_VERIFYING)
+        sup._pose_history.append((110.0, 10.4, 0.0))
+        answer(sup, True)
+        assert sup._pending_reply_light
+        assert sup._pending_cross_check_mismatch == pytest.approx(0.4)
+        assert sup._searched_scan_stamp_sec == 100.0  # not a search
+        answer(sup, True, x=60.0)
+        assert sup._pending_cross_check_mismatch == pytest.approx(49.6)
+        answer(sup, True, success=False)
+        assert sup._pending_reply == () and sup._pending_reply_light
+
+        # It set off before the scan of the reply was taken.
+        for i in range(1, 21):
+            sup._on_twist(twist(110.0 + 0.1 * i, 1.0))
+        sup._last_sim_stamp_sec = 112.0
+        assert not sup._can_recheck()
+        sup._pose_history.append((112.0, 10.4, 0.0))
+        answer(sup, True, stamp=112.0)
+        assert sup._pending_cross_check_mismatch == math.inf
+
+        # A late one is not taken for the answer of a search.
+        sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_AWAIT_CANDIDATES)
+        answer(sup, True)
+        assert sup._pending_reply is None
+    finally:
+        sup.destroy_node()
         rclpy.shutdown()

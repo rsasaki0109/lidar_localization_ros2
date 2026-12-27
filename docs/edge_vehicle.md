@@ -176,6 +176,37 @@ below and on 10 new ones in Boreas and 8 in Istanbul:
 - A 42nd place in Istanbul is left out: the reference that gives the start pose lies 5 to 6 m above the
   map there, so the localizer never started. The vehicle stood.
 
+### A shorter check while the vehicle stands
+
+A reset only opens the gate after a second answer agrees with it. The launch
+(`supervisor_light_cross_check`; off elsewhere) does not search the whole map again for it if the
+vehicle has stood since the scan of the first answer: it registers that answer's candidates with the
+newest scan. 10 of the places above in Boreas and 10 in Istanbul were run again with it, 10 of
+them also without it, right after; 6 of those stopped and moved again both ways:
+
+| wrong pose at the same place | full second search | short check |
+| --- | --- | --- |
+| Boreas, 3 places: moved again after | 48.5, 55.0, 60.5 s | 40.1, 46.0, 48.0 s |
+| Istanbul, 3 places: moved again after | 18.1, 28.0, 28.4 s | 15.6, 20.9, 21.5 s |
+| Boreas: the second answer took | 18.0 to 28.1 s | 6.3 to 8.5 s (17.0 s once) |
+| Istanbul: the second answer took | 3.3 to 8.3 s | 0.5 to 0.8 s |
+
+- 12 of the 15 resets used it, and all 12 were confirmed by it. At the other 3 the vehicle was still
+  braking when the first scan was taken, so the search ran again as before.
+- No reset went to a wrong place. The short check also never had to refuse one, so these runs do not
+  show that it would. With noise added to the scans of 61 places it gave the same verdict as the
+  search every time, but there too no first answer was wrong.
+- **It cannot find a place that the first search missed.** A replay repeats the same scan while the
+  vehicle stands; a real sensor adds noise and traffic.
+- 17 of the 20 were moving at the end. Two Istanbul vehicles never got a clear answer (at one the
+  scans have 14 or 15 points above 2 m). The third moved on and stopped again 39 s later with its pose 0.3 m
+  off, on a stretch where few points fit the map; it did so without the short check too.
+- The computer was slower during these runs than for the tables above: compare the two columns only
+  with each other.
+
+G2 also no longer refines an answer that names no place. On the scans of 61 places this changed no
+answer and saved 2.4 to 5.8 s per such search on Boreas and 0.3 to 0.6 s on Istanbul.
+
 ### A wrong pose along the road
 
 The hardest wrong pose has the right heading and lies along the road: a street looks much the

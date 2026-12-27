@@ -27,6 +27,7 @@ Wiring::
 
 import contextlib
 import csv
+import functools
 import json
 import math
 import time
@@ -39,10 +40,15 @@ import quickstart_model
 import rclpy
 import reinitialization_supervisor_policy as rsp
 from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
-from geometry_msgs.msg import PoseWithCovarianceStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped, TwistWithCovarianceStamped
 from rclpy.executors import ExternalShutdownException
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from rclpy.qos import (
+    DurabilityPolicy,
+    QoSProfile,
+    ReliabilityPolicy,
+    qos_profile_sensor_data,
+)
 from std_msgs.msg import Bool
 from std_srvs.srv import Trigger
 from tf2_msgs.msg import TFMessage
@@ -128,6 +134,14 @@ class ReinitializationSupervisorNode(Node):
         self.declare_parameter("confirm_cross_check", True)
         self.declare_parameter("cross_check_mismatch_m", 5.0)
         self.declare_parameter("cross_check_ambiguous_retries", 0)
+        # While the robot stands, check a reset by registering the candidates of the
+        # last answer with the newest scan instead of searching again. The speed on
+        # twist_topic says whether it stood; a check that does not confirm is
+        # followed by the search.
+        self.declare_parameter("light_cross_check", False)
+        self.declare_parameter("light_cross_check_max_travel_m", 0.5)
+        self.declare_parameter("recheck_service", "/global_localization_node/recheck")
+        self.declare_parameter("twist_topic", "/twist")
         self.declare_parameter("standdown_rearm_sec", 0.0)
         # Before publishing any BBS reset, require successive BBS fixes to
         # describe the same relative SE(2) motion as the odom bridge. This is a
@@ -428,6 +442,15 @@ class ReinitializationSupervisorNode(Node):
         # across episode boundaries by _clear_wall_seed_motion_history.
         self._pose_history = deque()
         self._pending_cross_check_mismatch = None
+        # light_cross_check: whether the reply waiting for the policy is one, the scan
+        # of the last search and how far the robot drove.
+        self._pending_reply_light = False
+        self._searched_scan_stamp_sec = None
+        self._travel = rsp.TravelLog()
+        self.light_cross_check = bool(self.get_parameter("light_cross_check").value)
+        self.light_cross_check_max_travel = float(
+            self.get_parameter("light_cross_check_max_travel_m").value
+        )
         # Resets this node published, to tell them from someone else's
         # /initialpose; one the localizer would admit ends the episode.
         self._own_initialposes = deque(maxlen=32)
@@ -510,6 +533,17 @@ class ReinitializationSupervisorNode(Node):
         self.query_client = self.create_client(
             Trigger, self.get_parameter("query_service").value
         )
+        self.recheck_client = None
+        if self.light_cross_check:
+            self.recheck_client = self.create_client(
+                Trigger, self.get_parameter("recheck_service").value
+            )
+            self.create_subscription(
+                TwistWithCovarianceStamped,
+                self.get_parameter("twist_topic").value,
+                self._on_twist,
+                qos_profile_sensor_data,
+            )
         if self._input_health is not None:
             self.create_subscription(DiagnosticArray, health_topic, self._on_health, 50)
 
@@ -835,7 +869,9 @@ class ReinitializationSupervisorNode(Node):
         candidate_scores = None
         retryable_empty_reply = False
         cross_check_mismatch_m = None
+        cross_check_light = False
         if self._pending_reply is not None:
+            cross_check_light = self._pending_reply_light
             candidate_scores = self._pending_reply
             retryable_empty_reply = self._pending_reply_retryable
             cross_check_mismatch_m = self._pending_cross_check_mismatch
@@ -883,6 +919,7 @@ class ReinitializationSupervisorNode(Node):
             fitness_observed_sec=self._fitness_observed_sec,
             stable_tracking=stable_tracking,
             cross_check_mismatch_m=cross_check_mismatch_m,
+            cross_check_light=cross_check_light,
             odom_bridge_available=odom_bridge_pose is not None,
             external_reset=self._external_reset_pending,
             inputs_healthy=self._inputs_healthy(),
@@ -939,6 +976,7 @@ class ReinitializationSupervisorNode(Node):
             "self_clear_cross_check_query",
             "cross_check_mismatch",
             "cross_check_retry_query",
+            "cross_check_full_query",
             "cross_check_reseed",
             "odom_bridge_reset_published",
             "odom_bridge_unconfirmed",
@@ -949,7 +987,12 @@ class ReinitializationSupervisorNode(Node):
         self._update_stable_window_tracking()
 
         if decision.action == rsp.ACTION_QUERY:
-            self._issue_query()
+            light = (
+                decision.reason == "confirm_cross_check_query" and self._can_recheck()
+            )
+            if light:
+                self._log_event("light_cross_check_query")
+            self._issue_query(light)
         elif decision.action == rsp.ACTION_PUBLISH_RESET:
             if decision.candidate_source == "odom_bridge":
                 self._publish_odom_bridge_reset()
@@ -1021,12 +1064,35 @@ class ReinitializationSupervisorNode(Node):
         self._pending_reply = ()
         self._pending_reply_retryable = retryable
 
-    def _issue_query(self) -> None:
-        if not self.query_client.service_is_ready():
+    def _on_twist(self, msg: TwistWithCovarianceStamped) -> None:
+        v = msg.twist.twist.linear
+        self._travel.add(
+            self._stamp_to_sec(msg.header.stamp), math.hypot(v.x, math.hypot(v.y, v.z))
+        )
+
+    def _stood(self, from_sec, to_sec) -> bool:
+        """Whether the robot is known to have stood between two stamps."""
+        if from_sec is None or to_sec is None:
+            return False
+        travelled = self._travel.travelled(from_sec, to_sec)
+        return travelled is not None and travelled <= self.light_cross_check_max_travel
+
+    def _can_recheck(self) -> bool:
+        return (
+            self.recheck_client is not None
+            and self.recheck_client.service_is_ready()
+            and self._stood(self._searched_scan_stamp_sec, self._last_sim_stamp_sec)
+        )
+
+    def _issue_query(self, light: bool = False) -> None:
+        client = self.recheck_client if light else self.query_client
+        if not client.service_is_ready():
             self.get_logger().warn("query service not available; will retry")
             return
-        future = self.query_client.call_async(Trigger.Request())
-        future.add_done_callback(self._on_query_response)
+        future = client.call_async(Trigger.Request())
+        future.add_done_callback(
+            functools.partial(self._on_query_response, light=light)
+        )
         self._query_in_flight = True
         # The candidate this query returns is a fix of the scan available now, so
         # stamp the issue time for the query->publish latency used in compensation.
@@ -1050,8 +1116,11 @@ class ReinitializationSupervisorNode(Node):
             self._query_issue_time, self.seed_velocity_max_age
         )
 
-    def _on_query_response(self, future) -> None:
+    def _on_query_response(self, future, light: bool = False) -> None:
         self._query_in_flight = False
+        if light and self.state.name != rsp.STATE_VERIFYING:
+            return  # Too late for its check, and it is no search.
+        self._pending_reply_light = light
         try:
             response = future.result()
         except Exception as exc:  # noqa: BLE001 - log and let the policy time out
@@ -1101,6 +1170,21 @@ class ReinitializationSupervisorNode(Node):
         self._candidates = candidates
         self._pending_reply = scores
         self._pending_reply_retryable = False
+        if light:
+            # Only a check: the last search stays the fix that the seed motion uses.
+            stood = self._stood(
+                self._parse_nonnegative_float(summary.get("searched_scan_stamp_sec")),
+                scan_stamp_sec,
+            )
+            self._pending_cross_check_mismatch = (
+                self._cross_check_mismatch_m(
+                    summary, candidates[0] if candidates and scores[0] > 0.0 else None
+                )
+                if stood
+                else math.inf
+            )
+            return
+        self._searched_scan_stamp_sec = scan_stamp_sec
         self._current_query_velocity = rsp.SeedVelocity()
         self._current_query_issue_time = self._query_issue_time
         self._current_query_candidate_age_sec = candidate_age_sec
