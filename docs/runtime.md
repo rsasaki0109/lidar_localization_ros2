@@ -258,8 +258,9 @@ tracked pose) tells it apart. The supervisor publishes
 until the episode confirms it, or ends (an operator's `/initialpose`, a request that
 cleared, a give-up that cleared). The gate reads only `supervisor_name`'s status, and
 with the hold on also stops while that status is missing or older than
-`health_timeout_sec`. A cross-check that times out stands down without a verdict and
-releases the hold.
+`health_timeout_sec`. A cross-check that times out or fails without an answer does
+not release the hold: it is repeated until G2 answers, so the robot stays stopped if G2 died.
+Restart G2, or set the pose by hand.
 
 Checked against the running localizer, a 0.5 m/s command on `cmd_vel_in` at 20 Hz:
 

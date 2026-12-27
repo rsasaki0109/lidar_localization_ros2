@@ -32,6 +32,10 @@
   again, if the vehicle has stood since. At the same places vehicles moved on 8 to 13 s sooner
   on Boreas and 3 to 7 s on Istanbul. G2 also skips refining an answer that names no place, which
   does not change the answer (docs/edge_vehicle.md).
+- **A cross-check without an answer no longer confirms a reset.** When G2 failed or timed out
+  (`query_timeout_sec`) while it checked a reset, the supervisor took the reset as confirmed, and with
+  `hold_until_reset_verified` the safety gate opened on an unchecked pose. The check is now repeated
+  until G2 answers; if G2 stays silent the robot stays stopped (docs/runtime.md).
 - **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
   `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
   estimated from the gaps between their stamps. It never stops the robot by itself.
