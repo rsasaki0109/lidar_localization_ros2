@@ -140,6 +140,9 @@ class ReinitializationSupervisorNode(Node):
         # followed by the search.
         self.declare_parameter("light_cross_check", False)
         self.declare_parameter("light_cross_check_max_travel_m", 0.5)
+        # It tries only the places the last search named, so a wrong one can pass
+        # twice. Above this registration fitness, the search has to confirm it.
+        self.declare_parameter("light_cross_check_max_fitness", 0.5)
         self.declare_parameter("recheck_service", "/global_localization_node/recheck")
         self.declare_parameter("twist_topic", "/twist")
         self.declare_parameter("standdown_rearm_sec", 0.0)
@@ -450,6 +453,9 @@ class ReinitializationSupervisorNode(Node):
         self.light_cross_check = bool(self.get_parameter("light_cross_check").value)
         self.light_cross_check_max_travel = float(
             self.get_parameter("light_cross_check_max_travel_m").value
+        )
+        self.light_cross_check_max_fitness = float(
+            self.get_parameter("light_cross_check_max_fitness").value
         )
         # Resets this node published, to tell them from someone else's
         # /initialpose; one the localizer would admit ends the episode.
@@ -1162,10 +1168,14 @@ class ReinitializationSupervisorNode(Node):
             return
         if self.enable_bbs_shadow_motion_gate:
             scores = self._apply_bbs_shadow_motion_gate(summary, candidates, scores)
-        # A verify reply reseeds and walks on a mismatch, so it is gated the same
-        # way; recovery confirmation compares the raw top with the localizer pose.
-        scores = self._withhold_aliased_answer(candidates, scores)
+        # A verify reply reseeds and walks on a mismatch, so it is gated the same way.
+        aliased = self._answer_is_aliased(candidates)
+        if aliased:
+            scores = tuple(0.0 for _ in scores)
         candidates, scores = self._near_answer_if_needed(summary, candidates, scores)
+        # It confirms a reset only if it names a place: the top of similar places is
+        # near a wrong reset as easily as near a right one.
+        named = candidates[0] if candidates and (not aliased or any(scores)) else None
         scores = self._restrict_walk_to_distinct_candidates(candidates, scores)
         if self.state.name != rsp.STATE_VERIFYING:
             scores = self._withhold_unconfirmed_answer(summary, candidates, scores)
@@ -1178,11 +1188,15 @@ class ReinitializationSupervisorNode(Node):
                 self._parse_nonnegative_float(summary.get("searched_scan_stamp_sec")),
                 scan_stamp_sec,
             )
+            fitness = named.get("registration_fitness") if named else None
+            fits = (
+                fitness is not None
+                and float(fitness) <= self.light_cross_check_max_fitness
+                and scores[0] > 0.0
+            )
             self._pending_cross_check_mismatch = (
-                self._cross_check_mismatch_m(
-                    summary, candidates[0] if candidates and scores[0] > 0.0 else None
-                )
-                if stood
+                self._cross_check_mismatch_m(summary, named)
+                if stood and fits
                 else math.inf
             )
             return
@@ -1197,7 +1211,7 @@ class ReinitializationSupervisorNode(Node):
             # The verify fix above also becomes the second sim fix-to-fix sample,
             # so a later reset after cross_check_mismatch gets motion compensation.
             self._pending_cross_check_mismatch = self._cross_check_mismatch_m(
-                summary, candidates[0] if candidates else None
+                summary, named
             )
 
     def _restrict_walk_to_distinct_candidates(self, candidates, scores):
@@ -1277,8 +1291,8 @@ class ReinitializationSupervisorNode(Node):
         )
         return [top], (float(top["score"]),)
 
-    def _withhold_aliased_answer(self, candidates, scores):
-        """Withhold an answer whose top does not register clearly better than elsewhere."""
+    def _answer_is_aliased(self, candidates) -> bool:
+        """Whether the top does not register clearly better than another place."""
         top = candidates[0].get("registration_fitness") if candidates else None
         alternative = quickstart_model.alternative_registration_fitness(
             candidates,
@@ -1287,14 +1301,14 @@ class ReinitializationSupervisorNode(Node):
         if top is None or not quickstart_model.registration_ambiguous(
             self.registration_params, float(top), alternative
         ):
-            return scores
+            return False
         self.get_logger().info(
             "aliased G2 answer withheld: top registration fitness "
             f"{float(top):.3f} is not <= "
             f"{self.registration_params.max_registration_fitness_ratio:.2f} x "
             f"{alternative:.3f} elsewhere"
         )
-        return tuple(0.0 for _ in scores)
+        return True
 
     def _on_tf(self, msg: TFMessage) -> None:
         for transform in msg.transforms:

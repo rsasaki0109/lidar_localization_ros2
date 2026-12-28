@@ -198,6 +198,16 @@ them also without it, right after; 6 of those stopped and moved again both ways:
   search every time, but there too no first answer was wrong.
 - **It cannot find a place that the first search missed.** A replay repeats the same scan while the
   vehicle stands; a real sensor adds noise and traffic.
+- **It can repeat the first search's mistake**, since it tries only the same places. With 556 wrong
+  resets (10 to 30 m along the road, or at a look-alike) put into saved scans of 62 places, and the
+  true place left out of the first answer, its gates agreed with 17, all in Istanbul; at 2 of them
+  the fit was good enough to get as far as the check, 0.61 and 0.67. So it now confirms only a fit up to
+  `light_cross_check_max_fitness` (0.5). Of 20 earlier short checks, 1 goes to the full search for it
+  (0.67, a right one); in a replay of it the vehicle moved on after 20.9 instead of 18.9 s.
+- The full search had confirmed 8 of the 556, all where it named no place but the top of the similar
+  ones was near the reset. In both Boreas replays of one of them, 474 m off, only the localizer's inlier
+  ratio (0.48, limit 0.50) kept the gate shut. Such an answer no longer confirms; both checks refused
+  that reset when it was run again. None of 110 recorded confirmations relied on it.
 - 17 of the 20 were moving at the end. Two Istanbul vehicles never got a clear answer (at one the
   scans have 14 or 15 points above 2 m). The third moved on and stopped again 39 s later with its pose 0.3 m
   off, on a stretch where few points fit the map; it did so without the short check too.

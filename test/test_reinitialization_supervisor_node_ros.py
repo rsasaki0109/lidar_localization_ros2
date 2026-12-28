@@ -648,6 +648,17 @@ def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
         assert sup._pending_cross_check_mismatch == pytest.approx(1.0)
         sup.near_answer_max_fitness = 0.0
         assert answer(sup, aliased, block(near))[0] == 0.0
+        # An answer that names no place confirms none, not even where its top is.
+        sup._pose_history.clear()
+        sup._pose_history.append((100.0, 500.0, 0.0))
+        answer(sup, aliased, None)
+        assert sup._pending_cross_check_mismatch == math.inf
+        # That a reset is still withheld by the motion gate is no such verdict.
+        sup.enable_bbs_shadow_motion_gate = True
+        assert answer(sup, clear, None)[0] == 0.0
+        assert sup._pending_cross_check_mismatch == pytest.approx(0.0)
+        answer(sup, aliased, None)
+        assert sup._pending_cross_check_mismatch == math.inf
     finally:
         sup.destroy_node()
         rclpy.shutdown()
@@ -1367,11 +1378,11 @@ def test_light_cross_check_confirms_only_a_standing_robot():
         msg.twist.twist.linear.x = speed
         return msg
 
-    def answer(sup, light, x=10.0, stamp=110.0, success=True):
+    def answer(sup, light, x=10.0, stamp=110.0, success=True, fitness=0.3):
         reply = {
             "scan_stamp_sec": stamp,
             "searched_scan_stamp_sec": 100.0,
-            "candidates": [_candidate(x, 0.0, 0.3), _candidate(80.0, 0.0, 5.0)],
+            "candidates": [_candidate(x, 0.0, fitness), _candidate(80.0, 0.0, 5.0)],
         }
 
         class _Future:
@@ -1405,6 +1416,12 @@ def test_light_cross_check_confirms_only_a_standing_robot():
         assert sup._pending_reply_light
         assert sup._pending_cross_check_mismatch == pytest.approx(0.4)
         assert sup._searched_scan_stamp_sec == 100.0  # not a search
+        # A poor fit may be the same mistake twice: the search has to say.
+        answer(sup, True, fitness=0.6)
+        assert sup._pending_cross_check_mismatch == math.inf
+        answer(sup, False, fitness=0.6)
+        assert sup._pending_cross_check_mismatch == pytest.approx(0.4)
+        sup._searched_scan_stamp_sec = 100.0
         answer(sup, True, x=60.0)
         assert sup._pending_cross_check_mismatch == pytest.approx(49.6)
         answer(sup, True, success=False)
