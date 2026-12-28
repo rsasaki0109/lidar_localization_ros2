@@ -460,6 +460,10 @@ class ReinitializationSupervisorNode(Node):
         # Resets this node published, to tell them from someone else's
         # /initialpose; one the localizer would admit ends the episode.
         self._own_initialposes = deque(maxlen=32)
+        # The last scan the localizer reported, and the one before the first reset
+        # that is not verified yet: poses after it are not to be trusted.
+        self._last_aligned_scan_sec = None
+        self._last_scan_before_reset_sec = None
         self._external_reset_pending = False
         self._input_health = None
         self._input_holding = False
@@ -663,6 +667,15 @@ class ReinitializationSupervisorNode(Node):
             KeyValue(key="verified", value=str(verified).lower()),
             KeyValue(key="state", value=self.state.name),
         ]
+        if verified:
+            self._last_scan_before_reset_sec = None
+        elif self._last_scan_before_reset_sec is not None:
+            status.values.append(
+                KeyValue(
+                    key="last_scan_before_reset_sec",
+                    value=f"{self._last_scan_before_reset_sec:.9f}",
+                )
+            )
         array.status = [status]
         self._verification_pub.publish(array)
 
@@ -681,6 +694,7 @@ class ReinitializationSupervisorNode(Node):
 
     def _on_alignment_status(self, msg: DiagnosticArray) -> None:
         self._update_last_sim_stamp(msg.header.stamp)
+        self._last_aligned_scan_sec = self._stamp_to_sec(msg.header.stamp)
         for status in msg.status:
             values = {kv.key: kv.value for kv in status.values}
             if "fitness_score" not in values:
@@ -794,6 +808,8 @@ class ReinitializationSupervisorNode(Node):
 
     def _publish_initialpose(self, msg: PoseWithCovarianceStamped) -> None:
         self._own_initialposes.append(self._initialpose_key(msg))
+        if self._last_scan_before_reset_sec is None:
+            self._last_scan_before_reset_sec = self._last_aligned_scan_sec
         self.initialpose_pub.publish(msg)
 
     def _on_initialpose(self, msg: PoseWithCovarianceStamped) -> None:

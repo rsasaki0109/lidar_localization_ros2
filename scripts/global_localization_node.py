@@ -161,6 +161,10 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("near_search_sharpen_fitness", 0.5)
         self.declare_parameter("pose_topic", "/pcl_pose")
         self.declare_parameter("alignment_status_topic", "/alignment_status")
+        # No pose is trusted while this supervisor ("" = any) reports a reset that it has
+        # not verified: it may be the wrong place, and the search around it would stay there.
+        self.declare_parameter("reset_verification_topic", "/diagnostics")
+        self.declare_parameter("supervisor_name", "reinitialization_supervisor_node")
         # Opt-in NDT registration scoring against a 3D map (g2_ndt_score).
         self.declare_parameter("enable_registration_scoring", False)
         self.declare_parameter("registration_refine_candidates", False)
@@ -422,6 +426,17 @@ class GlobalLocalizationNode(Node):
                 self._on_alignment_status,
                 50,
             )
+            self.supervisor_name = str(self.get_parameter("supervisor_name").value)
+            verification_topic = str(
+                self.get_parameter("reset_verification_topic").value
+            ).strip()
+            if verification_topic:
+                self.create_subscription(
+                    DiagnosticArray,
+                    verification_topic,
+                    self._on_reset_verification,
+                    50,
+                )
             self.get_logger().info(
                 f"near search enabled: {config.near_search_radius_m:g} m around the "
                 "last trusted pose"
@@ -486,6 +501,24 @@ class GlobalLocalizationNode(Node):
             self.trusted_pose.observe_alignment(
                 _stamp_to_sec(msg.header.stamp), status.message == "ok", ratio
             )
+
+    def _on_reset_verification(self, msg: DiagnosticArray) -> None:
+        wanted = self.supervisor_name.strip().lstrip("/")
+        for status in msg.status:
+            node, sep, task = status.name.rpartition(": ")
+            if not sep or task != "reset verification":
+                continue
+            if wanted and node.lstrip("/") != wanted:
+                continue
+            values = {kv.key: kv.value for kv in status.values}
+            if values.get("verified") != "false":
+                self.trusted_pose.release()
+                continue
+            try:
+                last_scan = float(values["last_scan_before_reset_sec"])
+            except (KeyError, ValueError):
+                last_scan = None
+            self.trusted_pose.hold(last_scan)
 
     def _names_a_place(self, ranked) -> bool:
         """Whether the map-wide answer stands alone, so the near one would not be used.

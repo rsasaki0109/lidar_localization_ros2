@@ -150,7 +150,10 @@ kidnap instead of 48.7 s, at 0.55 m RMSE afterwards (0.61 m before). It was one 
 2D grid only) adds a second search around the localizer's last trusted pose when the
 map-wide answer names no place. A pose is trusted after 10 accepted scans in a row with at
 least `near_search_min_inlier_ratio` (0.5) of their points on the map
-(`g2_near_search_min_inlier_ratio`). The search covers the square of this half-width, so it must
+(`g2_near_search_min_inlier_ratio`). A reset can put the localizer on a look-alike that it tracks as
+well, so while the supervisor (`supervisor_name`) reports a reset it has not verified, on
+`reset_verification_topic` (`/diagnostics`), the pose stays the one from before the reset. A robot
+that drives on meanwhile leaves the searched area, even if the reset was right. The search covers the square of this half-width, so it must
 hold the way the robot can go between losing its place and standing still, plus what the
 scan sees around it. The small area affords a finer search
 (`near_search_angular_resolution_deg` 3, `near_search_max_scan_points` 1024). The answer is

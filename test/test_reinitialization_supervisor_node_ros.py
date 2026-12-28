@@ -687,6 +687,53 @@ def test_a_failed_check_query_does_not_verify_the_reset():
         rclpy.shutdown()
 
 
+def test_an_unverified_reset_says_after_which_scan_it_was_published():
+    class _Publisher:
+        def publish(self, msg):
+            self.values = {kv.key: kv.value for kv in msg.status[0].values}
+
+    def said():
+        sup._publish_reset_verification()
+        return sup._verification_pub.values
+
+    def aligned(stamp):
+        msg = DiagnosticArray()
+        msg.header.stamp.sec = stamp
+        status = DiagnosticStatus(message="ok")
+        status.values = [KeyValue(key="fitness_score", value="0.1")]
+        msg.status = [status]
+        sup._on_alignment_status(msg)
+
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        sup.destroy_publisher(sup._verification_pub)
+        sup._verification_pub = _Publisher()
+        aligned(100)
+        assert "last_scan_before_reset_sec" not in said()
+        # Resets of the same episode do not move it: none of them was verified.
+        for stamp in (100, 110):
+            aligned(stamp)
+            sup._publish_initialpose(PoseWithCovarianceStamped())
+            sup.state = rsn.rsp.SupervisorState(
+                name=rsn.rsp.STATE_VERIFYING, last_reset_sec=1.0
+            )
+            values = said()
+            assert values["verified"] == "false"
+            assert float(values["last_scan_before_reset_sec"]) == 100.0
+        sup.state = rsn.rsp.SupervisorState()
+        assert "last_scan_before_reset_sec" not in said()
+        aligned(120)
+        sup._publish_initialpose(PoseWithCovarianceStamped())
+        sup.state = rsn.rsp.SupervisorState(
+            name=rsn.rsp.STATE_VERIFYING, last_reset_sec=1.0
+        )
+        assert float(said()["last_scan_before_reset_sec"]) == 120.0
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
 def test_dropout_waiver_is_bounded_by_the_motion_the_gap_can_hide():
     # The waiver reset the pose onto the last answer, 63 m from the ground truth
     # (fitness 4.05), 18 s after a 3.7 s odometry gap; motion compensation then
