@@ -42,6 +42,10 @@
   answer was refused for a new reset, but it still confirmed the last one when its top candidate was
   near it. New `light_cross_check_max_fitness` (default 0.5): the short check of a standing vehicle
   tries only the places of the last answer, so a worse fit than this is left to the full search.
+- **After a refused reset G2 searches around the right place again.** The pose that
+  `near_search_radius_m` searches around moved to where a reset had put the localizer before it was
+  verified; after a wrong one the search stayed there and the robot stayed stopped. It now waits for
+  the supervisor's `reset verification` status (G2's new `reset_verification_topic`, `supervisor_name`).
 - **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
   `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
   estimated from the gaps between their stamps. It never stops the robot by itself.

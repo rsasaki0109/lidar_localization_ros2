@@ -453,12 +453,16 @@ class TrustedPose:
 
     A pose counts after `samples` accepted scans in a row, each with at least
     `min_inlier_ratio` of its points on the map. A lost localizer does not move it.
+    Nor does one that was reset, until the reset is verified (hold, release): it can
+    track a place that only looks alike just as well.
     """
 
     def __init__(self, min_inlier_ratio: float = 0.5, samples: int = 10) -> None:
         self.min_inlier_ratio = min_inlier_ratio
         self.samples = samples
         self.pose = None  # (stamp, x, y)
+        self._held = False
+        self._trusted = deque(maxlen=200)  # The last values of pose.
         self._good = 0
         self._recent = deque(maxlen=50)
 
@@ -467,16 +471,32 @@ class TrustedPose:
     ) -> None:
         good = accepted and inlier_ratio >= self.min_inlier_ratio
         self._good = self._good + 1 if good else 0
-        if self._good < self.samples:
+        if self._good < self.samples or self._held:
             return
         # Not a newer pose: a wrong /initialpose can arrive before the last good scan.
-        for pose in reversed(self._recent):
-            if pose[0] <= stamp_sec + 1.0e-3:
-                self.pose = pose
-                return
+        # Nor the last to arrive: a reset is answered with the stamp of an older scan.
+        poses = [pose for pose in self._recent if pose[0] <= stamp_sec + 1.0e-3]
+        if poses:
+            self.pose = max(poses, key=lambda pose: pose[0])
+            self._trusted.append(self.pose)
 
     def observe_pose(self, stamp_sec: float, x: float, y: float) -> None:
         self._recent.append((stamp_sec, x, y))
+
+    def hold(self, last_stamp_sec: float | None) -> None:
+        """Keep the pose, or go back to the one trusted at LAST_STAMP_SEC.
+
+        The word of a reset can arrive after scans that were matched from it.
+        """
+        self._held = True
+        if last_stamp_sec is None:
+            return
+        while self._trusted and self._trusted[-1][0] > last_stamp_sec + 1.0e-3:
+            self._trusted.pop()
+        self.pose = self._trusted[-1] if self._trusted else None
+
+    def release(self) -> None:
+        self._held = False
 
 
 # A ground more level than this (rad) needs no second start.

@@ -317,6 +317,48 @@ def test_trusted_pose_stays_where_the_localizer_was_last_on_the_map():
     assert trusted.pose == (7.0, 600.0, 0.0)
 
 
+def test_trusted_pose_waits_for_the_check_of_a_reset():
+    trusted = glq.TrustedPose(min_inlier_ratio=0.5, samples=2)
+
+    def drive(start, stop, x):
+        for i in range(start, stop):
+            trusted.observe_pose(float(i), x + i, 0.0)
+            trusted.observe_alignment(float(i), True, 0.8)
+
+    drive(0, 5, 0.0)
+    # Reset to a look-alike after scan 4. Heard late: it was tracked there already.
+    drive(5, 8, 500.0)
+    assert trusted.pose == (7.0, 507.0, 0.0)
+    trusted.hold(4.0)
+    assert trusted.pose == (4.0, 4.0, 0.0)
+    drive(8, 12, 500.0)
+    trusted.hold(4.0)  # said again every tick
+    assert trusted.pose == (4.0, 4.0, 0.0)
+    # Confirmed: the next good scan moves it on, without a new row of them.
+    trusted.release()
+    assert trusted.pose == (4.0, 4.0, 0.0)
+    drive(12, 13, 500.0)
+    assert trusted.pose == (12.0, 512.0, 0.0)
+    # Without the time of the reset it stays where it is.
+    trusted.hold(None)
+    drive(13, 15, 900.0)
+    assert trusted.pose == (12.0, 512.0, 0.0)
+
+    # Nothing was trusted before the reset.
+    fresh = trusted = glq.TrustedPose(min_inlier_ratio=0.5, samples=2)
+    drive(5, 8, 500.0)
+    fresh.hold(4.0)
+    assert fresh.pose is None
+
+    # The localizer answers a reset with a pose stamped as the older searched scan.
+    trusted = glq.TrustedPose(min_inlier_ratio=0.5, samples=2)
+    drive(0, 5, 0.0)
+    trusted.observe_pose(5.0, 5.0, 0.0)
+    trusted.observe_pose(2.0, 500.0, 0.0)
+    trusted.observe_alignment(5.0, True, 0.8)
+    assert trusted.pose == (5.0, 5.0, 0.0)
+
+
 def test_bbs_cpp_search_path_includes_installed_lib_dir():
     with tempfile.TemporaryDirectory() as tmp:
         prefix = Path(tmp) / "install"

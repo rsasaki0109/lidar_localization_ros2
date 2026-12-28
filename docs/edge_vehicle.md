@@ -208,6 +208,11 @@ them also without it, right after; 6 of those stopped and moved again both ways:
   ones was near the reset. In both Boreas replays of one of them, 474 m off, only the localizer's inlier
   ratio (0.48, limit 0.50) kept the gate shut. Such an answer no longer confirms; both checks refused
   that reset when it was run again. None of 110 recorded confirmations relied on it.
+- After a refused reset the vehicle had stayed stopped at 3 of the places: G2 searched around the wrong
+  pose. Now that it searches around the pose from before the reset, both Boreas ones (474 and 977 m
+  off) were reset to the right place, and with the short check moved on after 67 and 64 s; with the
+  full search the replay ended first, on the right pose. The Istanbul one (scans of 16 to 18 points
+  above 2 m) moved on with the short check and stayed stopped without it. One run each.
 - 17 of the 20 were moving at the end. Two Istanbul vehicles never got a clear answer (at one the
   scans have 14 or 15 points above 2 m). The third moved on and stopped again 39 s later with its pose 0.3 m
   off, on a stretch where few points fit the map; it did so without the short check too.
