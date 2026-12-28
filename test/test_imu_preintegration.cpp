@@ -187,6 +187,39 @@ void test_bias_jacobian_matches_finite_difference()
   assert((nominal.delta_p - truth.delta_p).norm() > 1e-5);
 }
 
+void test_bias_jacobian_is_exact_while_turning()
+{
+  // Each Jacobian column against a central difference, on a sensor that turns at
+  // 2 rad/s. A Jacobian that uses the rotation of the wrong end of a step is off
+  // by about rate * dt, here 2 %.
+  std::vector<ImuTick> ticks;
+  for (int i = 0; i < 100; ++i) {
+    const double s = 0.01 * i;
+    ticks.push_back({
+      Eigen::Vector3d(0.4 * std::sin(3.0 * s), 0.2, 2.0),
+      Eigen::Vector3d(1.0 + std::sin(s), 2.0 * std::cos(s), 9.81),
+      0.01});
+  }
+  const Eigen::Vector3d zero = Eigen::Vector3d::Zero();
+  const ImuPreintegration nominal = integrate_stream(ticks, zero, zero);
+  const double eps = 1e-5;
+  for (int axis = 0; axis < 3; ++axis) {
+    const Eigen::Vector3d step = eps * Eigen::Vector3d::Unit(axis);
+    const ImuPreintegration bg_plus = integrate_stream(ticks, step, zero);
+    const ImuPreintegration bg_minus = integrate_stream(ticks, -step, zero);
+    const ImuPreintegration ba_plus = integrate_stream(ticks, zero, step);
+    const ImuPreintegration ba_minus = integrate_stream(ticks, zero, -step);
+    const auto check = [&](const Eigen::Matrix3d & jacobian,
+        const Eigen::Vector3d & plus, const Eigen::Vector3d & minus) {
+        assert(vclose(jacobian.col(axis), (plus - minus) / (2.0 * eps), 1e-6));
+      };
+    check(nominal.d_dp_d_bg, bg_plus.delta_p, bg_minus.delta_p);
+    check(nominal.d_dv_d_bg, bg_plus.delta_v, bg_minus.delta_v);
+    check(nominal.d_dp_d_ba, ba_plus.delta_p, ba_minus.delta_p);
+    check(nominal.d_dv_d_ba, ba_plus.delta_v, ba_minus.delta_v);
+  }
+}
+
 void test_covariance_symmetric_and_grows()
 {
   ImuPreintegration pre;
@@ -533,6 +566,7 @@ int main()
   test_pure_translation_matches_analytic();
   test_residual_zero_for_consistent_trajectory();
   test_bias_jacobian_matches_finite_difference();
+  test_bias_jacobian_is_exact_while_turning();
   test_covariance_symmetric_and_grows();
   test_one_step_covariance_matches_continuous_noise_density_units();
   test_bias_random_walk_increases_prior_variance_analytically();

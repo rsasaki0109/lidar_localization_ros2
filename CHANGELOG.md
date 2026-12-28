@@ -53,6 +53,10 @@ pose by hand.
   they may overlap and drop out of single scans. The existing scenarios and defaults give
   the same obstacles as before, so the published benchmarks stand
   (docs/dynamic_obstacles.md).
+- **IMU preintegration: bias Jacobians and covariance use the rotation at the start of each step**,
+  as the preintegrated position and velocity do. They used the one at its end, which is off by about
+  turn rate times IMU period: 2 % at 2 rad/s and 100 Hz. Over a 0.1 s scan the effect on the pose is
+  far below a millimetre.
 
 ### Validation
 
