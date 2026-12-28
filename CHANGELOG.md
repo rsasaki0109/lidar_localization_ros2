@@ -560,6 +560,23 @@ replays of public datasets; `vehicle_edge.launch.py` has not been run on a vehic
   `seed_correction_guard_odometry_gap_sec` 2.5 alone over 15 seeds. Nothing merged,
   defaults unchanged.
 
+### Validation
+
+- Tracking against v1.15.0, both built as Release and replayed alternately on one 4-vCPU machine, on
+  the three Istanbul windows of `tools/benchmark/istanbul_compare.py`
+  (`param/istanbul_gtsam_smoother.yaml`), two runs each. The range covers both runs:
+
+  | Window | Horizontal RMSE, v1.15.0 / 1.16.0 | Alignment median, v1.15.0 / 1.16.0 |
+  | --- | --- | --- |
+  | A, start (60 s) | 0.221-0.253 / 0.225-0.226 m | 5.0-5.3 / 4.7-5.2 ms |
+  | B, grades (150 s) | 0.751-0.781 / 0.744-0.753 m | 4.9-5.5 / 5.0-5.0 ms |
+  | C, fast climb (120 s) | 0.456-0.457 / 0.456-0.458 m | 5.5-6.1 / 5.4-5.8 ms |
+
+- Koide `outdoor_hard_02b`, the release check up to v1.15.0, was not re-run, nor was the Boreas
+  preset (`param/boreas_ndt_velodyne.yaml`).
+- The stop and recovery numbers above were measured when each change was made, on the public
+  Istanbul and Boreas drives, mostly one run per case; they were not re-run for the release.
+
 ## 1.15.0 - 2026-12-12
 
 **Upgrading:** nothing changes by default in the node, `quickstart.py`, the config

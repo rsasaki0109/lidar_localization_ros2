@@ -69,9 +69,10 @@ Latest release verification (`2026-12-12`):
   `use_imu_preintegration`): `576 MiB` at most, under an 800 MB memory limit; after a
   2 s stop the node is back within 0.06 s, and after a 10 s stop it requests
   reinitialization without accepting a wrong pose (measured for v1.9.0, not re-run)
-- Istanbul, `param/istanbul_gtsam_smoother.yaml`, three windows: `0.24-0.27`,
-  `0.74-0.77` and `0.45-0.47 m` horizontal RMSE at `8.9-10 Hz` (measured for v1.8.0,
-  not re-run)
+- Istanbul, `param/istanbul_gtsam_smoother.yaml`, three windows: `0.23`,
+  `0.74-0.75` and `0.46 m` horizontal RMSE at `9.0-10 Hz` (measured for v1.16.0, two runs
+  each; v1.15.0 replayed alternately: `0.22-0.25`, `0.75-0.78` and `0.46 m`). The Koide
+  and Boreas checks above were not re-run for v1.16.0
 
 See [the v1.15.0 verification](koide-online-replay.md#v1150-release-verification-2026-12-12),
 [docs/benchmark.md](benchmark.md#boreas-vehicle-preset-replay) and
