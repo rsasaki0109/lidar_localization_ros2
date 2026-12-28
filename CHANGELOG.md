@@ -38,6 +38,10 @@
   until G2 answers; if G2 stays silent the robot stays stopped (docs/runtime.md). The same holds for a
   reset that was still unconfirmed when the supervisor gave up (`max_attempts`) or waited for its next
   query, and the request then cleared: a check that agrees, or an `/initialpose`, ends it.
+- **A cross-check that names no place no longer confirms a reset.** If several places fitted alike, the
+  answer was refused for a new reset, but it still confirmed the last one when its top candidate was
+  near it. New `light_cross_check_max_fitness` (default 0.5): the short check of a standing vehicle
+  tries only the places of the last answer, so a worse fit than this is left to the full search.
 - **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
   `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
   estimated from the gaps between their stamps. It never stops the robot by itself.
