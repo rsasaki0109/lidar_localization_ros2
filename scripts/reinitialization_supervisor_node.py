@@ -973,6 +973,7 @@ class ReinitializationSupervisorNode(Node):
             "standdown_rearmed",
             "confirm_cross_check_query",
             "self_clear_cross_check_query",
+            "exhausted_cross_check_query",
             "cross_check_mismatch",
             "cross_check_no_answer",
             "cross_check_timeout",

@@ -255,8 +255,8 @@ supervisor's cross-check (`confirm_cross_check`, a second G2 query compared with
 tracked pose) tells it apart. The supervisor publishes
 `reinitialization_supervisor_node: reset verification` on `/diagnostics` every tick
 (`reset_verification_topic`, `""` for none): ERROR from its first reset in an episode
-until the episode confirms it, or ends (an operator's `/initialpose`, a request that
-cleared, a give-up that cleared). The gate reads only `supervisor_name`'s status, and
+until a check confirms it or an operator sets an `/initialpose`; a request that clears, also
+after a give-up, does not end it (with `confirm_cross_check: false` it does). The gate reads only `supervisor_name`'s status, and
 with the hold on also stops while that status is missing or older than
 `health_timeout_sec`. A cross-check that times out or fails without an answer does
 not release the hold: it is repeated until G2 answers, so the robot stays stopped if G2 died.

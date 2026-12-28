@@ -217,6 +217,9 @@ class SupervisorState:
     # Set when a cross-check objectively detected the localizer is off; while True
     # the episode proceeds even if reinitialization_requested is de-asserted.
     alias_confirmed: bool = False
+    # True from a reset of this episode until a check confirms it or someone else
+    # resets the localizer; unlike last_reset_sec it never dates from an earlier one.
+    reset_unverified: bool = False
     # Verify queries repeated for the reset under check (cross_check_ambiguous_retries).
     cross_check_retries: int = 0
     # Attempts spent before the confirmation, for standdown_rearm_sec: the bound
@@ -318,6 +321,7 @@ _EPISODE_RESET_FIELDS = {
     "recovery_evidence_count": 0,
     "last_recovery_fitness_observed_sec": None,
     "alias_confirmed": False,
+    "reset_unverified": False,
     "cross_check_retries": 0,
     "confirmed_attempts": 0,
     "active_source": "bbs",
@@ -325,6 +329,11 @@ _EPISODE_RESET_FIELDS = {
     "odom_bridge_exhausted": False,
     "input_hold_since_sec": None,
 }
+
+
+# After a give-up a check that did not agree is repeated at most this often: it is a
+# full search, and the robot may be driving where nothing holds it.
+GIVEN_UP_CHECK_SPACING_SEC = 30.0
 
 
 def _standdown_confirmed(state: SupervisorState) -> SupervisorState:
@@ -357,8 +366,14 @@ def _reset_to_idle(state: SupervisorState, **overrides) -> SupervisorState:
 
 
 def _to_exhausted(state: SupervisorState, **overrides) -> SupervisorState:
-    """Terminal EXHAUSTED state; same clearing rules as the IDLE exit."""
-    fields = dict(_EPISODE_RESET_FIELDS, name=STATE_EXHAUSTED)
+    """EXHAUSTED state; same clearing rules as the IDLE exit, but a reset that
+    nothing confirmed stays unverified."""
+    fields = dict(
+        _EPISODE_RESET_FIELDS,
+        name=STATE_EXHAUSTED,
+        reset_unverified=state.reset_unverified,
+        cooldown_since_sec=None,
+    )
     fields.update(overrides)
     return replace(state, **fields)
 
@@ -514,6 +529,8 @@ def decide(
 
     if name == STATE_AWAIT_QUERY:
         if not requested and not state.alias_confirmed:
+            if params.enable_confirm_cross_check and state.reset_unverified:
+                return _cooldown(state, now, "request_cleared_before_query")
             return SupervisorDecision(
                 ACTION_NONE, "request_cleared", _reset_to_idle(state)
             )
@@ -545,6 +562,7 @@ def decide(
                     state,
                     name=STATE_SETTLING,
                     last_reset_sec=now,
+                    reset_unverified=True,
                     query_issued_sec=None,
                     active_source="odom_bridge",
                     candidate_scores=(),
@@ -601,6 +619,7 @@ def decide(
                         state,
                         name=STATE_SETTLING,
                         last_reset_sec=now,
+                        reset_unverified=True,
                         query_issued_sec=None,
                         answer_query_issued_sec=state.query_issued_sec,
                         attempts=state.attempts + 1,
@@ -741,6 +760,7 @@ def decide(
                     replace(
                         state_with_evidence,
                         last_reset_sec=now,
+                        reset_unverified=True,
                         candidate_index=next_index,
                         recovery_evidence_count=0,
                         last_recovery_fitness_observed_sec=None,
@@ -826,7 +846,10 @@ def decide(
             )
             if state.attempts >= params.max_attempts:
                 return SupervisorDecision(
-                    ACTION_GIVE_UP, "recovery_failed_exhausted", _to_exhausted(cleared)
+                    ACTION_GIVE_UP,
+                    "recovery_failed_exhausted",
+                    # The next check waits from here (GIVEN_UP_CHECK_SPACING_SEC).
+                    _to_exhausted(cleared, cooldown_since_sec=now),
                 )
             if answer_names_a_place:
                 # The verify reply is itself the freshest trustworthy fix (and it
@@ -840,6 +863,7 @@ def decide(
                         cleared,
                         name=STATE_SETTLING,
                         last_reset_sec=now,
+                        reset_unverified=True,
                         attempts=state.attempts + 1,
                         active_source="bbs",
                         candidate_scores=tuple(reply_scores),
@@ -928,6 +952,35 @@ def decide(
     if name == STATE_EXHAUSTED:
         # Latched until the underlying problem clears (request drops) -- the node
         # should surface this to an operator rather than retry silently.
+        if obs.external_reset:
+            # The localizer is no longer on this episode's reset.
+            state = replace(state, last_reset_sec=None, reset_unverified=False)
+        if (
+            not requested
+            and params.enable_confirm_cross_check
+            and state.reset_unverified
+        ):
+            # The localizer tracks again, but where the last reset put it. No more
+            # resets, but only a check that agrees ends the episode.
+            if inputs_unhealthy:
+                return _input_hold(state, now)
+            if (
+                state.cooldown_since_sec is not None
+                and now - state.cooldown_since_sec < GIVEN_UP_CHECK_SPACING_SEC
+            ):
+                return SupervisorDecision(ACTION_NONE, "exhausted", state)
+            return SupervisorDecision(
+                ACTION_QUERY,
+                "exhausted_cross_check_query",
+                replace(
+                    state,
+                    name=STATE_VERIFYING,
+                    query_issued_sec=now,
+                    cooldown_since_sec=None,
+                    candidate_scores=(),
+                    candidate_index=0,
+                ),
+            )
         if not requested:
             return SupervisorDecision(
                 ACTION_NONE,
@@ -943,8 +996,9 @@ def reset_verification(state: SupervisorState) -> tuple[bool, str]:
     """(verified, why) for the supervisor's last reset, for the safety gate.
 
     Unverified from the first reset an episode publishes until the episode
-    confirms it (the cross-check, or the fitness with the cross-check off) or ends
-    (an external /initialpose, a request that cleared, a give-up that cleared). A
+    confirms it (the cross-check, or the fitness with the cross-check off) or
+    someone else resets the localizer; with the cross-check off also until the
+    request clears. A
     reset can put the localizer on a pose a few metres off along a road that it
     then tracks with good fitness; only the cross-check tells it apart.
     """
