@@ -2,6 +2,48 @@
 
 ## Unreleased
 
+## 1.16.0 - 2026-12-28
+
+**Upgrading:** the tracking itself keeps its 1.15.0 defaults, and most of the new settings are off
+unless asked for. These things change without being asked for:
+
+- **The localizer publishes a health status on `/diagnostics`** every second
+  (`health_diagnostics_period_sec`; 0 = off). It changes nothing about acceptance, but
+  `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` now fail when one of its
+  tasks is at ERROR, and the reinitialization supervisor waits while the cloud input or the
+  processing is.
+- **The reinitialization supervisor confirms fewer resets.** A cross-check that got no answer, or
+  one that names no place, no longer confirms a reset. The supervisor then checks or searches again,
+  until a check agrees or someone sends an `/initialpose`. It also publishes a
+  `reset verification` status on `/diagnostics`.
+- **A scan stamped up to 1 s before the last one, or at the same time, is dropped**
+  (`scan_stamp_rewind_reset_sec`; 0 = off).
+- **A lost pose that left the map raises `/reinitialization_requested`** after 100 failed local map
+  crops in a row (with `enable_local_map_crop`).
+- **With `use_gtsam_smoother`, scans the measurement gate rejects no longer reach the smoother**, so
+  a lost pose is no longer published as an accepted one.
+- **`nav2_lidar_localization.launch.py` keeps the values of the parameter YAML** where it used to put
+  its own defaults for the frames, `use_sim_time`, the deskew and
+  `imu_preintegration_use_base_frame_transform`. Check those keys in your YAML, or pass the arguments.
+- **`publish_odom_from_localization.py` publishes the velocity in the base frame**, no longer in the
+  odom frame.
+- **`global_search_engine: bbs3d` needs `enable_registration_scoring: true`**; without it, queries
+  return an error instead of unrefined poses.
+- **An invalid `registration_method` fails the configure transition** instead of ending the process,
+  and `generate_occupancy_map_from_pcd` refuses unknown options.
+- **A map on the `map` topic replaces one from a file**; with
+  `enable_local_map_crop` or a GICP backend it was ignored.
+- **A deactivated node is silent**: it no longer registers scans or broadcasts `map -> odom`.
+- **C API: rebuild programs that use it.** `lidarloc_config` and `lidarloc_tracking` have new members.
+- `package.xml` depends on `std_srvs`: run `rosdep install` again when building from source.
+
+The release is about noticing a lost pose, stopping the robot and getting it going again: a health
+watchdog in the localizer, a safety gate for `cmd_vel`, stricter checks of automatic resets, and
+`vehicle_edge.launch.py`, which sets all of it up for a road vehicle. The numbers below come from
+replays of public datasets; `vehicle_edge.launch.py` has not been run on a vehicle yet.
+
+### Stopping and recovering a lost robot
+
 - **`vehicle_edge.launch.py` and `param/vehicle_edge.yaml`**: the settings that save CPU and
   memory and that recover a lost pose, in one launch for a road vehicle (docs/edge_vehicle.md).
   On the Istanbul map the localizer takes 302 instead of 586 MB while driving and 0.33 instead
@@ -13,25 +55,6 @@
   - G2 registers on 4 threads and searches a grid of what stands 2 to 5 m above the ground:
     after a wrong pose, and with that range, 11 of 12 Boreas vehicles moved on instead of 2, and
     the Istanbul ones after 17 s instead of 20 s (median).
-- **Wrong poses along the road stop the vehicle sooner.** `health_localization_max_fitness` and
-  `reinitialization_trigger_max_fitness` (both default 0, off; 0.5 in `param/vehicle_edge.yaml`):
-  accepted scans with a higher registration fitness do not count as localized, and count towards
-  a reinitialization request. 10 m off along a street, vehicles had driven on for up to 72 s; with
-  the limit the gate shut within 1.7 s, at 16 places not used to choose it too
-  (docs/edge_vehicle.md, which also corrects earlier, too short times on a wrong pose).
-- **Fewer vehicles that stay stopped.** G2 `near_search_retry_radius_m` (default 0, off; launch
-  argument `g2_near_search_retry_radius_m`) searches once more, closer to the last trusted pose, when
-  no answer names a place. `vehicle_edge.launch.py` sets it to 40 m and searches the map in 5 instead of
-  10 deg steps: 39 of 40 Boreas vehicles were moving 72 s after a wrong pose, 35 with 10 deg steps.
-  On Istanbul, 39 of 41, they moved on some 5 to 8 s later than with 10 deg steps
-  (docs/edge_vehicle.md, which also corrects why one Boreas vehicle had stayed stopped, and says
-  when large clouds need `cloud_reliable:=true`).
-- **A standing vehicle's reset is confirmed sooner.** `light_cross_check` of the supervisor (default
-  false; launch argument `supervisor_light_cross_check`, on in `vehicle_edge.launch.py`) registers the
-  last answer's candidates with a new scan (G2's new `~/recheck` service) instead of searching the map
-  again, if the vehicle has stood since. At the same places vehicles moved on 8 to 13 s sooner
-  on Boreas and 3 to 7 s on Istanbul. G2 also skips refining an answer that names no place, which
-  does not change the answer (docs/edge_vehicle.md).
 - **A cross-check without an answer no longer confirms a reset.** When G2 failed or timed out
   (`query_timeout_sec`) while it checked a reset, the supervisor took the reset as confirmed, and with
   `hold_until_reset_verified` the safety gate opened on an unchecked pose. The check is now repeated
@@ -46,401 +69,12 @@
   `near_search_radius_m` searches around moved to where a reset had put the localizer before it was
   verified; after a wrong one the search stayed there and the robot stayed stopped. It now waits for
   the supervisor's `reset verification` status (G2's new `reset_verification_topic`, `supervisor_name`).
-- **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
-  `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
-  estimated from the gaps between their stamps. It never stops the robot by itself.
-  `istanbul_dropout_replay.py --cloud-reliable` relays the bag's clouds without losing them.
-- G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
-  points beyond this range.
-- Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which
-  had made the supervisor and the quickstart startup refuse a right one.
-- **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
-  C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
-  ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up
-  to 4 GB of memory per compiler process (docs/mid360_legged_jetson.md, "Building on the Jetson").
-- **G2 answers on a busy computer.** With `bbs_num_threads: 4` and two of four cores taken by
-  other programs, waiting OpenMP threads spun and no search finished within the supervisor's
-  45 s: the robot never recovered. The node now sets `OMP_WAIT_POLICY=passive` unless the
-  environment sets it, and the same searches take 9-10 s (docs/global_localization.md).
-- G2 keeps the map for registration at 12 bytes a point instead of 32 and crops it from tiles, as
-  the localizer does: 582 instead of 936 MB of anonymous memory after loading the Istanbul map
-  (18.7 million points), with the same answers. Only with `ndt_local_map_radius` above 0.
-- New opt-in settings for a robot that stops after losing its place and so asks G2 about the
-  same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
-  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7;
-  at 18 other places of the drive, not used for tuning, 16 moved again instead of 9, and 13 were
-  still moving at the end instead of 8:
-  - G2 `near_search_radius_m` (default 0, off; launch argument `g2_near_search_radius_m`) also
-    searches around the last trusted pose when the map-wide answer names no place. The
-    supervisor uses that answer only then, up to a registration fitness of
-    `near_answer_max_fitness` (3.0). A map-wide answer that registers worse than
-    `near_search_sharpen_fitness` (0.5) is searched again, finer, around its own place.
-  - `reinitialization_trigger_min_inlier_ratio` (default 0, off): scans accepted with a
-    smaller share of their points on the map also count towards a reinitialization request.
-  - Supervisor `seed_refined_pose` (default false; launch argument
-    `supervisor_seed_refined_pose`): a reset starts where G2's registration converged, with
-    its roll and pitch, instead of level at the search cell.
-- Twist smoother (`use_gtsam_smoother`), all opt-in: `gtsam_initial_sigma_xy` and
-  `gtsam_initial_sigma_yaw` let the scans correct the pose it starts from (and count the scans
-  of a standing vehicle as one); `gtsam_z_gain` and `gtsam_roll_pitch_gain` filter z, roll and
-  pitch against the prediction. With the weights of docs/runtime.md, "Keeping the pose after a
-  recovery", the pose was more than 2 m off for 11.3 s instead of 36.6 s and missing for 9.6 s
-  instead of 175.7 s, on 13 stretches of 100 s of the Istanbul drive not used for tuning.
-- New opt-in supervisor parameter `standdown_rearm_sec` (default 0, off; launch argument
-  `supervisor_standdown_rearm_sec`): a reinitialization request raised again while a reset was
-  being checked no longer leaves the supervisor waiting for it to clear and the stopped robot
-  waiting for the gate.
-- New opt-in G2 settings for a better registration, both for a scan that is not levelled:
-  `registration_seed_slope` (default false; launch argument `g2_registration_seed_slope`) starts
-  each candidate also at the slope of the map's ground, and `registration_restarts` (default
-  false; launch argument `g2_registration_restarts`) refines the best answer from 27 starts for
-  `supervisor_seed_refined_pose`. With them 17 of the 18 places above moved again and kept
-  moving, instead of 16 and 15, about 3 s later (docs/runtime.md, "A better registration in
-  G2"). `g2_ndt_score` takes poses with roll and pitch and has a new method `ground_tilt`.
-- `istanbul_dropout_replay.py --obey-gate` replays a vehicle that brakes, stands and drives
-  again as the safety gate says.
-- The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same
-  candidates: median 1.9 s instead of 6.2 s for 16 scans on the Istanbul grid with
-  `bbs_num_threads: 4`. After 18 Istanbul kidnaps the robot moved again after 19.7 s (median,
-  at most 30.0 s) instead of 44.6 s (at most 54.4 s), with the opt-in settings of
-  docs/runtime.md, "Recovering sooner". `bbs_cpp` has a new class `BbsMapSearcher` that keeps
-  the map's pyramid between searches.
-- New opt-in supervisor parameter `cross_check_ambiguous_retries` (default 0, off; launch
-  argument `supervisor_cross_check_ambiguous_retries`): a cross-check after a reset whose
-  answer names no place is repeated instead of dropping the reset and searching again. With
-  3 repeats and `hold_until_reset_verified`, the robot moved again at most 52.9 s after 18
-  Istanbul kidnaps instead of 71.4 s; the median (42.6 against 42.5 s) did not change
-  (docs/runtime.md, "Recovering sooner").
-- Fixed: a lost pose that left the map could never be recovered. After 100 failed local map
-  crops in a row (10 s at 10 Hz) the crop failure guard drops every scan until a new initial
-  pose, but by default the reinitialization request comes later than that, so nothing asked
-  for one. The guard now raises `/reinitialization_requested` itself (reason
-  `crop_failure_guard_reinit_requested`).
-- docs/runtime.md, "Recovering sooner": with `reinitialization_trigger_gap_scale_sec: 5.0`
-  and `reinitialization_trigger_reject_streak_scale: 30.0`, tracking was back 20.2 s
-  (median) after 18 Istanbul kidnaps instead of 42.0 s. The defaults do not change.
-- Local map cropping (`enable_local_map_crop`) keeps the full map in 20 m tiles at 12 bytes
-  a point instead of 32, and a crop reads the tiles it touches instead of every point of
-  the map. The points of a crop and their order within a voxel do not change: alignments
-  at 24 places of the Istanbul map (18.7 million points) were bit-identical. There the
-  node's CPU fell from 69-82 to 34-39 ms per scan and its steady anonymous memory from
-  about 925 to 570 MB, 289 MB with the parameter below off (docs/troubleshooting.md).
-- New parameter `publish_initial_map` (default true): false leaves `/initial_map` out, which
-  the publisher holds for late subscribers.
-- New opt-in watchdog parameter `health_localization_min_inlier_ratio` (default 0, off): an
-  accepted scan with a smaller share of its points on the map does not count as localized
-  for `health_localization_warn_sec` and `health_localization_error_sec`. A wrong pose can
-  keep passing `score_threshold`, which held the ERROR back. Tracking does not change.
-  With it at 0.5 and `health_localization_error_sec: 1.5`, the safety gate stopped 1.6 s
-  (median, at most 1.7 s) after 18 kidnaps on the Istanbul drive instead of 5.1 s (at most
-  13.2 s), at the price of more stops (docs/runtime.md, "Stopping sooner").
-- Stale-reset replay (`enable_stale_reset_replay`): scans the crop failure guard refuses
-  (a lost pose that left the map) are now prepared and kept for the replay. Before, the
-  replay met a gap of seconds before the reset and lost track there. In 18 Istanbul
-  kidnaps (10-100 m, up to 90 deg, one run each, interleaved with main, 4 vCPUs)
-  tracking came back within the 120 s window in 18 of 18 cases instead of 14; the four
-  gained are the ones where main's guard was active. The fix side also ran the two
-  options below; where both recovered, the times are the same (median 42.1 s against
-  41.5 s).
-- New opt-in safety gate argument `hold_until_reset_verified` (default false): after an
-  automatic reset the robot stays stopped until the supervisor's cross-check confirmed
-  the pose. The supervisor publishes `reinitialization_supervisor_node: reset
-  verification` on `/diagnostics` (`reset_verification_topic`). It covers a reset that
-  tracks a few metres off along a road with good fitness, which passed commands for
-  31.4 s in one earlier replay. Its cost in the 18 kidnaps: driving resumed a median of
-  18.1 s after tracking was back instead of 2.1 s, once 63.9 s, and in four late cases
-  not before the replay ended.
-- The safety gate no longer ends at startup on Foxy, whose rclpy has no
-  `Node.get_fully_qualified_name`.
-- New opt-in supervisor parameter `max_walk_answer_age_sec` (default 0, off; launch
-  `supervisor_max_walk_answer_age_sec`): after a settle timeout, an answer older than
-  this is queried again instead of publishing its next candidate, which would be too old
-  for the replay.
-- `tools/benchmark/istanbul_dropout_replay.py`: `--supervisor-set KEY=VALUE`,
-  `--gate-set KEY:=VALUE`, and `gate_resumed_after_kidnap_sec` in the report.
-- `check_map_for_localization.py`: along/across and the forward, backward, left and
-  right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
-  mounted turned by 90 degrees the names were swapped, even with the right
-  `--sensor-pose` (#432).
-- A clock that goes back (a looped bag, a clock corrected while the node runs) no longer
-  blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
-  `use_odom` dropped every odometry message, and the twist history kept the samples of
-  the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
-- `publish_cmd_vel_odom.py`: a clock that goes back no longer keeps the last `cmd_vel`
-  alive. Its age was negative until the clock caught up, so `cmd_vel_timeout_sec` never
-  ended it and the simulated odometry kept driving.
-- `republish_initialpose_on_reinit.py`: a clock that goes back no longer keeps it from
-  answering a reinitialization request. The last publish was "in the future", so
-  `republish_cooldown_sec` ended only after the clock had caught up and passed it.
-- A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
-  now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
-  next scan cropped the file's map again and the topic's map was never used.
-- **Behaviour change:** an invalid `registration_method` or `ndt_neighbor_search_method`
-  (or a small_gicp method without small_gicp) makes the configure transition fail, as
-  other rejected settings do, instead of ending the process. The error is logged, the
-  node stays unconfigured, and configure works again after the parameter is corrected.
-  In a component container the other nodes keep running.
-- `publish_odom_from_localization.py` (`publish_localizer_pose_odom` in
-  `nav2_navigation.launch.py`) publishes `twist.linear` in the base frame, as
-  nav_msgs/Odometry defines it. It was in the odom frame: a robot driving straight ahead
-  after a 90 degree left turn read as `linear.x` 0 and `linear.y` 1.
-- `generate_occupancy_map_from_pcd` refuses an option it does not know (exit code 2 and
-  the usage) instead of ignoring it: `--inflate-radius 0.2` for `--inflate-radius-m 0.2`
-  wrote a map with the default radius.
-- **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
-  (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
-  node logs an error at startup and every query answers no candidates and a
-  `search_error` naming both, instead of returning unrefined lattice poses (#401). The
-  node's default for `enable_registration_scoring` is false, so running the node
-  directly with bbs3d needs `-p enable_registration_scoring:=true`; the quickstart and
-  the launch files already turn it on, and quickstart refuses `--global-search-engine
-  bbs3d --no-global-registration-scoring` (docs/global_localization.md).
-- **Behaviour change:** `nav2_lidar_localization.launch.py` no longer overwrites the
-  parameter YAML with the defaults of its frame, `use_sim_time`, deskew and
-  `imu_preintegration_use_base_frame_transform` arguments, as the two other localization
-  launch files since #144. It takes `map_path`, which the troubleshooting guide already
-  passed and the node never got. Its `enable_map_odom_tf` (true) and
-  `use_imu_preintegration` (false) still override the YAML unless given (docs/runtime.md).
-- `param/localization.yaml` starts from a valid quaternion (`initial_pose_qw: 1.0`); all
-  zeros gave an invalid first `/pcl_pose` and TF. The command in docs/site_setup.md uses
-  the converter's real options.
-- `lidar_localization_core` is installed and exported by the ROS 2 package as well:
-  `find_package(lidar_localization_ros2)` and link
-  `lidar_localization_ros2::lidar_localization_core` (headers under
-  `include/lidar_localization`). The C API's `lidarloc_config` gains
-  `local_map_async_rebuild` (default 0, as the node's parameter): with the local map
-  crop, the next crop is built in the background instead of inside the alignment that
-  needs it. On the Istanbul map (18.7 M points) a synchronous rebuild cost two scans
-  every 10 m of driving.
-- experiments/easynav_localizer: an EasyNav localizer plugin on the core
-  (`easynav_lidar_localization/LidarLocalizer`), with replay tools for the Istanbul
-  windows. Its tracking matches the node's on the same inputs (window A/B/C horizontal
-  RMSE 0.46/0.84/0.47 m against 0.46/0.80/0.48 m, median of three runs). A Jazzy CI job builds it against the
-  exported core and runs its tests.
-
-- G2 C++ BBS search (`bbs_cpp`): a FIFO queue per hit count replaces the binary heap
-  (same pop order), and the new `bbs_num_threads` (launch `g2_bbs_num_threads`, default
-  1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The
-  candidates are identical at any thread count: the golden fixtures pass at 1 and 4
-  threads, and so do four Istanbul scans. A query on the Istanbul grid (4 vCPUs) went
-  from 18-50 s to 5.4-13.2 s with 4 threads; in the Istanbul kidnap replay tracking was
-  back 33.1 s after the kidnap instead of 48.7 s.
-  `tools/benchmark/istanbul_dropout_replay.py --g2-set KEY=VALUE` sets G2 parameters.
-- GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
-  rejects no longer reaches the smoother, and one the smoother refuses is a rejected
-  scan (not published, prediction advanced, counted toward the reinitialization
-  request) instead of an accepted scan with a warning. After a kidnap on the
-  Istanbul bag the gate now stops after 5.2 s and reinitialization is requested after
-  20.1 s, instead of 81 s and 80 s; tracking without a kidnap is unchanged (0.368 m
-  against 0.366 m RMSE). The Istanbul presets now say to set
-  `reject_above_score_threshold: true` with the safety gate.
-- docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
-  now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
-  the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).
-- New opt-in `pose consistency` task in the runtime health watchdog (#411):
-  `health_pose_consistency_window_sec` (default 0, off) sums the accepted scans'
-  corrections (registered pose minus its seed, in the map frame) over that window and
-  reports WARN when they add up to more than `health_pose_consistency_warn_m` (1.0) or
-  `health_pose_consistency_warn_yaw_deg` (10.0): a slide or a wrong lock that keeps a
-  good fitness. Reporting only (never ERROR, not in the safety gate's default
-  `stop_tasks`); the thresholds are site-specific.
-- New opt-in `seed_confirmation_min_inlier_ratio` (default 0, off) with
-  `seed_confirmation_accepts` (default 5): after an initial pose or a local
-  reacquisition, scans are accepted only with an `inlier_ratio` of at least that value
-  until that many have been accepted; others are rejected as
-  `seed_confirmation_rejected`. It keeps a wrong seed from locking onto a look-alike
-  place with a passing fitness. See docs/troubleshooting.md, "A Wrong Initial Pose Is
-  Tracked As If It Were Right".
-- experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
-  whether NDT can correct a seed along the direction remapping drops, and score
-  detectors against that (#412; `--on-map` leaves out clouds off the map); `replay.c`
-  takes `NDT_RES`. troubleshooting.md now
-  states the NDT resolution of the 40 % / 81 % trigger rates (81 % is at 1.0 m; 36 % at
-  0.5 m).
-- docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
-  that pin the dropped direction (on Koide 40 % of `indoor_hard_01`'s scans on the map
-  and 81 % of `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it
-  raised `outdoor_hard_01a`'s RMSE from 0.1-0.2 m to 5-10 m before the drive leaves the
-  map: turn it on only with an odometry whose scale you trust.
-- New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
-  `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
-  `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
-  `odom_discontinuity_min_jump_m`, with the same action. It fires when `odom -> base_link`
-  comes back near the identity after a gap and far from its last sample, which catches a
-  restart whose new origin is close to the old one. It judges only the newest
-  `odom -> base_link` sample. Unit-tested (`checkOdomContinuity`); in node replays of
-  private recordings it detected 11 of 12 such restarts (the miss with a 10 deg yaw
-  tolerance, now 45) and never fired on 380 s indoor and 80 min outdoor without restarts.
-  See docs/troubleshooting.md, "The pose stays wrong after the odometry front end
-  restarted".
-- `/alignment_status` adds `correction_along_m`, `correction_across_m` and
-  `correction_yaw_signed_deg` (#411): the registration's correction from the seed, signed
-  and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
-  keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
-  corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
-- `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
-  probability of the registration (its score divided by the number of source points),
-  NaN for the other backends.
-- `/alignment_status` adds `initial_pose_generation`: the number of pose resets since the
-  node started, by an accepted `/initialpose` or a local reacquisition. A refused
-  `/initialpose` does not count. `initialpose_received` stays true after the first one,
-  so a monitor that keeps a history of the status could not see a later reset.
-- The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
-  of its scan when `use_twist_prediction` is on, instead of the motion tracked since
-  the reset (zero at first), and the localizer keeps about 80 s of twist (8192
-  samples, 1024 before). On the Istanbul bag at 18 m/s, a supervisor reset 27 s old
-  was tracked 414 m through 124 scans and the kidnap recovered (0.61 m RMSE after
-  it, with `twist_prediction_use_angular_velocity: true`); before, the replay lost
-  track in 6 scans.
-- Watchdog: a pose set while `localization` is ERROR for no accepted scan no longer
-  ends the ERROR; it holds (`reset_while_lost: true`) until a scan matches. Each
-  reset used to read OK, then WARN, for 5 s, and the safety gate let commands through
-  while the pose was still a guess (9.2 s after three failed resets on the Istanbul
-  bag).
-- `istanbul_dropout_replay.py --kidnap AT:DX:DY:DYAW --recovery GRID_YAML`: a wrong
-  `/initialpose` with G2 and the reinitialization supervisor running. On the Istanbul
-  bag at 18 m/s the gate stopped 5.1 s after the kidnap, but the supervisor's reset,
-  correct at its scan, was 338 m stale after the 19.6 s search, and with the
-  experimental GTSAM smoother backend the kidnap was never detected
-  (docs/runtime.md, "A kidnap on a public dataset").
-- Field operations runbook (docs/field_operations.md): for each fault (LiDAR stopped
-  or dropping out, tracking lost, localizer hung or dead, gate dead, clock jump, other
-  inputs stopped, slow startup), what the watchdog, the safety gate and the
-  reinitialization supervisor do and what the operator does.
-- `tools/benchmark/istanbul_dropout_replay.py`: replays a window of the public Autoware
-  Istanbul bag with LiDAR dropouts through the localizer and the safety gate. On window
-  C (about 18 m/s), dropouts of 1.2-5.0 s were reported 1.07 s after the last scan, the
-  gate stopped 1.1 s after it and passed again 2.0-2.3 s after the scans returned, and
-  the error after each dropout matched the run without it (docs/runtime.md).
-- The runtime watchdog publishes at once when a task reaches or leaves ERROR, checked
-  every `health_error_check_period_sec` (new, default 0.1 s; 0 = off) between its
-  1 s reports and without cutting their rate window (`odom tf`, which judges the
-  window, keeps to the period). A LiDAR stop is now reported 1.0 s after the last
-  scan instead of 1.0-2.0 s, and dropouts of 1.1-1.9 s are no longer missed (35 of 35
-  reported, 7 of 20 before, on the synthetic E2E map). The safety gate stops 1.0 s
-  after the LiDAR instead of up to 2 s. The first report still comes one period after
-  activation, so an all-"waiting" report never reads as healthy.
-- `check_map_update.py --live`: adds the bag to the lidar_slam store (`python -m lidarslam
-  live --assess-update`, `--live-args`) and checks the session in one command. Without
-  `--out`, the check is kept in `STORE/localization_checks/ID` (the live run in its `run/`),
-  the earlier checks there are its `--history`, and the exported maps and scans are deleted
-  after it (`--keep-maps`). `--run` is no longer required with `--live`; `--live-bag` names
-  the bag for live when the check reads `--scans-dir`.
-- Changed default: the runtime watchdog's `localization` task no longer turns ERROR on
-  a single alignment status at ERROR. One scan that is empty or too sparse after
-  filtering (`filtered_scan_empty`), or whose registration failed, is now a WARN;
-  `localization` is ERROR once alignment statuses have been ERROR in a row for the new
-  `health_alignment_error_sec` (default 1.0 s; 0 restores the earlier immediate
-  ERROR). Before, the latest alignment level passed straight through, so one empty scan
-  made `localization` ERROR whenever the 1 Hz report sampled it, and with its default
-  `stop_tasks` the safety gate stopped the robot for about 3 s once per Koide
-  outdoor_hard_02b replay. Scans that keep being rejected still reach ERROR through
-  `health_localization_error_sec` (5 s), so the gate still holds through long
-  off-map stretches (about 70 s on outdoor_hard_02b); docs/runtime.md, "Stopping the
-  robot when localization fails", says how to tune that. The report carries the
-  current run as `alignment_error_run_sec`.
-- The "Input cloud does not contain intensity" warning is logged once (and again
-  only after the field came and went) instead of every 5 s: on a LiDAR without an
-  intensity field it was more than half of the localizer's log in a 1 h 50 min
-  soak (1001 of 1853 lines).
-- New `launch/localization_safety_stack.launch.py`: the localizer and the safety gate
-  in one launch, with every argument of both; `auto_reinit:=true` starts
-  `global_localization_recovery.launch.py` (localizer, G2, reinitialization
-  supervisor) instead of the plain localizer, `start_gate:=false` leaves the gate
-  out. See docs/runtime.md, "Stopping the robot when localization fails".
-- docs/troubleshooting.md: a user's 80-minute replay of a planar-odometry robot with
-  `level_map_to_odom_tf_only` (#385): on scans registered more than 3 deg tilted, the
-  seed tilt error p50 fell from 3.93 to 0.01 deg and the alignment p50 from 43.6 to
-  11.8 ms.
-- New opt-in `bbs3d_min_scan_points` (default 0, off) for the bbs3d G2 engine: when fewer
-  scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
-  returns no candidates and `search_error: too few scan points ...` instead of the
-  search's answers (docs/global_localization.md).
-- New opt-in `verification_min_inlier_ratio` (`--verification-min-inlier-ratio`,
-  default 0, off) for the startup verification: a sample also needs `inlier_ratio` in
-  `/alignment_status` at least this high, besides the fitness threshold. The same check
-  decides when the pose is saved (docs/quickstart.md).
-- New opt-in `map_odom_tf_lead_s` (default 0, at most 1 s): with `map_odom_tf_timer_only`,
-  the pose timer stamps `map -> odom` this far ahead of `now()`, so a TF lookup at the
-  newest odom stamp is answered at once instead of waiting for the next tick
-  (docs/frame_contract.md). Without timer-only mode it has no effect.
-- `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
-  store, a place counts toward `review` only where the session is off the map before it
-  by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts
-  every place off. Places that got worse, none to FAIL, ask for `review` only at 5% of
-  the places or more than got better. On lidar_slam's 20-session NCLT lifelong store,
-  the sessions as off as those already there (ground truth) are now `adopt` instead of
-  `review` (docs/map_check.md#check-a-map-store-update).
-- New `check_map_update.py` checks an update of a lidar_slam map store for localization
-  (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
-  the map check on the map before the session and with it, along the session's route
-  with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
-  does). A session off the map before it at half the places where that map holds its
-  scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
-  that `store assess` then passed, and flagged the one 1.1 m off for review (lidar_slam's
-  `store assess` now calls both `inspect`). A place that only warned before and fails
-  with the session rejects it only when more places come to fail than stop failing
-  (otherwise `review`); on lidar_slam's 20-session NCLT lifelong store this rejects only
-  the session lidar_slam also calls `inspect`.
-- `check_map_for_localization.py`: the guesses off the pose come back to the alignment
-  with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
-  from the pose stopped short of it, instead of failing them all.
-- New `check_map_for_localization.py` checks whether a point cloud map, such as one a
-  SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
-  metres it aligns a scan to the map with the node's registration, from the
-  trajectory's pose and from six guesses 0.5 m / 5 degrees off it, and reports where the
-  alignment leaves the pose, where the scan is off the map, where the node's
-  `score_threshold` would reject it, where the guesses do not come back and where the
-  surfaces do not pin the pose (corridors, open ground). It writes a PASS / WARN / FAIL
-  verdict, the stretches that need attention, and a coloured PLY of the checked places,
-  and names a frame mismatch between map and trajectory as such. It runs on a new
-  executable, `lidarloc_align_batch` (built in the ROS 2 and the core-only builds), and
-  a new C API call, `lidarloc_last_horizontal_constraint`. Thresholds are set on
-  synthetic maps only so far.
-- `reinitialization_supervisor_node.py` holds through a localizer input fault: while
-  the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
-  silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle
-  clock (reason `inputs_unhealthy_hold`). Before, a LiDAR dropout ran out
-  `settle_timeout_sec`, spent `max_attempts` and gave up while the LiDAR was simply
-  off, and queried a stale scan meanwhile. New parameters `health_topic`
-  (`/diagnostics`, `""` turns it off), `health_localizer_name`, `health_hold_tasks`,
-  `health_timeout_sec`; without watchdog statuses the supervisor behaves as before.
-  See docs/global_localization.md, "Holding through an input fault".
-- Docs: `docs/benchmark.md` records a negative result for the crowd drift after accepted
-  swing corrections (tilt steps of 2-8 degrees pass the guards): a per-correction
-  rotation limit and the release agreement of #379 did not beat
-  `seed_correction_guard_odometry_gap_sec` 2.5 alone over 15 seeds. Nothing merged,
-  defaults unchanged.
-- New `localization_safety_gate.py` (`launch/localization_safety_gate.launch.py`):
-  sits between the velocity source and the base, forwards `cmd_vel_in` to
-  `cmd_vel_out` while the localizer's runtime watchdog is healthy, and sends zero
-  velocity before the first watchdog status, after `health_timeout_sec` (3 s) without
-  one, and while `localization`, `cloud input`, `processing` or `time` is ERROR.
-  Resumes after `resume_hold_sec` (2 s) healthy, or after `~/reset` with `latch`;
-  optional `warn_speed_scale`; `~/allowed` and a `safety gate` status on
-  `/diagnostics`. Checked against the running localizer: commands stop 1.0 s after
-  the LiDAR stops and 3.0 s after the localizer is killed. See docs/runtime.md,
-  "Stopping the robot when localization fails". `package.xml` now declares
-  `std_srvs`, which the gate and `global_localization_node.py` use.
-- `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read the
-  runtime watchdog on `/diagnostics` (`--health-topic`, `--require-health`): an
-  ERROR or STALE task fails the check, a WARN task or one that went bad during the
-  check warns, each with a hint per task; the OK tasks make one line. A stopped LiDAR
-  now fails the check even though `/alignment_status` still holds its last `ok`.
-- New `map_change_detector.py` (`launch/map_change_detector.launch.py`): a monitoring
-  node that finds where the place no longer matches the map, using only the scans the
-  localizer accepted (`/alignment_status` by stamp) at their `map -> sensor` pose.
-  Structure added (off-map voxels that persist across scans and seconds) and removed
-  (map voxels the rays pass through and no longer hit) is grouped into regions and
-  published as markers, voxel clouds, a `map consistency` task on `/diagnostics` and a
-  JSON report, for deciding which part of the map to rebuild. A passer-by is not
-  reported. It never changes the localizer. A ray counts as passing through the map
-  only where it crosses a 0.1 m cell holding map points (`ray_cell_m`), a removed
-  voxel may be hit in at most 2% of the scans (`removed_min_ratio`), and the ground
-  for it is the lowest within 2 columns, so a platform that hid its floor is found.
-  Checked offline on JEPLO (Go2, two days of one room with props moved): the moved
-  platforms are found removed and added in both directions; the own-map controls
-  report at most 1 m3. See docs/perception.md, "Where the map no longer matches".
+- **Wrong poses along the road stop the vehicle sooner.** `health_localization_max_fitness` and
+  `reinitialization_trigger_max_fitness` (both default 0, off; 0.5 in `param/vehicle_edge.yaml`):
+  accepted scans with a higher registration fitness do not count as localized, and count towards
+  a reinitialization request. 10 m off along a street, vehicles had driven on for up to 72 s; with
+  the limit the gate shut within 1.7 s, at 16 places not used to choose it too
+  (docs/edge_vehicle.md, which also corrects earlier, too short times on a wrong pose).
 - New runtime health watchdog: the localizer publishes standard
   `diagnostic_msgs/DiagnosticArray` on `/diagnostics` every
   `health_diagnostics_period_sec` (1 s; 0 = off) from a wall timer in its own callback
@@ -457,6 +91,133 @@
   status line prints the input, odometry TF, processing and time changes. Reporting
   only; nothing it reports changes acceptance. See docs/runtime.md, "Runtime health
   watchdog".
+  - `localization` turns ERROR once alignment statuses have been ERROR in a row for
+    `health_alignment_error_sec` (1.0 s; 0 = at once); a single scan that is empty or too sparse
+    after filtering, or whose registration failed, is a WARN. It also turns ERROR after
+    `health_localization_error_sec` (5 s) without an accepted scan, such as through long off-map
+    stretches (about 70 s on Koide `outdoor_hard_02b`); docs/runtime.md, "Stopping the robot when
+    localization fails", says how to tune that.
+  - A pose set while `localization` is ERROR for no accepted scan does not end the ERROR; it
+    holds (`reset_while_lost: true`) until a scan matches.
+  - It publishes at once when a task reaches or leaves ERROR, checked every
+    `health_error_check_period_sec` (0.1 s; 0 = off): a LiDAR stop is reported 1.0 s after the
+    last scan, and dropouts of 1.1-1.9 s are not missed (35 of 35 on the synthetic E2E map).
+- **Lost clouds are reported.** The `cloud input` health task is a WARN when more than
+  `health_max_missing_scan_ratio` (default 0.2, 0 = off) of the scans of the last 10 s are missing,
+  estimated from the gaps between their stamps. It never stops the robot by itself.
+  `istanbul_dropout_replay.py --cloud-reliable` relays the bag's clouds without losing them.
+- New `localization_safety_gate.py` (`launch/localization_safety_gate.launch.py`):
+  sits between the velocity source and the base, forwards `cmd_vel_in` to
+  `cmd_vel_out` while the localizer's runtime watchdog is healthy, and sends zero
+  velocity before the first watchdog status, after `health_timeout_sec` (3 s) without
+  one, and while `localization`, `cloud input`, `processing` or `time` is ERROR.
+  Resumes after `resume_hold_sec` (2 s) healthy, or after `~/reset` with `latch`;
+  optional `warn_speed_scale`; `~/allowed` and a `safety gate` status on
+  `/diagnostics`. Checked against the running localizer: commands stop 1.0 s after
+  the LiDAR stops and 3.0 s after the localizer is killed. See docs/runtime.md,
+  "Stopping the robot when localization fails". `package.xml` now declares
+  `std_srvs`, which the gate and `global_localization_node.py` use.
+- New `launch/localization_safety_stack.launch.py`: the localizer and the safety gate
+  in one launch, with every argument of both; `auto_reinit:=true` starts
+  `global_localization_recovery.launch.py` (localizer, G2, reinitialization
+  supervisor) instead of the plain localizer, `start_gate:=false` leaves the gate
+  out. See docs/runtime.md, "Stopping the robot when localization fails".
+- New opt-in safety gate argument `hold_until_reset_verified` (default false): after an
+  automatic reset the robot stays stopped until the supervisor's cross-check confirmed
+  the pose. The supervisor publishes `reinitialization_supervisor_node: reset
+  verification` on `/diagnostics` (`reset_verification_topic`). It covers a reset that
+  tracks a few metres off along a road with good fitness, which passed commands for
+  31.4 s in one earlier replay. Its cost in the 18 kidnaps: driving resumed a median of
+  18.1 s after tracking was back instead of 2.1 s, once 63.9 s, and in four late cases
+  not before the replay ended.
+- Field operations runbook (docs/field_operations.md): for each fault (LiDAR stopped
+  or dropping out, tracking lost, localizer hung or dead, gate dead, clock jump, other
+  inputs stopped, slow startup), what the watchdog, the safety gate and the
+  reinitialization supervisor do and what the operator does.
+- `reinitialization_supervisor_node.py` holds through a localizer input fault: while
+  the runtime watchdog reports `cloud input` or `processing` at ERROR, or has been
+  silent for `health_timeout_sec` (3 s), it issues no G2 query and freezes the settle
+  clock (reason `inputs_unhealthy_hold`). Before, a LiDAR dropout ran out
+  `settle_timeout_sec`, spent `max_attempts` and gave up while the LiDAR was simply
+  off, and queried a stale scan meanwhile. New parameters `health_topic`
+  (`/diagnostics`, `""` turns it off), `health_localizer_name`, `health_hold_tasks`,
+  `health_timeout_sec`; without watchdog statuses the supervisor behaves as before.
+  See docs/global_localization.md, "Holding through an input fault".
+- **Fewer vehicles that stay stopped.** G2 `near_search_retry_radius_m` (default 0, off; launch
+  argument `g2_near_search_retry_radius_m`) searches once more, closer to the last trusted pose, when
+  no answer names a place. `vehicle_edge.launch.py` sets it to 40 m and searches the map in 5 instead of
+  10 deg steps: 39 of 40 Boreas vehicles were moving 72 s after a wrong pose, 35 with 10 deg steps.
+  On Istanbul, 39 of 41, they moved on some 5 to 8 s later than with 10 deg steps
+  (docs/edge_vehicle.md, which also corrects why one Boreas vehicle had stayed stopped, and says
+  when large clouds need `cloud_reliable:=true`).
+- **A standing vehicle's reset is confirmed sooner.** `light_cross_check` of the supervisor (default
+  false; launch argument `supervisor_light_cross_check`, on in `vehicle_edge.launch.py`) registers the
+  last answer's candidates with a new scan (G2's new `~/recheck` service) instead of searching the map
+  again, if the vehicle has stood since. At the same places vehicles moved on 8 to 13 s sooner
+  on Boreas and 3 to 7 s on Istanbul. G2 also skips refining an answer that names no place, which
+  does not change the answer (docs/edge_vehicle.md).
+- New opt-in settings for a robot that stops after losing its place and so asks G2 about the
+  same scene every time (docs/runtime.md, "When the robot really stops"). With all three, 18 of
+  18 Istanbul kidnaps of a vehicle that stops with the gate recovered instead of 7;
+  at 18 other places of the drive, not used for tuning, 16 moved again instead of 9, and 13 were
+  still moving at the end instead of 8:
+  - G2 `near_search_radius_m` (default 0, off; launch argument `g2_near_search_radius_m`) also
+    searches around the last trusted pose when the map-wide answer names no place. The
+    supervisor uses that answer only then, up to a registration fitness of
+    `near_answer_max_fitness` (3.0). A map-wide answer that registers worse than
+    `near_search_sharpen_fitness` (0.5) is searched again, finer, around its own place.
+  - `reinitialization_trigger_min_inlier_ratio` (default 0, off): scans accepted with a
+    smaller share of their points on the map also count towards a reinitialization request.
+  - Supervisor `seed_refined_pose` (default false; launch argument
+    `supervisor_seed_refined_pose`): a reset starts where G2's registration converged, with
+    its roll and pitch, instead of level at the search cell.
+- New opt-in supervisor parameter `standdown_rearm_sec` (default 0, off; launch argument
+  `supervisor_standdown_rearm_sec`): a reinitialization request raised again while a reset was
+  being checked no longer leaves the supervisor waiting for it to clear and the stopped robot
+  waiting for the gate.
+- New opt-in supervisor parameter `cross_check_ambiguous_retries` (default 0, off; launch
+  argument `supervisor_cross_check_ambiguous_retries`): a cross-check after a reset whose
+  answer names no place is repeated instead of dropping the reset and searching again. With
+  3 repeats and `hold_until_reset_verified`, the robot moved again at most 52.9 s after 18
+  Istanbul kidnaps instead of 71.4 s; the median (42.6 against 42.5 s) did not change
+  (docs/runtime.md, "Recovering sooner").
+- New opt-in supervisor parameter `max_walk_answer_age_sec` (default 0, off; launch
+  `supervisor_max_walk_answer_age_sec`): after a settle timeout, an answer older than
+  this is queried again instead of publishing its next candidate, which would be too old
+  for the replay.
+- New opt-in watchdog parameter `health_localization_min_inlier_ratio` (default 0, off): an
+  accepted scan with a smaller share of its points on the map does not count as localized
+  for `health_localization_warn_sec` and `health_localization_error_sec`. A wrong pose can
+  keep passing `score_threshold`, which held the ERROR back. Tracking does not change.
+  With it at 0.5 and `health_localization_error_sec: 1.5`, the safety gate stopped 1.6 s
+  (median, at most 1.7 s) after 18 kidnaps on the Istanbul drive instead of 5.1 s (at most
+  13.2 s), at the price of more stops (docs/runtime.md, "Stopping sooner").
+- New opt-in `pose consistency` task in the runtime health watchdog (#411):
+  `health_pose_consistency_window_sec` (default 0, off) sums the accepted scans'
+  corrections (registered pose minus its seed, in the map frame) over that window and
+  reports WARN when they add up to more than `health_pose_consistency_warn_m` (1.0) or
+  `health_pose_consistency_warn_yaw_deg` (10.0): a slide or a wrong lock that keeps a
+  good fitness. Reporting only (never ERROR, not in the safety gate's default
+  `stop_tasks`); the thresholds are site-specific.
+- Fixed: a lost pose that left the map could never be recovered. After 100 failed local map
+  crops in a row (10 s at 10 Hz) the crop failure guard drops every scan until a new initial
+  pose, but by default the reinitialization request comes later than that, so nothing asked
+  for one. The guard now raises `/reinitialization_requested` itself (reason
+  `crop_failure_guard_reinit_requested`).
+- Fix: `reinitialization_supervisor_node.py` no longer gives up after the localizer
+  has already recovered. When the request cleared during the last attempt's G2
+  query or the cooldown after it, the cooldown checked the attempt ceiling before
+  the request and logged `reinitialization gave up (attempts_exhausted) ...
+  operator intervention needed` on a localizer that was tracking again (9 of 12
+  crowd replays of outdoor_hard_02b). The cooldown now checks the request first and
+  returns to idle (`request_cleared`), and a G2 reply that arrives after the
+  request cleared is neither published over the tracking localizer nor charged to
+  `max_attempts` (`request_cleared`, or `request_cleared_during_query` and the
+  usual self-clear cross-check when a reset of the episode is still unconfirmed).
+  A request that stays raised gives up as before.
+
+### Localizer
+
 - **Behaviour change:** a scan stamped at or before the last processed scan, by less
   than `scan_stamp_rewind_reset_sec` (new, 1.0 s; 0 = off), is dropped as a duplicate
   or reordered message instead of moving the estimate back in time. A larger step back
@@ -469,6 +230,55 @@
   0.225 / 0.747 / 0.460 m against 0.225 / 0.750 / 0.456 m, the same pose rate and
   alignment times, and no health warning or dropped scan while tracking (only before
   the bag started and after it ended).
+- Local map cropping (`enable_local_map_crop`) keeps the full map in 20 m tiles at 12 bytes
+  a point instead of 32, and a crop reads the tiles it touches instead of every point of
+  the map. The points of a crop and their order within a voxel do not change: alignments
+  at 24 places of the Istanbul map (18.7 million points) were bit-identical. There the
+  node's CPU fell from 69-82 to 34-39 ms per scan and its steady anonymous memory from
+  about 925 to 570 MB, 289 MB with the parameter below off (docs/troubleshooting.md).
+- New parameter `publish_initial_map` (default true): false leaves `/initial_map` out, which
+  the publisher holds for late subscribers.
+- Twist smoother (`use_gtsam_smoother`), all opt-in: `gtsam_initial_sigma_xy` and
+  `gtsam_initial_sigma_yaw` let the scans correct the pose it starts from (and count the scans
+  of a standing vehicle as one); `gtsam_z_gain` and `gtsam_roll_pitch_gain` filter z, roll and
+  pitch against the prediction. With the weights of docs/runtime.md, "Keeping the pose after a
+  recovery", the pose was more than 2 m off for 11.3 s instead of 36.6 s and missing for 9.6 s
+  instead of 175.7 s, on 13 stretches of 100 s of the Istanbul drive not used for tuning.
+- GTSAM smoother backend (`use_gtsam_smoother`): an alignment the measurement gate
+  rejects no longer reaches the smoother, and one the smoother refuses is a rejected
+  scan (not published, prediction advanced, counted toward the reinitialization
+  request) instead of an accepted scan with a warning. After a kidnap on the
+  Istanbul bag the gate now stops after 5.2 s and reinitialization is requested after
+  20.1 s, instead of 81 s and 80 s; tracking without a kidnap is unchanged (0.368 m
+  against 0.366 m RMSE). The Istanbul presets now say to set
+  `reject_above_score_threshold: true` with the safety gate.
+- Stale-reset replay (`enable_stale_reset_replay`): scans the crop failure guard refuses
+  (a lost pose that left the map) are now prepared and kept for the replay. Before, the
+  replay met a gap of seconds before the reset and lost track there. In 18 Istanbul
+  kidnaps (10-100 m, up to 90 deg, one run each, interleaved with main, 4 vCPUs)
+  tracking came back within the 120 s window in 18 of 18 cases instead of 14; the four
+  gained are the ones where main's guard was active. The fix side also ran the two
+  options below; where both recovered, the times are the same (median 42.1 s against
+  41.5 s).
+- The stale-reset replay (`enable_stale_reset_replay`) seeds each step with the twist
+  of its scan when `use_twist_prediction` is on, instead of the motion tracked since
+  the reset (zero at first), and the localizer keeps about 80 s of twist (8192
+  samples, 1024 before). On the Istanbul bag at 18 m/s, a supervisor reset 27 s old
+  was tracked 414 m through 124 scans and the kidnap recovered (0.61 m RMSE after
+  it, with `twist_prediction_use_angular_velocity: true`); before, the replay lost
+  track in 6 scans.
+- New opt-in `seed_confirmation_min_inlier_ratio` (default 0, off) with
+  `seed_confirmation_accepts` (default 5): after an initial pose or a local
+  reacquisition, scans are accepted only with an `inlier_ratio` of at least that value
+  until that many have been accepted; others are rejected as
+  `seed_confirmation_rejected`. It keeps a wrong seed from locking onto a look-alike
+  place with a passing fitness. See docs/troubleshooting.md, "A Wrong Initial Pose Is
+  Tracked As If It Were Right".
+- New `ndt_neighbor_search_method` (`KDTREE`, `DIRECT26`, `DIRECT7`, `DIRECT1`;
+  default `DIRECT7`, what NDT_OMP used before, so behaviour is unchanged) for the
+  `NDT_OMP` backend, set on the spare object of `local_map_async_rebuild` too. An
+  unknown name fails `configure()` like an unknown `registration_method`. New test
+  `ndt_neighbor_search`.
 - New opt-in `level_map_to_odom_tf_only` (default false; #385): with `level_map_to_odom`,
   only the `map -> odom` sent to `/tf` is levelled, while the anchor used for the odometry
   seed, `odom_bridge_pose`, the bridged `/pcl_pose` and local re-acquisition keeps the
@@ -484,7 +294,52 @@
   registration re-anchors and the seed correction guards warm up again. Unit-tested
   (`checkOdomContinuity`); not replayed here. See docs/troubleshooting.md, "The pose
   stays wrong after the odometry front end restarted".
-
+- New opt-in `odom_restart_min_gap_s` (default 0, off) with `odom_restart_origin_radius_m`,
+  `odom_restart_origin_yaw_deg`, `odom_restart_min_jump_m` and
+  `odom_restart_min_jump_yaw_deg` (#384): a second odometry-restart trigger next to
+  `odom_discontinuity_min_jump_m`, with the same action. It fires when `odom -> base_link`
+  comes back near the identity after a gap and far from its last sample, which catches a
+  restart whose new origin is close to the old one. It judges only the newest
+  `odom -> base_link` sample. Unit-tested (`checkOdomContinuity`); in node replays of
+  private recordings it detected 11 of 12 such restarts (the miss with a 10 deg yaw
+  tolerance, now 45) and never fired on 380 s indoor and 80 min outdoor without restarts.
+  See docs/troubleshooting.md, "The pose stays wrong after the odometry front end
+  restarted".
+- New opt-in `map_odom_tf_timer_only` (default false): with `enable_timer_publishing`
+  and `enable_map_odom_tf`, the pose timer is the only writer of `map -> odom` on
+  `/tf` and re-stamps the last accepted edge, as the odom-bridge mode already does. By
+  default the timer composes the last scan's pose with odom at `now()`, which undoes
+  the motion since that scan (`map -> base_link` stands still between scans), and scan
+  callbacks write the same edge with the scan stamp, so its stamps can run backwards.
+  New test `map_odom_tf_timer_only`.
+- New opt-in `map_odom_tf_lead_s` (default 0, at most 1 s): with `map_odom_tf_timer_only`,
+  the pose timer stamps `map -> odom` this far ahead of `now()`, so a TF lookup at the
+  newest odom stamp is answered at once instead of waiting for the next tick
+  (docs/frame_contract.md). Without timer-only mode it has no effect.
+- `/alignment_status` adds `correction_along_m`, `correction_across_m` and
+  `correction_yaw_signed_deg` (#411): the registration's correction from the seed, signed
+  and in the seed's base frame (x forward, y left, yaw counter-clockwise). The magnitude
+  keys `correction_translation_m` and `correction_yaw_deg` are unchanged. A slide along a
+  corridor shows as a run of corrections of one sign along x, which the magnitudes hide.
+- `/alignment_status` adds `transform_probability` (#411): NDT_OMP's transform
+  probability of the registration (its score divided by the number of source points),
+  NaN for the other backends.
+- `/alignment_status` adds `initial_pose_generation`: the number of pose resets since the
+  node started, by an accepted `/initialpose` or a local reacquisition. A refused
+  `/initialpose` does not count. `initialpose_received` stays true after the first one,
+  so a monitor that keeps a history of the status could not see a later reset.
+- A map received on the `map` topic after a map from a file (`map_path`, `/map_switch`)
+  now replaces it. With `enable_local_map_crop`, and always with the GICP backends, the
+  next scan cropped the file's map again and the topic's map was never used.
+- A clock that goes back (a looped bag, a clock corrected while the node runs) no longer
+  blocks the inputs until it has caught up: `min_scan_interval_sec` dropped every scan,
+  `use_odom` dropped every odometry message, and the twist history kept the samples of
+  the old clock. Scan stamps were already handled (`scan_stamp_rewind_reset_sec`).
+- Fixed: a deactivated node kept registering scans, accepting `/initialpose` and
+  broadcasting `map -> odom`. The scan and `/initialpose` subscriptions and the pose
+  timer are created in `on_configure`, and their callbacks checked only
+  `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
+  They now also check the lifecycle state. New test `deactivated_node_quiet`.
 - Fixed: on Jazzy a node destroyed within milliseconds of its construction could hang
   forever in `~TransformListener` (the join of tf2_ros's spin thread). rclcpp 28's
   `spin()` drops a `cancel()` issued before the thread enters it (ros2/rclcpp#3172,
@@ -493,37 +348,234 @@
   distro, and its internal node gets a local `__node` remap (as tf2_ros's does), so a
   launch's `name=` no longer gives it the localizer's name. New test
   `transform_listener_teardown`.
+- **Behaviour change:** an invalid `registration_method` or `ndt_neighbor_search_method`
+  (or a small_gicp method without small_gicp) makes the configure transition fail, as
+  other rejected settings do, instead of ending the process. The error is logged, the
+  node stays unconfigured, and configure works again after the parameter is corrected.
+  In a component container the other nodes keep running.
+- `param/localization.yaml` starts from a valid quaternion (`initial_pose_qw: 1.0`); all
+  zeros gave an invalid first `/pcl_pose` and TF. The command in docs/site_setup.md uses
+  the converter's real options.
+- The "Input cloud does not contain intensity" warning is logged once (and again
+  only after the field came and went) instead of every 5 s: on a LiDAR without an
+  intensity field it was more than half of the localizer's log in a 1 h 50 min
+  soak (1001 of 1853 lines).
 
-- Fixed: a deactivated node kept registering scans, accepting `/initialpose` and
-  broadcasting `map -> odom`. The scan and `/initialpose` subscriptions and the pose
-  timer are created in `on_configure`, and their callbacks checked only
-  `shutting_down_`, so after `on_deactivate` only the managed publishers went silent.
-  They now also check the lifecycle state. New test `deactivated_node_quiet`.
+### Global localization (G2) and startup
 
-- New `ndt_neighbor_search_method` (`KDTREE`, `DIRECT26`, `DIRECT7`, `DIRECT1`;
-  default `DIRECT7`, what NDT_OMP used before, so behaviour is unchanged) for the
-  `NDT_OMP` backend, set on the spare object of `local_map_async_rebuild` too. An
-  unknown name fails `configure()` like an unknown `registration_method`. New test
-  `ndt_neighbor_search`.
+- **G2 answers on a busy computer.** With `bbs_num_threads: 4` and two of four cores taken by
+  other programs, waiting OpenMP threads spun and no search finished within the supervisor's
+  45 s: the robot never recovered. The node now sets `OMP_WAIT_POLICY=passive` unless the
+  environment sets it, and the same searches take 9-10 s (docs/global_localization.md).
+- The C++ G2 map search (`use_cpp_backend`) is about three times faster and returns the same
+  candidates: median 1.9 s instead of 6.2 s for 16 scans on the Istanbul grid with
+  `bbs_num_threads: 4`. After 18 Istanbul kidnaps the robot moved again after 19.7 s (median,
+  at most 30.0 s) instead of 44.6 s (at most 54.4 s), with the opt-in settings of
+  docs/runtime.md, "Recovering sooner". `bbs_cpp` has a new class `BbsMapSearcher` that keeps
+  the map's pyramid between searches.
+- G2 C++ BBS search (`bbs_cpp`): a FIFO queue per hit count replaces the binary heap
+  (same pop order), and the new `bbs_num_threads` (launch `g2_bbs_num_threads`, default
+  1) gathers the bounds of the seeds and of each batch of popped nodes in parallel. The
+  candidates are identical at any thread count: the golden fixtures pass at 1 and 4
+  threads, and so do four Istanbul scans. A query on the Istanbul grid (4 vCPUs) went
+  from 18-50 s to 5.4-13.2 s with 4 threads; in the Istanbul kidnap replay tracking was
+  back 33.1 s after the kidnap instead of 48.7 s.
+  `tools/benchmark/istanbul_dropout_replay.py --g2-set KEY=VALUE` sets G2 parameters.
+- G2 keeps the map for registration at 12 bytes a point instead of 32 and crops it from tiles, as
+  the localizer does: 582 instead of 936 MB of anonymous memory after loading the Istanbul map
+  (18.7 million points), with the same answers. Only with `ndt_local_map_radius` above 0.
+- New opt-in G2 settings for a better registration, both for a scan that is not levelled:
+  `registration_seed_slope` (default false; launch argument `g2_registration_seed_slope`) starts
+  each candidate also at the slope of the map's ground, and `registration_restarts` (default
+  false; launch argument `g2_registration_restarts`) refines the best answer from 27 starts for
+  `supervisor_seed_refined_pose`. With them 17 of the 18 places above moved again and kept
+  moving, instead of 16 and 15, about 3 s later (docs/runtime.md, "A better registration in
+  G2"). `g2_ndt_score` takes poses with roll and pitch and has a new method `ground_tilt`.
+- G2 `max_range_m` (default 0, off; launch argument `g2_max_range_m`): the 2D search drops scan
+  points beyond this range.
+- Two G2 candidates that registered to the same pose no longer count as an ambiguous answer, which
+  had made the supervisor and the quickstart startup refuse a right one.
+- **Behaviour change:** `global_search_engine: bbs3d` now needs a registration scorer
+  (`enable_registration_scoring: true` and the `g2_ndt_score` module). Without one the
+  node logs an error at startup and every query answers no candidates and a
+  `search_error` naming both, instead of returning unrefined lattice poses (#401). The
+  node's default for `enable_registration_scoring` is false, so running the node
+  directly with bbs3d needs `-p enable_registration_scoring:=true`; the quickstart and
+  the launch files already turn it on, and quickstart refuses `--global-search-engine
+  bbs3d --no-global-registration-scoring` (docs/global_localization.md).
+- New opt-in `bbs3d_min_scan_points` (default 0, off) for the bbs3d G2 engine: when fewer
+  scan points than this remain after the range crop and `bbs3d_scan_leaf_m`, the query
+  returns no candidates and `search_error: too few scan points ...` instead of the
+  search's answers (docs/global_localization.md).
+- New opt-in `verification_min_inlier_ratio` (`--verification-min-inlier-ratio`,
+  default 0, off) for the startup verification: a sample also needs `inlier_ratio` in
+  `/alignment_status` at least this high, besides the fitness threshold. The same check
+  decides when the pose is saved (docs/quickstart.md).
 
-- New opt-in `map_odom_tf_timer_only` (default false): with `enable_timer_publishing`
-  and `enable_map_odom_tf`, the pose timer is the only writer of `map -> odom` on
-  `/tf` and re-stamps the last accepted edge, as the odom-bridge mode already does. By
-  default the timer composes the last scan's pose with odom at `now()`, which undoes
-  the motion since that scan (`map -> base_link` stands still between scans), and scan
-  callbacks write the same edge with the scan stamp, so its stamps can run backwards.
-  New test `map_odom_tf_timer_only`.
-- Fix: `reinitialization_supervisor_node.py` no longer gives up after the localizer
-  has already recovered. When the request cleared during the last attempt's G2
-  query or the cooldown after it, the cooldown checked the attempt ceiling before
-  the request and logged `reinitialization gave up (attempts_exhausted) ...
-  operator intervention needed` on a localizer that was tracking again (9 of 12
-  crowd replays of outdoor_hard_02b). The cooldown now checks the request first and
-  returns to idle (`request_cleared`), and a G2 reply that arrives after the
-  request cleared is neither published over the tracking localizer nor charged to
-  `max_attempts` (`request_cleared`, or `request_cleared_during_query` and the
-  usual self-clear cross-check when a reset of the episode is still unconfirmed).
-  A request that stays raised gives up as before.
+### Launch files, helper nodes and the core library
+
+- **Behaviour change:** `nav2_lidar_localization.launch.py` no longer overwrites the
+  parameter YAML with the defaults of its frame, `use_sim_time`, deskew and
+  `imu_preintegration_use_base_frame_transform` arguments, as the two other localization
+  launch files since #144. It takes `map_path`, which the troubleshooting guide already
+  passed and the node never got. Its `enable_map_odom_tf` (true) and
+  `use_imu_preintegration` (false) still override the YAML unless given (docs/runtime.md).
+- `lidar_localization_core` is installed and exported by the ROS 2 package as well:
+  `find_package(lidar_localization_ros2)` and link
+  `lidar_localization_ros2::lidar_localization_core` (headers under
+  `include/lidar_localization`). The C API's `lidarloc_config` gains
+  `local_map_async_rebuild` (default 0, as the node's parameter): with the local map
+  crop, the next crop is built in the background instead of inside the alignment that
+  needs it. On the Istanbul map (18.7 M points) a synchronous rebuild cost two scans
+  every 10 m of driving.
+- `publish_odom_from_localization.py` (`publish_localizer_pose_odom` in
+  `nav2_navigation.launch.py`) publishes `twist.linear` in the base frame, as
+  nav_msgs/Odometry defines it. It was in the odom frame: a robot driving straight ahead
+  after a 90 degree left turn read as `linear.x` 0 and `linear.y` 1.
+- `generate_occupancy_map_from_pcd` refuses an option it does not know (exit code 2 and
+  the usage) instead of ignoring it: `--inflate-radius 0.2` for `--inflate-radius-m 0.2`
+  wrote a map with the default radius.
+- `publish_cmd_vel_odom.py`: a clock that goes back no longer keeps the last `cmd_vel`
+  alive. Its age was negative until the clock caught up, so `cmd_vel_timeout_sec` never
+  ended it and the simulated odometry kept driving.
+- `republish_initialpose_on_reinit.py`: a clock that goes back no longer keeps it from
+  answering a reinitialization request. The last publish was "in the future", so
+  `republish_cooldown_sec` ended only after the clock had caught up and passed it.
+- `check_lidar_localization_bringup.py` and `check_mid360_legged_bringup.py` read the
+  runtime watchdog on `/diagnostics` (`--health-topic`, `--require-health`): an
+  ERROR or STALE task fails the check, a WARN task or one that went bad during the
+  check warns, each with a hint per task; the OK tasks make one line. A stopped LiDAR
+  now fails the check even though `/alignment_status` still holds its last `ok`.
+- **ARM (aarch64).** CI also builds and tests the package on an ARM machine (Humble). The
+  C++ 2D search (`bbs_cpp`) now counts scan points at cell borders as the Python search does on
+  ARM too; the compiler's fused multiply-adds had moved a few to the next cell. Building takes up
+  to 4 GB of memory per compiler process (docs/mid360_legged_jetson.md, "Building on the Jetson").
+
+### Maps
+
+- New `check_map_for_localization.py` checks whether a point cloud map, such as one a
+  SLAM run made, will hold the localizer along a route (docs/map_check.md). Every few
+  metres it aligns a scan to the map with the node's registration, from the
+  trajectory's pose and from six guesses 0.5 m / 5 degrees off it, and reports where the
+  alignment leaves the pose, where the scan is off the map, where the node's
+  `score_threshold` would reject it, where the guesses do not come back and where the
+  surfaces do not pin the pose (corridors, open ground). It writes a PASS / WARN / FAIL
+  verdict, the stretches that need attention, and a coloured PLY of the checked places,
+  and names a frame mismatch between map and trajectory as such. It runs on a new
+  executable, `lidarloc_align_batch` (built in the ROS 2 and the core-only builds), and
+  a new C API call, `lidarloc_last_horizontal_constraint`. Thresholds are set on
+  synthetic maps only so far.
+- `check_map_for_localization.py`: the guesses off the pose come back to the alignment
+  with a clearly better fit (fitness under 0.8 of the one from the pose) when the one
+  from the pose stopped short of it, instead of failing them all.
+- `check_map_for_localization.py`: along/across and the forward, backward, left and
+  right guesses follow the body's heading, not the scan frame's x axis. With a LiDAR
+  mounted turned by 90 degrees the names were swapped, even with the right
+  `--sensor-pose` (#432).
+- New `check_map_update.py` checks an update of a lidar_slam map store for localization
+  (docs/map_check.md#check-a-map-store-update): after lidar_slam's `store assess`, it runs
+  the map check on the map before the session and with it, along the session's route
+  with its scans, and says `adopt`, `review` or `reject` (or `keep` when the assessment
+  does). A session off the map before it at half the places where that map holds its
+  scans is rejected: on six NCLT pairs this rejected the update 1.6 m off ground truth
+  that `store assess` then passed, and flagged the one 1.1 m off for review (lidar_slam's
+  `store assess` now calls both `inspect`). A place that only warned before and fails
+  with the session rejects it only when more places come to fail than stop failing
+  (otherwise `review`); on lidar_slam's 20-session NCLT lifelong store this rejects only
+  the session lidar_slam also calls `inspect`.
+- `check_map_update.py --live`: adds the bag to the lidar_slam store (`python -m lidarslam
+  live --assess-update`, `--live-args`) and checks the session in one command. Without
+  `--out`, the check is kept in `STORE/localization_checks/ID` (the live run in its `run/`),
+  the earlier checks there are its `--history`, and the exported maps and scans are deleted
+  after it (`--keep-maps`). `--run` is no longer required with `--live`; `--live-bag` names
+  the bag for live when the check reads `--scans-dir`.
+- `check_map_update.py --history DIR` (the earlier sessions' checks): on a long-term
+  store, a place counts toward `review` only where the session is off the map before it
+  by more than 0.3 m beyond what the earlier sessions were there; `reject` still counts
+  every place off. Places that got worse, none to FAIL, ask for `review` only at 5% of
+  the places or more than got better. On lidar_slam's 20-session NCLT lifelong store,
+  the sessions as off as those already there (ground truth) are now `adopt` instead of
+  `review` (docs/map_check.md#check-a-map-store-update).
+- New `map_change_detector.py` (`launch/map_change_detector.launch.py`): a monitoring
+  node that finds where the place no longer matches the map, using only the scans the
+  localizer accepted (`/alignment_status` by stamp) at their `map -> sensor` pose.
+  Structure added (off-map voxels that persist across scans and seconds) and removed
+  (map voxels the rays pass through and no longer hit) is grouped into regions and
+  published as markers, voxel clouds, a `map consistency` task on `/diagnostics` and a
+  JSON report, for deciding which part of the map to rebuild. A passer-by is not
+  reported. It never changes the localizer. A ray counts as passing through the map
+  only where it crosses a 0.1 m cell holding map points (`ray_cell_m`), a removed
+  voxel may be hit in at most 2% of the scans (`removed_min_ratio`), and the ground
+  for it is the lowest within 2 columns, so a platform that hid its floor is found.
+  Checked offline on JEPLO (Go2, two days of one room with props moved): the moved
+  platforms are found removed and added in both directions; the own-map controls
+  report at most 1 m3. See docs/perception.md, "Where the map no longer matches".
+
+### Replay tools, experiments and docs
+
+- `tools/benchmark/istanbul_dropout_replay.py`: replays a window of the public Autoware
+  Istanbul bag with LiDAR dropouts through the localizer and the safety gate. On window
+  C (about 18 m/s), dropouts of 1.2-5.0 s were reported 1.07 s after the last scan, the
+  gate stopped 1.1 s after it and passed again 2.0-2.3 s after the scans returned, and
+  the error after each dropout matched the run without it (docs/runtime.md).
+- `istanbul_dropout_replay.py --kidnap AT:DX:DY:DYAW --recovery GRID_YAML`: a wrong
+  `/initialpose` with G2 and the reinitialization supervisor running. On the Istanbul
+  bag at 18 m/s the gate stopped 5.1 s after the kidnap, but the supervisor's reset,
+  correct at its scan, was 338 m stale after the 19.6 s search, and with the
+  experimental GTSAM smoother backend the kidnap was never detected
+  (docs/runtime.md, "A kidnap on a public dataset").
+- `tools/benchmark/istanbul_dropout_replay.py`: `--supervisor-set KEY=VALUE`,
+  `--gate-set KEY:=VALUE`, and `gate_resumed_after_kidnap_sec` in the report.
+- `istanbul_dropout_replay.py --obey-gate` replays a vehicle that brakes, stands and drives
+  again as the safety gate says.
+- experiments/easynav_localizer: an EasyNav localizer plugin on the core
+  (`easynav_lidar_localization/LidarLocalizer`), with replay tools for the Istanbul
+  windows. Its tracking matches the node's on the same inputs (window A/B/C horizontal
+  RMSE 0.46/0.84/0.47 m against 0.46/0.80/0.48 m, median of three runs). A Jazzy CI job builds it against the
+  exported core and runs its tests.
+- experiments/degeneracy_remapping_koide: `probe.c` and `probe_an.py` check per scan
+  whether NDT can correct a seed along the direction remapping drops, and score
+  detectors against that (#412; `--on-map` leaves out clouds off the map); `replay.c`
+  takes `NDT_RES`. troubleshooting.md now
+  states the NDT resolution of the 40 % / 81 % trigger rates (81 % is at 1.0 m; 36 % at
+  0.5 m).
+- docs/troubleshooting.md: the `enable_degeneracy_remapping` trigger also fires on scans
+  that pin the dropped direction (on Koide 40 % of `indoor_hard_01`'s scans on the map
+  and 81 % of `outdoor_hard_01a`'s, #412), and with an odometry reading 5-10 % long it
+  raised `outdoor_hard_01a`'s RMSE from 0.1-0.2 m to 5-10 m before the drive leaves the
+  map: turn it on only with an odometry whose scale you trust.
+- docs/troubleshooting.md: the odometry-restart trigger's false-positive case (#384) is
+  now measured: an odometry stall of 12 s near the origin fired it, 3-8 s did not, and
+  the false fire cost one re-anchor (back within 0.3 m 0.2 s after the odometry resumed).
+- docs/troubleshooting.md: a user's 80-minute replay of a planar-odometry robot with
+  `level_map_to_odom_tf_only` (#385): on scans registered more than 3 deg tilted, the
+  seed tilt error p50 fell from 3.93 to 0.01 deg and the alignment p50 from 43.6 to
+  11.8 ms.
+- docs/runtime.md, "Recovering sooner": with `reinitialization_trigger_gap_scale_sec: 5.0`
+  and `reinitialization_trigger_reject_streak_scale: 30.0`, tracking was back 20.2 s
+  (median) after 18 Istanbul kidnaps instead of 42.0 s. The defaults do not change.
+- Docs: `docs/benchmark.md` records a negative result for the crowd drift after accepted
+  swing corrections (tilt steps of 2-8 degrees pass the guards): a per-correction
+  rotation limit and the release agreement of #379 did not beat
+  `seed_correction_guard_odometry_gap_sec` 2.5 alone over 15 seeds. Nothing merged,
+  defaults unchanged.
+
+### Validation
+
+- Tracking against v1.15.0, both built as Release and replayed alternately on one 4-vCPU machine, on
+  the three Istanbul windows of `tools/benchmark/istanbul_compare.py`
+  (`param/istanbul_gtsam_smoother.yaml`), two runs each. The range covers both runs:
+
+  | Window | Horizontal RMSE, v1.15.0 / 1.16.0 | Alignment median, v1.15.0 / 1.16.0 |
+  | --- | --- | --- |
+  | A, start (60 s) | 0.221-0.253 / 0.225-0.226 m | 5.0-5.3 / 4.7-5.2 ms |
+  | B, grades (150 s) | 0.751-0.781 / 0.744-0.753 m | 4.9-5.5 / 5.0-5.0 ms |
+  | C, fast climb (120 s) | 0.456-0.457 / 0.456-0.458 m | 5.5-6.1 / 5.4-5.8 ms |
+
+- Koide `outdoor_hard_02b`, the release check up to v1.15.0, was not re-run, nor was the Boreas
+  preset (`param/boreas_ndt_velodyne.yaml`).
+- The stop and recovery numbers above were measured when each change was made, on the public
+  Istanbul and Boreas drives, mostly one run per case; they were not re-run for the release.
 
 ## 1.15.0 - 2026-12-12
 
