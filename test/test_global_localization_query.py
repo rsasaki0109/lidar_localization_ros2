@@ -7,6 +7,7 @@ import tempfile
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import numpy as np
 from PIL import Image
@@ -260,7 +261,7 @@ def test_near_query_searches_only_around_the_given_position():
             assert math.hypot(whole.x_m - x, whole.y_m - y) <= 1.0
 
 
-def test_near_search_keeps_places_apart_from_a_stretch_that_looks_alike():
+def test_near_search_adds_places_apart_from_a_stretch_that_looks_alike():
     def at(x, score):
         return glq.GlobalLocalizationCandidate(
             x_m=x,
@@ -273,21 +274,22 @@ def test_near_search_keeps_places_apart_from_a_stretch_that_looks_alike():
             bbs_score=score,
         )
 
-    # Six places along one stretch score better than the one 200 m away.
-    found = [at(3.0 * i, 0.4 - 0.01 * i) for i in range(6)] + [at(-200.0, 0.3)]
-    kept = glq.spread_candidates(found, 4, 3, 20.0)
-    assert [c.x_m for c in kept] == [0.0, 3.0, 6.0, -200.0]
-    # Places apart from each other are only cut to the count, best first.
-    apart = [at(50.0 * i, 0.4 - 0.01 * i) for i in range(6)]
-    assert glq.spread_candidates(apart, 4, 3, 20.0) == apart[:4]
+    # Six places along one stretch score better than the ones 200 m away.
+    found = [at(3.0 * i, 0.4 - 0.01 * i) for i in range(6)]
+    found += [at(-200.0 - i, 0.3 - 0.01 * i) for i in range(4)]
+    kept = glq.add_places_apart(found, 4, 3, 20.0)
+    # The best four stay, similar or not; the rest of the stretch is passed over.
+    assert [c.x_m for c in kept] == [0.0, 3.0, 6.0, 9.0, -200.0, -201.0]
+    assert glq.add_places_apart(found[:3], 4, 3, 20.0) == found[:3]
 
 
-def test_near_search_registers_the_configured_number_of_spread_candidates():
+def test_near_search_registers_the_best_candidates_and_some_apart():
     with tempfile.TemporaryDirectory() as tmp:
         yaml_path = write_occupancy_map(Path(tmp))
         engine = glq.GlobalLocalizationEngine(
             glq.GlobalLocalizationConfig(
                 angular_resolution_rad=math.radians(15.0),
+                near_search_angular_resolution_rad=math.radians(15.0),
                 max_candidates=6,
                 nms_radius_m=0.5,
                 near_search_radius_m=14.0,
@@ -295,11 +297,14 @@ def test_near_search_registers_the_configured_number_of_spread_candidates():
             occupancy_yaml=yaml_path,
         )
         scan = make_scan(yaml_path, -1.0, 7.0, math.radians(30.0))
+        # The whole small map is one stretch: nothing is added.
         near = engine.query_near(scan, 1.0, 5.0).candidates
-        # The whole small map is one stretch, so no more than its share is kept.
-        assert len(near) == glq.NEAR_CANDIDATES_PER_STRETCH
+        assert len(near) == 6
+        with mock.patch.object(glq, "NEAR_STRETCH_M", 1.0):
+            apart = engine.query_near(scan, 1.0, 5.0).candidates
+        assert len(apart) == 9
+        assert apart[:6] == near
         assert math.hypot(near[0].x_m + 1.0, near[0].y_m - 7.0) <= 1.0
-        # The map-wide search is not spread.
         assert len(engine.query(scan).candidates) == 6
 
 

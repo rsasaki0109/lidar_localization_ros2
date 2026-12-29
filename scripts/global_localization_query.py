@@ -499,20 +499,21 @@ class TrustedPose:
         self._held = False
 
 
-# The search around a place keeps at most NEAR_CANDIDATES_PER_STRETCH candidates
-# within NEAR_STRETCH_M of a better one, picked from NEAR_CANDIDATE_POOL times as many.
-# One stretch of road that looks alike can otherwise fill the list, and the right place,
-# which only the registration tells apart, is left out.
+# One stretch of road that looks alike can fill the list of the search around a place, and
+# the right one, which only the registration tells apart, is left out. So the search looks
+# for NEAR_CANDIDATE_POOL times as many and adds up to half as many again from there, each
+# with fewer than NEAR_CANDIDATES_PER_STRETCH better ones within NEAR_STRETCH_M. None is
+# dropped for them: the ones close by tell that an answer is not distinct.
 NEAR_CANDIDATE_POOL = 2
 NEAR_CANDIDATES_PER_STRETCH = 4
 NEAR_STRETCH_M = 20.0
 
 
-def spread_candidates(candidates, count: int, per_stretch: int, stretch_m: float):
-    """The best COUNT of CANDIDATES (best first), at most PER_STRETCH close together."""
-    kept = []
-    for candidate in candidates:
-        if len(kept) == count:
+def add_places_apart(candidates, count: int, per_stretch: int, stretch_m: float):
+    """The best COUNT of CANDIDATES (best first), and up to COUNT / 2 from elsewhere."""
+    kept = list(candidates[:count])
+    for candidate in candidates[count:]:
+        if len(kept) >= count + count // 2:
             break
         close = sum(
             math.hypot(candidate.x_m - other.x_m, candidate.y_m - other.y_m) < stretch_m
@@ -1274,7 +1275,7 @@ class GlobalLocalizationEngine:
                 )
             )
         if area is not None:
-            candidates = spread_candidates(
+            candidates = add_places_apart(
                 candidates, max_candidates, NEAR_CANDIDATES_PER_STRETCH, NEAR_STRETCH_M
             )
         if self.registration_scorer is not None:
