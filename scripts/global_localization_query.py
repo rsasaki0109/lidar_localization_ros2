@@ -499,6 +499,31 @@ class TrustedPose:
         self._held = False
 
 
+# One stretch of road that looks alike can fill the list of the search around a place, and
+# the right one, which only the registration tells apart, is left out. So the search looks
+# for NEAR_CANDIDATE_POOL times as many and adds up to half as many again from there, each
+# with fewer than NEAR_CANDIDATES_PER_STRETCH better ones within NEAR_STRETCH_M. None is
+# dropped for them: the ones close by tell that an answer is not distinct.
+NEAR_CANDIDATE_POOL = 2
+NEAR_CANDIDATES_PER_STRETCH = 4
+NEAR_STRETCH_M = 20.0
+
+
+def add_places_apart(candidates, count: int, per_stretch: int, stretch_m: float):
+    """The best COUNT of CANDIDATES (best first), and up to COUNT / 2 from elsewhere."""
+    kept = list(candidates[:count])
+    for candidate in candidates[count:]:
+        if len(kept) >= count + count // 2:
+            break
+        close = sum(
+            math.hypot(candidate.x_m - other.x_m, candidate.y_m - other.y_m) < stretch_m
+            for other in kept
+        )
+        if close < per_stretch:
+            kept.append(candidate)
+    return kept
+
+
 # A ground more level than this (rad) needs no second start.
 MIN_SEED_TILT_RAD = 0.02
 # Starts of registration_restarts: along the heading (m), above the ground (m), pitch (rad).
@@ -1202,6 +1227,7 @@ class GlobalLocalizationEngine:
 
         if progress_callback is not None:
             progress_callback("search", 0, 1)
+        search_count = max_candidates * (NEAR_CANDIDATE_POOL if area else 1)
         search_kwargs = {}
         if self._bbs_backend == "cpp" and config.bbs_num_threads > 1:
             search_kwargs["num_threads"] = int(config.bbs_num_threads)
@@ -1223,7 +1249,7 @@ class GlobalLocalizationEngine:
                 resolution_m,
                 config.angular_resolution_rad,
                 config.pyramid_depth,
-                max_candidates,
+                search_count,
                 **search_kwargs,
             )
 
@@ -1247,6 +1273,10 @@ class GlobalLocalizationEngine:
                     point_count=candidate.point_count,
                     bbs_score=bbs_score,
                 )
+            )
+        if area is not None:
+            candidates = add_places_apart(
+                candidates, max_candidates, NEAR_CANDIDATES_PER_STRETCH, NEAR_STRETCH_M
             )
         if self.registration_scorer is not None:
             if progress_callback is not None:
