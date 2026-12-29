@@ -161,6 +161,23 @@ in the reply as `near`, with the pose it was searched `around`, or `error`
 (`no_trusted_pose`, `off_the_grid`); `candidates` and `~/candidates` stay map-wide. The
 supervisor uses it as `near_answer_max_fitness` says ([below](#safety-guards)).
 
+One stretch of road that looks alike can fill all `max_candidates` of this search and leave the
+right place out. It therefore also registers up to half as many again from the next best ones, each
+with fewer than 4 better ones within 20 m. In v1.16.0 it did not: at one of 18 Istanbul places the
+vehicle was reset to the right place, 0.1-0.2 m off, but 2 runs of 4 stayed stopped, because the
+check of the reset, around the pose from 110 m before, did not find the place again. With the added
+candidates 4 runs of 4 moved on, after 17-20 s. Scans of vehicles standing at 62 places (28 on Boreas, 34 in Istanbul),
+each searched around a pose 110 m away on either side and, so that the right place is outside, 250 m:
+
+| | v1.16.0 | with the added ones |
+| --- | --- | --- |
+| right place in the area: named | 114 of 124 | 114 of 124 |
+| named a wrong place, right one in the area or not | 0 of 248 | 0 of 248 |
+| time, median, Boreas / Istanbul (2 threads, with the closer search) | 10.4 / 2.3 s | 12.0 / 2.9 s |
+
+One place is new among the 114 and one is gone: there a place 186 m away registers almost as well
+(0.77 to 0.67), which the search had missed before.
+
 **`near_search_retry_radius_m`** (default 0 = off, below `near_search_radius_m`; launch argument
 `g2_near_search_retry_radius_m`) searches once more, closer to the trusted pose, when the near
 search names no place either: the wide area can fill all `max_candidates` with places that fit

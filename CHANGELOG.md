@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Fewer vehicles that stay stopped at the right place.** The G2 search around the last trusted pose
+  (`near_search_radius_m`; on in `vehicle_edge.launch.py`) also registers candidates apart from a
+  stretch of road that looks alike and filled its list. In 1.16.0 the check of a right reset could
+  miss the place that way, and the vehicle waited for an operator: 2 runs of 4 at one of 18
+  Istanbul places, now 0 of 4. The search takes 15-25 % longer (docs/global_localization.md).
+
 ## 1.16.0 - 2026-12-28
 
 **Upgrading:** the tracking itself keeps its 1.15.0 defaults, and most of the new settings are off
