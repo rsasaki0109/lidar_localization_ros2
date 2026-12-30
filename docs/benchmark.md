@@ -994,10 +994,14 @@ finds every place the other does: started live at the head of `outdoor_hard_02b`
 it in 6 of 6 runs, the high grid alone in 3 of 6 (no wrong start). (Go2 with both grids: computed by
 merging the answers of the two.)
 
-Replayed live with the high grid and the registered pose, 16 starts at six points of the two Go2 recordings: 14 within
-0.1 m, one 1.0 m off, one asked for a manual pose. On the covered LiDAR of Koide `outdoor_kidnap_a`, two
-full replays: the gate was never open with the pose more than 2 m off, the first two covers were recovered
-in both, and the third in one; in the other a wrong place was chosen after it, with the gate shut to the end.
+Replayed live with both grids and the registered pose:
+
+- 6 starts at the head of `outdoor_hard_02b`: all within 0.11 m; a search took 2.0-2.3 s (1.0-1.7 s with one
+  grid).
+- 8 starts at four points of the two Go2 recordings: 7 within 0.06 m, one asked for a manual pose.
+- 3 full replays of the covered LiDAR (Koide `outdoor_kidnap_a`): the gate was never open with the pose more
+  than 2 m off. Two recovered from all three covers, the gate open again 17-26 s after uncovering; the third
+  from the first cover only in time. A search while recovering took 8-11 s on 4 vCPUs.
 
 ### Odometry faults in a replay
 

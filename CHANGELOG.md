@@ -14,13 +14,12 @@ pose by hand.
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
-- **quickstart finds the place again on that recording.** Replayed twice with the defaults of
-  `quickstart.py`, RKO-LIO and the gate. After the first two covers the pose was right again within 12 s of
-  uncovering and the gate open after 11-21 s, both times. After the third the pose was right after 8 and
-  27 s; the gate stayed shut to the end, 35 s after uncovering: once the check had not finished, once it
-  preferred a wrong place. The gate was never open with the pose more than 2 m off. Before, the pose did
-  not come back after the second and third cover. With the registered pose (below), one of two more replays
-  recovered from all three covers. The new defaults:
+- **quickstart finds the place again on that recording.** Three replays with the defaults of `quickstart.py`,
+  RKO-LIO and the gate: two recovered from all three covers, with the gate open again 17-26 s after
+  uncovering. The third recovered from the first cover, was right again 27 s after the second, too late for
+  the gate to open before the next cover, and did not find the place after that. The gate was never open
+  with the pose more than 2 m off. Before, the pose did not come back after the second and third cover. The
+  new defaults:
   - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % the
     search now also looks in a grid of the points 2-5 m above the ground, if fewer cells are occupied there
     (new `g2_second_occupancy_yaml`; docs/quickstart.md). Such a search takes about twice as long. Cached
