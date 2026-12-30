@@ -643,13 +643,13 @@ class TestQuickstartCli(unittest.TestCase):
                 "cannot read point cloud: m.pcd",
             )
 
-    def test_a_nearly_all_occupied_grid_gives_way_to_the_band_above(self):
+    def test_a_nearly_all_occupied_grid_gets_the_band_above_beside_it(self):
         # Under trees the low band is 93 % occupied, and every scan matches anywhere.
-        for low, high, chosen in (
-            ("93 occupied, 7", "53 occupied, 47", "2.0"),
-            ("93 occupied, 7", "95 occupied, 5", "0.4"),  # indoors: the ceiling
-            ("50 occupied, 50", "10 occupied, 90", "0.4"),
-            ("0 occupied, 0", "10 occupied, 90", "0.4"),
+        for low, high, second in (
+            ("93 occupied, 7", "53 occupied, 47", True),
+            ("93 occupied, 7", "95 occupied, 5", False),  # indoors: the ceiling
+            ("50 occupied, 50", "10 occupied, 90", False),
+            ("0 occupied, 0", "10 occupied, 90", False),
         ):
             with self.subTest(low=low), tempfile.TemporaryDirectory() as directory:
                 yaml_path = Path(directory) / "abc.yaml"
@@ -671,10 +671,13 @@ class TestQuickstartCli(unittest.TestCase):
                 self.assertIsNone(
                     QUICKSTART.generate_occupancy_map(Path("m.pcd"), yaml_path, run)
                 )
-                self.assertEqual(bands[-1], ("abc", chosen))
+                # Last, because it marks the pair as finished.
+                self.assertEqual(bands[-1], ("abc", "0.4"))
+                self.assertEqual(("abc_high", "2.0") in bands, "93" in low)
                 self.assertEqual(
                     sorted(p.name for p in yaml_path.parent.iterdir()),
-                    ["abc.pgm", "abc.yaml"],
+                    ["abc.pgm", "abc.yaml"]
+                    + (["abc_high.pgm", "abc_high.yaml"] if second else []),
                 )
 
     def test_global_candidates_are_seeded_at_the_ground_by_default(self):

@@ -144,6 +144,10 @@ def generate_launch_description():
             description='Occupancy grid YAML for the G2 BBS_2D search '
                         '(ros2 run lidar_localization_ros2 generate_occupancy_map_from_pcd).'),
         DeclareLaunchArgument(
+            'g2_second_occupancy_yaml', default_value='',
+            description='Another grid of the same map and resolution, say of a higher band: '
+                        'the G2 search looks in both, registration ranks the answers.'),
+        DeclareLaunchArgument(
             'map_path', default_value='',
             description='3D map PCD/PLY for optional G2 NDT registration scoring.'),
         DeclareLaunchArgument(
@@ -555,6 +559,8 @@ def generate_launch_description():
         output='screen',
         parameters=[{
             'occupancy_yaml': occupancy_yaml,
+            'second_occupancy_yaml': ParameterValue(
+                LaunchConfiguration('g2_second_occupancy_yaml'), value_type=str),
             'cloud_topic': cloud_topic,
             'global_frame_id': global_frame_id,
             'base_frame_id': base_frame_id,

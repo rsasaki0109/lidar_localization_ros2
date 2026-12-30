@@ -19,7 +19,8 @@ Without a known pose, quickstart searches the whole map. It generates the 2D occ
 grid that the G2 BBS_2D engine needs from the point cloud map (points from 0.4 m to
 2.0 m above the ground are obstacles, so ceilings and tree canopy are not). Where that leaves
 more than 80 % of the seen cells occupied, as among trees and bushes, any scan matches
-anywhere; if points from 2 m to 5 m leave fewer, the grid is made from those. It is cached
+anywhere; if points from 2 m to 5 m leave fewer, the search looks in a grid of those as well
+(`<name>_high.yaml` beside the first) and registration ranks the places of both. It is cached
 under `~/.cache/lidar_localization_ros2/occupancy/` by map contents:
 
 ```bash

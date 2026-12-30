@@ -21,9 +21,10 @@ pose by hand.
   preferred a wrong place. The gate was never open with the pose more than 2 m off. Before, the pose did
   not come back after the second and third cover. With the registered pose (below), one of two more replays
   recovered from all three covers. The new defaults:
-  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % it is
-    now made from the points 2-5 m above the ground if fewer cells are occupied then (docs/quickstart.md).
-    Cached grids are generated again.
+  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % the
+    search now also looks in a grid of the points 2-5 m above the ground, if fewer cells are occupied there
+    (new `g2_second_occupancy_yaml`; docs/quickstart.md). Such a search takes about twice as long. Cached
+    grids are generated again.
   - New G2 option `ndt_scan_retry_range` (`g2_ndt_scan_retry_range`; quickstart 30 m, elsewhere off):
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
@@ -31,8 +32,8 @@ pose by hand.
 - **quickstart starts at a wrong place less often.** The global search answers with the pose NDT registered
   instead of the raw search cell, which can be 1-2 m off (`--no-refine-global-candidates` for the earlier
   behaviour). Computed from every scan with the ground truth as odometry, starts more than 1 m off fell from
-  42 to 3 of 561 indoors (Go2) and from 35 to 5 of 217 outdoors (Koide `outdoor_hard_02b`), together with the
-  new grid (docs/benchmark.md). Also, a view with a similar place 1-2 m away is no longer confirmed by an
+  42 to 0 of 561 indoors (Go2) and from 35 to 0 of 217 outdoors (Koide `outdoor_hard_02b`), together with the
+  second grid (docs/benchmark.md). Also, a view with a similar place 1-2 m away is no longer confirmed by an
   earlier view that agrees only within 2 m.
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns

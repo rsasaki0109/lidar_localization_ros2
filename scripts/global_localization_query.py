@@ -477,6 +477,8 @@ class GridArea:
 
     occupancy_map: object
     matching_grid: np.ndarray
+    # The C++ search with this grid's pyramid built once; None for a cut-out.
+    map_searcher: object = None
 
 
 class TrustedPose:
@@ -663,8 +665,11 @@ def bbs3d_candidates(search_result) -> list[GlobalLocalizationCandidate]:
 class GlobalLocalizationEngine:
     """Loads map assets once and answers repeated scan queries."""
 
-    def __init__(self, config, occupancy_yaml=None):
+    def __init__(self, config, occupancy_yaml=None, second_occupancy_yaml=None):
         self.config = config
+        # Another grid of the same map (say, of another height band): each search
+        # looks in both, and registration ranks the candidates together.
+        self.second_grid = None
         self.candidate_source = normalize_candidate_source(config.candidate_source)
         self.occupancy_map = None
         self.matching_grid = None
@@ -704,6 +709,15 @@ class GlobalLocalizationEngine:
                 raise ValueError("occupancy_yaml is required when candidate_source=bbs")
             self._load_bbs(config, occupancy_yaml)
             self.backend = self._bbs_backend
+        if second_occupancy_yaml is not None:
+            if self.occupancy_map is None:
+                raise ValueError("second_occupancy_yaml needs occupancy_yaml")
+            self.second_grid = self._load_grid(config, second_occupancy_yaml)
+            if not math.isclose(
+                self.second_grid.occupancy_map.resolution_m,
+                self.occupancy_map.resolution_m,
+            ):
+                raise ValueError("the two occupancy grids differ in resolution")
         if config.near_search_radius_m > 0.0 and self.occupancy_map is None:
             raise ValueError("near_search_radius_m needs an occupancy grid")
         if (
@@ -768,20 +782,13 @@ class GlobalLocalizationEngine:
         self.backend = GLOBAL_SEARCH_ENGINE_BBS3D
 
     def _load_bbs(self, config, occupancy_yaml):
-        self.occupancy_map = bbs_engine.load_occupancy_map(Path(occupancy_yaml))
-        matching_grid = self.occupancy_map.occupied
-        for _ in range(max(0, config.dilate_cells)):
-            matching_grid = bbs_engine._dilate_one_cell(matching_grid)
-        self.matching_grid = matching_grid
-
         # Resolve the search backend once. The C++ module (bbs_cpp) is bit-exact
         # to bbs_engine.branch_and_bound_candidates and exposes the same call
         # signature and candidate attributes, so query() is backend-agnostic.
         self._bbs_backend = "python"
         self.backend_error = None
         self._search = bbs_engine.branch_and_bound_candidates
-        # The C++ search with the map's pyramid built once instead of per query.
-        self._bbs_map_searcher = None
+        self._bbs_map_searcher_type = None
         if config.use_cpp_backend:
             try:
                 _append_module_dirs("bbs_cpp")
@@ -790,12 +797,27 @@ class GlobalLocalizationEngine:
                 self._search = bbs_cpp.branch_and_bound_candidates
                 self._bbs_backend = "cpp"
                 # A bbs_cpp built before BbsMapSearcher still answers, slower.
-                if hasattr(bbs_cpp, "BbsMapSearcher"):
-                    self._bbs_map_searcher = bbs_cpp.BbsMapSearcher(
-                        matching_grid, config.pyramid_depth
-                    )
+                self._bbs_map_searcher_type = getattr(bbs_cpp, "BbsMapSearcher", None)
             except ImportError as exc:  # pragma: no cover - depends on build
                 self.backend_error = str(exc)
+        grid = self._load_grid(config, occupancy_yaml)
+        self.occupancy_map = grid.occupancy_map
+        self.matching_grid = grid.matching_grid
+        self._bbs_map_searcher = grid.map_searcher
+
+    def _load_grid(self, config, occupancy_yaml) -> GridArea:
+        occupancy_map = bbs_engine.load_occupancy_map(Path(occupancy_yaml))
+        matching_grid = occupancy_map.occupied
+        for _ in range(max(0, config.dilate_cells)):
+            matching_grid = bbs_engine._dilate_one_cell(matching_grid)
+        make_searcher = self._bbs_map_searcher_type
+        return GridArea(
+            occupancy_map,
+            matching_grid,
+            make_searcher(matching_grid, config.pyramid_depth)
+            if make_searcher
+            else None,
+        )
 
     def _init_registration_scorer(self, config):
         self.registration_scorer = None
@@ -1178,13 +1200,17 @@ class GlobalLocalizationEngine:
             return self._query_bbs(points_xyz, progress_callback)
         return self._query_bbs(points_xyz, progress_callback)
 
-    def grid_area(self, x_m: float, y_m: float, radius_m: float) -> GridArea | None:
-        """The grid within RADIUS_M of a map position along each grid axis."""
-        grid_map = self.occupancy_map
+    def grid_area(
+        self, x_m: float, y_m: float, radius_m: float, grid: GridArea | None = None
+    ) -> GridArea | None:
+        """The (first) grid within RADIUS_M of a map position along each grid axis."""
+        if grid is None:
+            grid = GridArea(self.occupancy_map, self.matching_grid)
+        grid_map = grid.occupancy_map
         c, s = math.cos(grid_map.origin_yaw_rad), math.sin(grid_map.origin_yaw_rad)
         dx, dy = x_m - grid_map.origin_x_m, y_m - grid_map.origin_y_m
         center = np.array([c * dx + s * dy, -s * dx + c * dy])
-        height, width = self.matching_grid.shape
+        height, width = grid.matching_grid.shape
         low = np.floor((center - radius_m) / grid_map.resolution_m).astype(int)
         high = np.ceil((center + radius_m) / grid_map.resolution_m).astype(int)
         x0, y0 = np.maximum(low, 0)
@@ -1200,7 +1226,7 @@ class GlobalLocalizationEngine:
                 origin_x_m=grid_map.origin_x_m + c * gx - s * gy,
                 origin_y_m=grid_map.origin_y_m + s * gx + c * gy,
             ),
-            np.ascontiguousarray(self.matching_grid[window]),
+            np.ascontiguousarray(grid.matching_grid[window]),
         )
 
     def query_near(self, points_xyz, x_m: float, y_m: float, radius_m=None):
@@ -1211,14 +1237,75 @@ class GlobalLocalizationEngine:
         area = self.grid_area(x_m, y_m, radius_m)
         if area is None:
             return None
-        return self._query_bbs2d(points_xyz, area=area)
+        second = (
+            self.grid_area(x_m, y_m, radius_m, self.second_grid)
+            if self.second_grid
+            else None
+        )
+        return self._query_bbs2d(points_xyz, area=area, second=second)
 
     def _query_bbs(self, points_xyz, progress_callback=None):
         if self.global_search_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
             return self._query_bbs3d(points_xyz, progress_callback)
-        return self._query_bbs2d(points_xyz, progress_callback)
+        return self._query_bbs2d(points_xyz, progress_callback, second=self.second_grid)
 
-    def _query_bbs2d(self, points_xyz, progress_callback=None, area=None):
+    def _search_grid(self, scan_xy, grid: GridArea, config, max_candidates, near):
+        """The best places of one grid by BBS, not registered yet."""
+        occupancy_map = grid.occupancy_map
+        resolution_m = occupancy_map.resolution_m
+        search_kwargs = {}
+        if self._bbs_backend == "cpp" and config.bbs_num_threads > 1:
+            search_kwargs["num_threads"] = int(config.bbs_num_threads)
+        search_kwargs["nms_radius_cells"] = round(
+            max(0.0, config.nms_radius_m) / resolution_m
+        )
+        if grid.map_searcher is not None:
+            grid_candidates = grid.map_searcher.search(
+                scan_xy,
+                resolution_m,
+                config.angular_resolution_rad,
+                max_candidates,
+                **search_kwargs,
+            )
+        else:
+            grid_candidates = self._search(
+                grid.matching_grid,
+                scan_xy,
+                resolution_m,
+                config.angular_resolution_rad,
+                config.pyramid_depth,
+                max_candidates * (NEAR_CANDIDATE_POOL if near else 1),
+                **search_kwargs,
+            )
+
+        candidates = []
+        for candidate in grid_candidates:
+            x_m, y_m = occupancy_map.grid_cell_center_to_world(
+                candidate.tx_cell, candidate.ty_cell
+            )
+            yaw_rad = bbs_engine.normalize_angle_rad(
+                occupancy_map.origin_yaw_rad + candidate.yaw_rad
+            )
+            bbs_score = candidate.score
+            candidates.append(
+                GlobalLocalizationCandidate(
+                    x_m=x_m,
+                    y_m=y_m,
+                    z_m=config.seed_z_m,
+                    yaw_rad=yaw_rad,
+                    score=bbs_score,
+                    hit_count=candidate.hit_count,
+                    point_count=candidate.point_count,
+                    bbs_score=bbs_score,
+                )
+            )
+        if near:
+            candidates = add_places_apart(
+                candidates, max_candidates, NEAR_CANDIDATES_PER_STRETCH, NEAR_STRETCH_M
+            )
+        return candidates
+
+    def _query_bbs2d(self, points_xyz, progress_callback=None, area=None, second=None):
         config = self.config
         if area is not None:
             config = dataclasses.replace(
@@ -1226,8 +1313,7 @@ class GlobalLocalizationEngine:
                 angular_resolution_rad=config.near_search_angular_resolution_rad,
                 max_scan_points=config.near_search_max_scan_points,
             )
-        occupancy_map = area.occupancy_map if area else self.occupancy_map
-        resolution_m = occupancy_map.resolution_m
+        resolution_m = self.occupancy_map.resolution_m
         scan_xy = bbs_engine.prepare_scan_xy(
             points_xyz,
             config.z_min_m,
@@ -1278,57 +1364,20 @@ class GlobalLocalizationEngine:
 
         if progress_callback is not None:
             progress_callback("search", 0, 1)
-        search_count = max_candidates * (NEAR_CANDIDATE_POOL if area else 1)
-        search_kwargs = {}
-        if self._bbs_backend == "cpp" and config.bbs_num_threads > 1:
-            search_kwargs["num_threads"] = int(config.bbs_num_threads)
-        search_kwargs["nms_radius_cells"] = round(
-            max(0.0, config.nms_radius_m) / resolution_m
-        )
-        if self._bbs_map_searcher is not None and area is None:
-            grid_candidates = self._bbs_map_searcher.search(
-                scan_xy,
-                resolution_m,
-                config.angular_resolution_rad,
-                max_candidates,
-                **search_kwargs,
+        grids = [
+            area
+            or GridArea(self.occupancy_map, self.matching_grid, self._bbs_map_searcher)
+        ]
+        # Only registration can rank the candidates of two grids together.
+        if second is not None and self.registration_scorer is not None:
+            grids.append(second)
+        candidates = [
+            candidate
+            for grid in grids
+            for candidate in self._search_grid(
+                scan_xy, grid, config, max_candidates, near=area is not None
             )
-        else:
-            grid_candidates = self._search(
-                area.matching_grid if area else self.matching_grid,
-                scan_xy,
-                resolution_m,
-                config.angular_resolution_rad,
-                config.pyramid_depth,
-                search_count,
-                **search_kwargs,
-            )
-
-        candidates = []
-        for candidate in grid_candidates:
-            x_m, y_m = occupancy_map.grid_cell_center_to_world(
-                candidate.tx_cell, candidate.ty_cell
-            )
-            yaw_rad = bbs_engine.normalize_angle_rad(
-                occupancy_map.origin_yaw_rad + candidate.yaw_rad
-            )
-            bbs_score = candidate.score
-            candidates.append(
-                GlobalLocalizationCandidate(
-                    x_m=x_m,
-                    y_m=y_m,
-                    z_m=config.seed_z_m,
-                    yaw_rad=yaw_rad,
-                    score=bbs_score,
-                    hit_count=candidate.hit_count,
-                    point_count=candidate.point_count,
-                    bbs_score=bbs_score,
-                )
-            )
-        if area is not None:
-            candidates = add_places_apart(
-                candidates, max_candidates, NEAR_CANDIDATES_PER_STRETCH, NEAR_STRETCH_M
-            )
+        ]
         if self.registration_scorer is not None:
             if progress_callback is not None:
                 progress_callback("scoring", 0, len(candidates))

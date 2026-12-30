@@ -521,6 +521,62 @@ def test_score_with_registration_rewrites_converged_candidate_pose():
         assert not unconverged.registration_refined
 
 
+class _DistanceScorer:
+    """Registers the better the closer a candidate is to the true position."""
+
+    def __init__(self, x: float, y: float):
+        self.x, self.y = x, y
+
+    def score_candidates(self, points_xyz, poses, *args, **kwargs):
+        return [
+            _FakeScoreResult(math.hypot(p[0] - self.x, p[1] - self.y), True, *p[:4])
+            for p in poses
+        ]
+
+
+def test_a_second_grid_adds_the_places_the_first_one_hides():
+    with tempfile.TemporaryDirectory() as tmp:
+        clear = write_occupancy_map(Path(tmp))
+        true_x, true_y, true_yaw = 6.0, 11.0, math.radians(30.0)
+        scan = make_scan(clear, true_x, true_y, true_yaw)
+        # Undergrowth: every cell occupied, so any scan matches anywhere.
+        dense_dir = Path(tmp) / "dense"
+        dense_dir.mkdir()
+        dense = write_occupancy_map(dense_dir)
+        Image.fromarray(np.zeros((60, 60), dtype=np.uint8), mode="L").save(
+            dense_dir / "map.pgm"
+        )
+        config = glq.GlobalLocalizationConfig(
+            angular_resolution_rad=math.radians(15.0),
+            max_candidates=4,
+            min_range_m=1.0,
+            near_search_radius_m=20.0,
+        )
+
+        def top_error(result):
+            top = result.candidates[0]
+            return math.hypot(top.x_m - true_x, top.y_m - true_y)
+
+        one = glq.GlobalLocalizationEngine(config, occupancy_yaml=dense)
+        both = glq.GlobalLocalizationEngine(
+            config, occupancy_yaml=dense, second_occupancy_yaml=clear
+        )
+        # Without registration nothing can rank the two grids' answers together.
+        assert len(both.query(scan).candidates) <= 4
+        for engine in (one, both):
+            engine.registration_scorer = _DistanceScorer(true_x, true_y)
+        assert top_error(one.query(scan)) > 2.0
+        assert top_error(both.query(scan)) < 1.0
+        assert top_error(both.query_near(scan, 8.0, 10.0)) < 1.0
+
+        coarse = dense_dir / "coarse.yaml"
+        coarse.write_text(dense.read_text().replace("0.5\n", "0.2\n", 1))
+        with pytest.raises(ValueError, match="resolution"):
+            glq.GlobalLocalizationEngine(
+                config, occupancy_yaml=dense, second_occupancy_yaml=coarse
+            )
+
+
 def test_score_with_registration_keeps_raw_pose_by_default():
     with tempfile.TemporaryDirectory() as tmp:
         yaml_path = write_occupancy_map(Path(tmp))

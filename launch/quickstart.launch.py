@@ -19,6 +19,7 @@ import yaml
 # More G2 and supervisor parameters: launch argument, node parameter, type, default (the
 # node's own). docs/global_localization.md describes them.
 G2_ARGUMENTS = (
+    ("g2_second_occupancy_yaml", "second_occupancy_yaml", str, ""),
     ("g2_near_search_radius_m", "near_search_radius_m", float, "0.0"),
     ("g2_near_search_retry_radius_m", "near_search_retry_radius_m", float, "0.0"),
     ("g2_near_search_min_inlier_ratio", "near_search_min_inlier_ratio", float, "0.5"),

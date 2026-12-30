@@ -64,9 +64,9 @@ AUTO_OCCUPANCY_MAX_OBSTACLE_HEIGHT_M = 2.0
 AUTO_OCCUPANCY_INFLATE_RADIUS_M = 0.6
 
 # Under trees, bushes or on rough ground nearly every cell of that grid is occupied: any
-# scan matches anywhere. Above this share of the observed cells the band above the
-# undergrowth is tried as well, and used if it is below. On Koide outdoor_kidnap the
-# shares are 0.93 and 0.53.
+# scan matches anywhere. Above this share of the observed cells the search also looks in
+# a grid of the band above the undergrowth, if that one is below. On the outdoor map of
+# Koide the shares are 0.93 and 0.53. Neither grid finds every place the other does.
 MAX_OCCUPIED_SHARE = 0.8
 HIGH_OCCUPANCY_ARGUMENTS = (
     "--obstacle-height-m",
@@ -99,11 +99,16 @@ def cached_occupancy_map(
     """Occupancy YAML for these map contents (renaming the map keeps it)."""
     identity = model.compute_map_identity(map_path)
     suffix = (
-        "_v2"  # before v2 the default grid was always the low band
+        "_v3"  # from v3 on with second_occupancy_map where it is needed
         if inflate_radius_m == AUTO_OCCUPANCY_INFLATE_RADIUS_M
         else f"_inflate{inflate_radius_m:g}"
     )
     return cache_dir / f"{identity.sha256[:16]}{suffix}.yaml"
+
+
+def second_occupancy_map(yaml_path: Path) -> Path:
+    """The grid of the band above the undergrowth, beside a generated grid."""
+    return yaml_path.with_name(f"{yaml_path.stem}_high.yaml")
 
 
 def occupied_share(output: str) -> float | None:
@@ -123,8 +128,8 @@ def generate_occupancy_map(
 ) -> str | None:
     """Write yaml_path from the point cloud map; return an error, or None.
 
-    With the default inflation, a grid that is nearly all occupied is replaced by one of
-    the band above the undergrowth when that one is not.
+    With the default inflation, a grid that is nearly all occupied gets a second one of
+    the band above the undergrowth beside it (second_occupancy_map) when that one is not.
     """
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -161,21 +166,24 @@ def generate_occupancy_map(
     )
     if inflate_radius_m != AUTO_OCCUPANCY_INFLATE_RADIUS_M:
         return generate(yaml_path.stem, low)[0]
-    # yaml_path marks a finished grid, so what decides about it has names of its own.
+    # yaml_path marks a finished pair, so it is written last.
+    second = second_occupancy_map(yaml_path)
     trial = f"{yaml_path.stem}_trial"
+    keep_second = False
     try:
         error, share = generate(trial, low)
         if error:
             return error
-        arguments = low
         if share is not None and share > MAX_OCCUPIED_SHARE:
-            error, high_share = generate(trial, HIGH_OCCUPANCY_ARGUMENTS)
-            if not error and high_share is not None and high_share < MAX_OCCUPIED_SHARE:
-                arguments = HIGH_OCCUPANCY_ARGUMENTS
-        return generate(yaml_path.stem, arguments)[0]
+            error, high_share = generate(second.stem, HIGH_OCCUPANCY_ARGUMENTS)
+            keep_second = (
+                not error and high_share is not None and high_share < MAX_OCCUPIED_SHARE
+            )
+        return generate(yaml_path.stem, low)[0]
     finally:
-        for suffix in (".yaml", ".pgm"):
-            (yaml_path.parent / f"{trial}{suffix}").unlink(missing_ok=True)
+        for name in (trial,) if keep_second else (trial, second.stem):
+            for suffix in (".yaml", ".pgm"):
+                (yaml_path.parent / f"{name}{suffix}").unlink(missing_ok=True)
 
 
 CLOUD_TYPE = "sensor_msgs/msg/PointCloud2"
@@ -1038,6 +1046,7 @@ def launch_parts(args, config_args, config_path: Path, state_path: Path):
         "occupancy_yaml": str(Path(args.occupancy_yaml).expanduser().resolve())
         if args.occupancy_yaml
         else "",
+        "g2_second_occupancy_yaml": getattr(args, "second_occupancy_yaml", ""),
         "reference_csv": str(Path(args.reference_csv).expanduser().resolve())
         if args.reference_csv
         else "",
@@ -1135,7 +1144,8 @@ def launch_parts(args, config_args, config_path: Path, state_path: Path):
     parts.extend(
         f"{key}:={value}"
         for key, value in values.items()
-        if not (key in {"occupancy_yaml", "reference_csv"} and value == "")
+        if value != ""
+        or key not in {"occupancy_yaml", "reference_csv", "g2_second_occupancy_yaml"}
     )
     return parts
 
@@ -1407,6 +1417,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cached = cached_occupancy_map(
             map_path, default_occupancy_dir(), args.occupancy_inflate_radius_m
         )
+        second = second_occupancy_map(cached)
         if cached.is_file():
             args.occupancy_yaml = str(cached)
             occupancy_note = f"{cached} (cached for this map)"
@@ -1424,6 +1435,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             else:
                 args.occupancy_yaml = str(cached)
                 occupancy_note = f"{cached} (generated from the map)"
+        if args.occupancy_yaml and second.is_file():
+            args.second_occupancy_yaml = str(second)
+            occupancy_note += f", and {second.name} above the undergrowth"
 
     config_args = _config_args(args, cloud_topic, imu_topic)
     validation_error = config_tool.validate_args(config_args)

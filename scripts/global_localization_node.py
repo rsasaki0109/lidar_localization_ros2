@@ -113,6 +113,7 @@ class GlobalLocalizationNode(Node):
         super().__init__("global_localization_node")
 
         self.declare_parameter("occupancy_yaml", "")
+        self.declare_parameter("second_occupancy_yaml", "")
         self.declare_parameter("cloud_topic", "cloud")
         self.declare_parameter("global_frame_id", "map")
         # The scan is moved into base_frame_id and levelled with the roll and
@@ -215,6 +216,7 @@ class GlobalLocalizationNode(Node):
         occupancy_yaml = (
             self.get_parameter("occupancy_yaml").get_parameter_value().string_value
         )
+        second_occupancy_yaml = str(self.get_parameter("second_occupancy_yaml").value)
         if candidate_source.strip().lower() == "bbs" and not occupancy_yaml:
             raise RuntimeError(
                 "occupancy_yaml parameter is required when candidate_source=bbs "
@@ -326,7 +328,11 @@ class GlobalLocalizationNode(Node):
             },
         )
         self.engine = GlobalLocalizationEngine(
-            config, occupancy_yaml=Path(occupancy_yaml) if occupancy_yaml else None
+            config,
+            occupancy_yaml=Path(occupancy_yaml) if occupancy_yaml else None,
+            second_occupancy_yaml=Path(second_occupancy_yaml)
+            if second_occupancy_yaml
+            else None,
         )
         if config.use_cpp_backend and self.engine.backend != "cpp":
             self.get_logger().warn(

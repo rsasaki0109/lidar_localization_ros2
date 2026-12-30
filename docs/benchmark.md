@@ -974,22 +974,27 @@ startup differs from the next. So the search answered the scans of a recording o
 policy was run from every one of them with quickstart's settings and at most 6 answers. This checks the
 search and the policy only: the ground truth served as odometry and levelled the scans.
 
-"v1.16.1" is its grid, no registration retry and the raw cell; "low grid" and "new grid" are the grids
-of v1.16.1 and after it ([quickstart](quickstart.md)).
+"v1.16.1" is its grid (points 0.4-2 m above the ground), no registration retry and the raw cell; the "high
+grid" is of the points 2-5 m above it ([quickstart](quickstart.md)). "Both" is what quickstart does now.
 
 | recording | starts | setting | < 0.5 m | 0.5-1 m | > 1 m off | manual pose |
 |---|---|---|---|---|---|---|
 | Go2 EIL_Box and EIL_Mix (JEPLO), map built from EIL_Mix | 561 | v1.16.1 | 413 | 38 | 42 | 68 |
-| | | new grid, raw cell | 418 | 46 | 36 | 61 |
-| | | **new grid, registered pose** | 461 | 28 | 3 | 69 |
+| | | high grid, raw cell | 418 | 46 | 36 | 61 |
+| | | high grid, registered pose | 461 | 28 | 3 | 69 |
+| | | **both grids, registered pose** | 469 | 30 | 0 | 62 |
 | Koide `outdoor_hard_02b` | 217 | v1.16.1 | 44 | 32 | 35 | 106 |
-| | | new grid, raw cell | 84 | 25 | 20 | 88 |
-| | | **new grid, registered pose** | 121 | 0 | 5 | 91 |
+| | | high grid, raw cell | 84 | 25 | 20 | 88 |
+| | | high grid, registered pose | 121 | 0 | 5 | 91 |
+| | | **both grids, registered pose** | 138 | 0 | 0 | 79 |
 
 A raw cell can lie 1-2 m from where its scan registers. Two raw cells had to agree within 2 m only, which
-holds the right place and a similar one next to it; registered poses must agree within 0.5 m.
+holds the right place and a similar one next to it; registered poses must agree within 0.5 m. Neither grid
+finds every place the other does: started live at the head of `outdoor_hard_02b`, the low grid alone found
+it in 6 of 6 runs, the high grid alone in 3 of 6 (no wrong start). (Go2 with both grids: computed by
+merging the answers of the two.)
 
-Replayed live with the registered pose, 16 starts at six points of the two Go2 recordings: 14 within
+Replayed live with the high grid and the registered pose, 16 starts at six points of the two Go2 recordings: 14 within
 0.1 m, one 1.0 m off, one asked for a manual pose. On the covered LiDAR of Koide `outdoor_kidnap_a`, two
 full replays: the gate was never open with the pose more than 2 m off, the first two covers were recovered
 in both, and the third in one; in the other a wrong place was chosen after it, with the gate shut to the end.

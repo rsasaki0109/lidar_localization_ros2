@@ -57,7 +57,9 @@ again from the sensor plane up with 1024 points, 32 candidates and NDT-refined p
 each answer reports `sparse_band_search`), `max_range_m` (launch arg
 `g2_max_range_m`, default 0 = off: the 2D search drops scan points beyond this range, for a map
 that ends closer to the road than the LiDAR sees; `ndt_scan_max_range` below does the same for the
-registration), `max_scan_points`, `angular_resolution_deg`, `pyramid_depth`,
+registration), `second_occupancy_yaml` (launch arg `g2_second_occupancy_yaml`, default none: another
+grid of the same map and resolution, say of a higher band; each search looks in both and registration
+ranks the candidates together, which about doubles the query time), `max_scan_points`, `angular_resolution_deg`, `pyramid_depth`,
 `max_candidates`, `nms_radius_m` (node default 2.0 m; launch arg `g2_nms_radius_m`,
 3.0 m; quickstart `--global-nms-radius-m`, 3.0 m, or 1.5 m with odometry prediction),
 `registration_refine_candidates` (node param;
