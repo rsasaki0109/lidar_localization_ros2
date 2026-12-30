@@ -66,7 +66,8 @@ them. The ones to know:
 | `min_track_scans`, `dynamic_speed_mps`, `motion_ratio` | 5, 0.3, 4 | a track is dynamic after 5 scans, at 0.3 m/s or more over the last 2 s (`motion_window_sec`), when that speed is 4 times its standard error: what jumps about without going anywhere is not a mover |
 | `dynamic_displacement_m` | 1.0 | a track this far from where it began, moving clearly (twice `motion_ratio`), stays dynamic when it stops; before that it is dropped when its motion fades (`motion_keep_ratio`, 2.5) |
 | `background_sec`, `background_share` | 1.5, 0.5 | where the map has no ground within 3 m, a voxel (0.4 m) occupied more than half of about the last 1.5 s is structure; 0 s turns it off |
-| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles |
+| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles, unless more than half of their points (`vehicle_walker_share`) are people seen walking |
+| `person_top_m`, `canopy_gap_m` | 2.1, 0.4 | in a cluster, points above this height go when a gap this big is under them: branches over a person |
 | `merge_gap_m` | 0 (off) | dynamic clusters this close (the gap between their x, y bounds) are one detection; it also joins neighbours in a crowd |
 
 **The pose.** In `detect` mode (`pose_source:=auto`) the detector asks TF for
@@ -145,11 +146,11 @@ plugin (`ros-$ROS_DISTRO-vision-msgs-rviz-plugins`) beside `dynamic_points`.
 See the [measurement in benchmark.md](benchmark.md#map-difference-object-detection-with-the-localizers-pose-2026-11-30)
 and [its update](benchmark.md#map-difference-detector-people-in-a-crowd-told-apart-2026-12-30)
 for numbers (Koide `outdoor_hard_02b`, 150 simulated people): where the localization
-is within 0.3 m the detector finds about 70% of the visible people with 83% of its
+is within 0.3 m the detector finds 64-70% of the visible people with 83% of its
 boxes right (a lower bound: a box on a person with fewer than 10 points counts as
 wrong); the boxes get worse as the pose does; track ids change often (10% of the
 matches); about half of the fast vehicles are found; and before the injected people
-start it reports 3-6 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
+start it reports 3-7 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
 exits there. In short:
 
 - **It needs a map without the objects, and a pose.** A person standing in the map's

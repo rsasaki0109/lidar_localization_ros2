@@ -146,6 +146,10 @@ class FilterParams:
     vehicle_cell_m: float = 1.0
     vehicle_gate_m: float = 2.0
     vehicle_noise_m: float = 0.5
+    vehicle_walker_share: float = 0.5
+    vehicle_min_points: int = 10
+    person_top_m: float = 2.1
+    canopy_gap_m: float = 0.4
     max_coast_sec: float = 1.5
     min_track_scans: int = 5
     dynamic_speed_mps: float = 0.3
@@ -335,6 +339,20 @@ def group_clusters(xy: np.ndarray, labels: np.ndarray):
     hi = np.maximum.reduceat(ordered, starts, axis=0)
     centroids = np.add.reduceat(ordered, starts, axis=0) / counts[:, None]
     return np.split(order, starts[1:]), centroids, hi - lo
+
+
+def under_canopy(height: np.ndarray, top: float, gap: float) -> np.ndarray:
+    """Which points of a cluster (HEIGHT over the ground) are not something hanging
+    over it: the points above TOP go when nothing fills a GAP below them, as between a
+    person and the branches overhead. A truck is filled all the way up."""
+    keep = np.ones(len(height), dtype=bool)
+    if gap <= 0.0 or not (height > top).any() or not (height <= top).any():
+        return keep
+    levels = np.sort(height)
+    jumps = np.flatnonzero((np.diff(levels) >= gap) & (levels[1:] > top))
+    if len(jumps):
+        keep = height <= levels[jumps[0]]
+    return keep
 
 
 def split_clusters(
@@ -763,26 +781,37 @@ class DynamicObjectFilter:
             p.split_sigma_m,
             p.split_saddle_ratio,
         )
-        # Fast clusters are vehicles, tracked and reported whole; the rest in parts.
-        members, tracks, vehicle_centroids = self._vehicles(stamp, world)
-        vehicle = np.zeros(len(world), dtype=bool)
-        for m in members:
-            vehicle[m] = True
-        centroids, extents = [], []
+        members, centroids, extents = [], [], []
         for m, centroid, size in zip(*group_clusters(world[:, :2], labels)):
-            if (
-                len(m) < p.min_cluster_points
-                or vehicle[m[0]]
-                or not self._plausible(size)
-            ):
+            under = under_canopy(height[m], p.person_top_m, p.canopy_gap_m)
+            if not under.all() and under.sum() >= p.min_cluster_points:
+                m = m[under]
+                centroid = world[m, :2].mean(axis=0)
+                size = np.ptp(world[m, :2], axis=0)
+            if len(m) < p.min_cluster_points or not self._plausible(size):
                 continue
             members.append(m)
             centroids.append(centroid)
             extents.append(math.hypot(*size))
         centroids = np.array(centroids).reshape(-1, 2)
+        assigned = self.tracker.update(stamp, centroids, extents)
+        # Fast clusters are vehicles, reported whole instead of their parts. A group of
+        # people can look fast as they join and leave it, but they are seen walking.
+        walking = np.zeros(len(world), dtype=bool)
+        for m, track in zip(members, assigned):
+            if track.dynamic and math.hypot(*track.x[2:]) < p.vehicle_min_speed_mps:
+                walking[m] = True
+        vehicles, vehicle_tracks, vehicle_centroids = self._vehicles(
+            stamp, world, walking
+        )
+        vehicle = np.zeros(len(world), dtype=bool)
+        for m in vehicles:
+            vehicle[m] = True
+        parts = [i for i, m in enumerate(members) if not vehicle[m[0]]]
+        members = vehicles + [members[i] for i in parts]
+        assigned = vehicle_tracks + [assigned[i] for i in parts]
+        centroids = np.vstack([vehicle_centroids, centroids[parts]])
         result.clusters = len(members)
-        assigned = tracks + self.tracker.update(stamp, centroids, extents)
-        centroids = np.vstack([vehicle_centroids, centroids])
         everything = self.tracker.tracks + self.vehicles.tracks
         dynamic = [t for t in everything if t.dynamic]
         result.tracks = len(everything)
@@ -828,16 +857,18 @@ class DynamicObjectFilter:
             and float(size[0] * size[1]) <= p.max_cluster_area_m2
         )
 
-    def _vehicles(self, stamp: float, world: np.ndarray):
+    def _vehicles(self, stamp: float, world: np.ndarray, walking: np.ndarray):
         """The clusters (point indices) that move like a vehicle, their tracks and
-        their centroids. The cells are coarser: a car 25 m away is a few dozen points over 4 m."""
+        their centroids. The cells are coarser: a car 25 m away is a few dozen points
+        over 4 m. A cluster with more than ``vehicle_walker_share`` of its points
+        WALKING is none."""
         p = self.params
         labels = cluster_cells(world[:, :2], p.vehicle_cell_m)
         members, centroids, extents = [], [], []
         for m, centroid, size in zip(*group_clusters(world[:, :2], labels)):
             extent = math.hypot(*size)
             if (
-                len(m) >= p.min_cluster_points
+                len(m) >= p.vehicle_min_points
                 and extent >= p.vehicle_extent_m
                 and self._plausible(size)
             ):
@@ -849,7 +880,11 @@ class DynamicObjectFilter:
         self.vehicles.next_id = self.tracker.next_id
         tracks = self.vehicles.update(stamp, centroids, extents)
         self.tracker.next_id = self.vehicles.next_id
-        fast = [i for i, t in enumerate(tracks) if t is not None and t.dynamic]
+        fast = [
+            i
+            for i, t in enumerate(tracks)
+            if t.dynamic and walking[members[i]].mean() <= p.vehicle_walker_share
+        ]
         return [members[i] for i in fast], [tracks[i] for i in fast], centroids[fast]
 
     @staticmethod

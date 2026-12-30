@@ -411,6 +411,19 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual(len(background.keys), 1)
 
 
+class CanopyTest(unittest.TestCase):
+    def test_only_what_hangs_over_a_gap_goes(self):
+        person = [0.3, 0.6, 0.9, 1.2, 1.5]
+        for heights, kept in (
+            ([*person, 2.6, 2.8], 5),
+            (person, 5),
+            ([0.5, 0.8, 1.1, 1.4, 1.7, 2.0, 2.3, 2.6, 2.9], 9),  # a truck's side
+            ([2.5, 2.8], 2),
+        ):
+            keep = dof.under_canopy(np.array(heights), 2.1, 0.4)
+            self.assertEqual(int(keep.sum()), kept)
+
+
 class ScenesTest(unittest.TestCase):
     """Whole scans, the sensor 1.5 m over the origin."""
 
@@ -439,6 +452,33 @@ class ScenesTest(unittest.TestCase):
         self.assertEqual(len(found), 2)
         y = sorted(d.center[1] for d in found)
         np.testing.assert_allclose(y, [5.0, 5.9], atol=0.15)
+
+    def test_branches_over_a_walker_are_not_in_the_box(self):
+        rng = np.random.default_rng(7)
+
+        def scene(k):
+            branch = rng.uniform([-0.4, -0.4, 2.6], [0.4, 0.4, 3.6], (40, 3))
+            x = 0.1 * k
+            return np.vstack([_person(x, 5.0, rng), branch + np.array([x, 5.0, 0.0])])
+
+        found = self._run(scene)
+        self.assertEqual(len(found), 1)
+        self.assertLess(found[0].center[2] + 0.5 * found[0].size[2], 1.8)
+
+    def test_a_walking_group_is_not_a_vehicle(self):
+        # People 1.2 m apart in a line, joined by one more at its front every scan:
+        # the middle of the group runs ahead at several m/s, the people walk.
+        rng = np.random.default_rng(8)
+
+        def scene(k):
+            n = 2 + k // 4
+            return np.vstack(
+                [_person(0.1 * k + 1.2 * i - 5.0, 5.0, rng, 40) for i in range(n)]
+            )
+
+        for scans in (20, 24, 28):
+            for found in self._run(scene, scans):
+                self.assertLess(np.hypot(*found.size[:2]), 1.5)
 
     def test_a_fast_sparse_car_is_one_box(self):
         rng = np.random.default_rng(5)

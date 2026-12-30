@@ -3052,6 +3052,18 @@ at 1x), before and after in turn, one run each:
 - A vehicle is still missed about half of the time, a person who stops soon after
   starting is dropped, and `filter` mode was not measured again.
 
+**Vehicle boxes round groups, and branches in a person's box (same day).** A group that
+people join and leave has a centre that runs ahead of them, and was taken for a vehicle;
+branches over a person were part of the box. A vehicle is now refused when more than half
+of its points are people seen walking, and points over 2.1 m go when a 0.4 m gap is under
+them. Offline at ground-truth poses, 40-59 s, seed 3: boxes wider than 1.5 m from 1.2 to
+0.7 a scan, taller than 2.1 m from 2.7 to 0.9, objects P / R 85% / 76% and 84% / 77%.
+Live, one run each, under 0.3 m: seed 1 P / R 83% / 70%, seed 3 83% / 64% (70% above); the
+two pooled 83% / 67%, 10% ID switches, 7.0 detections per scan before the people (4.6
+above). Offline the people's recall did not fall in any window, so the live difference is most
+likely the spread between runs, which one run each cannot show. Latency (median / p95 s)
+0.36 / 0.76 and 0.66 / 1.45.
+
 ### Failure modes
 
 | failure | where | load |
