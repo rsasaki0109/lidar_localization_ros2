@@ -17,7 +17,9 @@ ros2 run lidar_localization_ros2 quickstart.py \
 
 Without a known pose, quickstart searches the whole map. It generates the 2D occupancy
 grid that the G2 BBS_2D engine needs from the point cloud map (points from 0.4 m to
-2.0 m above the ground are obstacles, so ceilings and tree canopy are not) and caches it
+2.0 m above the ground are obstacles, so ceilings and tree canopy are not). Where that leaves
+more than 80 % of the seen cells occupied, as among trees and bushes, any scan matches
+anywhere; if points from 2 m to 5 m leave fewer, the grid is made from those. It is cached
 under `~/.cache/lidar_localization_ros2/occupancy/` by map contents:
 
 ```bash

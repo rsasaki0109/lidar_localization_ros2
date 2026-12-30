@@ -231,3 +231,19 @@ def parse_stop_tasks(text: str) -> tuple:
             f"unknown watchdog task(s) {unknown}; known: {sorted(_WATCHDOG_TASKS)}"
         )
     return tasks
+
+
+def input_health_params(
+    tasks: str, health_timeout_sec: float, localizer_name: str
+) -> GateParams:
+    """For the supervisor, which holds its searches while the localizer's inputs fail.
+
+    Its own unverified reset is no such fault: holding for it, it never verified it.
+    """
+    return GateParams(
+        stop_tasks=parse_stop_tasks(tasks),
+        health_timeout_sec=health_timeout_sec,
+        resume_hold_sec=0.0,
+        localizer_name=localizer_name,
+        stop_on_unverified_reset=False,
+    )

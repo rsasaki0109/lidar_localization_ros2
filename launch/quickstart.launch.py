@@ -27,6 +27,7 @@ G2_ARGUMENTS = (
     ("g2_bbs_num_threads", "bbs_num_threads", int, "1"),
     ("g2_ndt_num_threads", "ndt_num_threads", int, "1"),
     ("g2_ndt_scan_max_range", "ndt_scan_max_range", float, "0.0"),
+    ("g2_ndt_scan_retry_range", "ndt_scan_retry_range", float, "0.0"),
     ("g2_ndt_scan_voxel_leaf_size", "ndt_scan_voxel_leaf_size", float, "1.0"),
     ("g2_ndt_target_voxel_leaf_size", "ndt_target_voxel_leaf_size", float, "0.2"),
     ("g2_ndt_local_map_radius", "ndt_local_map_radius", float, "150.0"),

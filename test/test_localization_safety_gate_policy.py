@@ -195,6 +195,16 @@ class TestResetVerificationHold(unittest.TestCase):
         report(policy, 90.0)
         self.assertTrue(policy.evaluate(90.0).allowed)
 
+    def test_the_supervisor_does_not_wait_for_its_own_verification(self):
+        policy = gp.SafetyGatePolicy(
+            gp.input_health_params("cloud input,processing", 3.0, NODE)
+        )
+        report(policy, 1.0)
+        self.verification(policy, 1.0, 2)
+        self.assertTrue(policy.evaluate(1.0).allowed)
+        report(policy, 2.0, {"cloud input": 2})
+        self.assertFalse(policy.evaluate(2.0).allowed)
+
     def test_an_unverified_reset_is_ignored_when_asked(self):
         policy = gp.SafetyGatePolicy(gp.GateParams(stop_on_unverified_reset=False))
         report(policy, 1.0)

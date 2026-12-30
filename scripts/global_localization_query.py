@@ -151,6 +151,11 @@ class GlobalLocalizationConfig:
     # frame. Returns from beyond where the map was built have no map point near
     # them, and their squared distances outweigh the rest of the fitness score.
     ndt_scan_max_range: float = 0.0
+    # Opt-in (0 = off): when no candidate fits clearly best, register them again with
+    # only the scan points within this shorter range (m), and use that ranking if one
+    # does then. Near points are enough where the map ends close by; elsewhere the
+    # far ones tell places apart, so they are tried first.
+    ndt_scan_retry_range: float = 0.0
     # Opt-in (WP3): seed candidates from a reference trajectory near the query
     # stamp instead of map-wide BBS. Requires reference_csv and scan_stamp_sec
     # on each query; pair with registration scoring for ranking.
@@ -241,6 +246,32 @@ def level_attitude(rotation: np.ndarray) -> tuple[float, float, np.ndarray]:
     rx = np.array([[1.0, 0.0, 0.0], [0.0, cr, -sr], [0.0, sr, cr]])
     ry = np.array([[cp, 0.0, sp], [0.0, 1.0, 0.0], [-sp, 0.0, cp]])
     return roll, pitch, ry @ rx
+
+
+# A registration is clear when it fits this well (mean squared distance, m^2) and at
+# most half as badly as every candidate of another place.
+CLEAR_MAX_FITNESS = 1.5
+RETRY_MAX_FITNESS = 0.5
+CLEAR_FITNESS_RATIO = 0.5
+CLEAR_MIN_SEPARATION_M = 5.0
+
+
+def fits_clearly_best(ranked, max_fitness: float) -> bool:
+    """Whether the first of the registered candidates names one place."""
+
+    def fitness(candidate) -> float:
+        value = candidate.registration_fitness
+        return math.inf if value is None or not math.isfinite(value) else value
+
+    if not ranked or fitness(ranked[0]) > max_fitness:
+        return False
+    best = ranked[0]
+    return all(
+        fitness(best) <= CLEAR_FITNESS_RATIO * fitness(other)
+        for other in ranked[1:]
+        if math.hypot(other.x_m - best.x_m, other.y_m - best.y_m)
+        > CLEAR_MIN_SEPARATION_M
+    )
 
 
 def registration_scan_points(points_xyz, max_range_m: float):
@@ -682,6 +713,11 @@ class GlobalLocalizationEngine:
             raise ValueError(
                 "near_search_retry_radius_m must be below near_search_radius_m"
             )
+        if config.ndt_scan_retry_range > 0.0 and not (
+            config.ndt_scan_max_range <= 0.0
+            or config.ndt_scan_retry_range < config.ndt_scan_max_range
+        ):
+            raise ValueError("ndt_scan_retry_range must be below ndt_scan_max_range")
         if requested_engine == GLOBAL_SEARCH_ENGINE_BBS3D:
             self._load_bbs3d(config)
         self._init_registration_scorer(config)
@@ -942,11 +978,26 @@ class GlobalLocalizationEngine:
             return candidates
         if refine is None:
             refine = self.config.registration_refine_candidates
-
-        score_zs = [self._registration_seed_z(candidate) for candidate in candidates]
-        points_xyz = registration_scan_points(
-            points_xyz, self.config.ndt_scan_max_range
+        ranked = self._register(
+            points_xyz, candidates, refine, self.config.ndt_scan_max_range
         )
+        retry_range = self.config.ndt_scan_retry_range
+        if retry_range <= 0.0 or fits_clearly_best(ranked, CLEAR_MAX_FITNESS):
+            return ranked
+        near = self._register(points_xyz, candidates, refine, retry_range)
+        # With less of the scan a wrong place fits more easily: be stricter.
+        return near if fits_clearly_best(near, RETRY_MAX_FITNESS) else ranked
+
+    def _register(
+        self,
+        points_xyz,
+        candidates: list[GlobalLocalizationCandidate],
+        refine: bool,
+        max_range_m: float,
+    ) -> list[GlobalLocalizationCandidate]:
+        """CANDIDATES registered with the scan points within max_range_m, best first."""
+        score_zs = [self._registration_seed_z(candidate) for candidate in candidates]
+        points_xyz = registration_scan_points(points_xyz, max_range_m)
         starts = [
             (candidate.x_m, candidate.y_m, score_z, candidate.yaw_rad)
             for candidate, score_z in zip(candidates, score_zs)

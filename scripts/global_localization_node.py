@@ -185,6 +185,9 @@ class GlobalLocalizationNode(Node):
         self.declare_parameter("ndt_min_target_points", 100)
         # Opt-in (0 = off): score only scan points within this range (m).
         self.declare_parameter("ndt_scan_max_range", 0.0)
+        # When no candidate fits clearly best, register again with the points within
+        # this shorter range (m); 0 = off.
+        self.declare_parameter("ndt_scan_retry_range", 0.0)
         self.declare_parameter("registration_seed_z_m", 0.0)
         self.declare_parameter("registration_sensor_height_m", -1.0)
         # Opt-in: register each candidate also from the tilt of the map's ground
@@ -288,6 +291,9 @@ class GlobalLocalizationNode(Node):
                 self.get_parameter("ndt_min_target_points").value
             ),
             ndt_scan_max_range=float(self.get_parameter("ndt_scan_max_range").value),
+            ndt_scan_retry_range=float(
+                self.get_parameter("ndt_scan_retry_range").value
+            ),
             registration_seed_z_m=float(
                 self.get_parameter("registration_seed_z_m").value
             ),

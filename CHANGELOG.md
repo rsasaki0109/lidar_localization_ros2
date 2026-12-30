@@ -14,6 +14,16 @@ pose by hand.
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
+- **quickstart finds the place again on that recording.** With its defaults 3 of 22 scans named the right
+  place. In a replay of all three covers with `quickstart.py`'s defaults and RKO-LIO the pose is now back
+  within 2 m after each, where before it was not after the second and third. Changes to the defaults of quickstart:
+  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % it is
+    now made from the points 2-5 m above the ground if fewer cells are occupied then (docs/quickstart.md).
+    Cached grids are generated again.
+  - New G2 option `ndt_scan_retry_range` (`g2_ndt_scan_retry_range`; quickstart 30 m, elsewhere off):
+    when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
+    the LiDAR sees made the right place fit badly.
+  - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.
