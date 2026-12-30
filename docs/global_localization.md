@@ -61,11 +61,13 @@ registration), `max_scan_points`, `angular_resolution_deg`, `pyramid_depth`,
 `max_candidates`, `nms_radius_m` (node default 2.0 m; launch arg `g2_nms_radius_m`,
 3.0 m; quickstart `--global-nms-radius-m`, 3.0 m, or 1.5 m with odometry prediction),
 `registration_refine_candidates` (node param;
-launch arg `g2_registration_refine_candidates`, default `false`). When enabled,
+launch arg `g2_registration_refine_candidates`, default `false`; `quickstart.py` turns it on). When enabled,
 `g2_ndt_score` publishes each candidate's NDT-refined pose instead of the raw BBS
 cell center — required for the HDL hdl_400 recovery replay (raw poses up to ~3 m
-off) but harmful on Koide, where refinement can snap aliased hypotheses to
-locally-perfect alignments and collapse walk candidates onto one pose. Lower
+off). In 2026-07 it was harmful on Koide, where refinement can snap aliased hypotheses to
+locally-perfect alignments and collapse walk candidates onto one pose; with today's checks of a
+reset it recovered there
+([measured](benchmark.md#starts-from-every-scan-the-registered-pose-against-the-raw-cell)). Lower
 `nms_radius_m` keeps more near-by or alternate-yaw candidates for G3 candidate
 walking; higher values return more spatially diverse candidates. The suppression runs
 on the 2D search score, before NDT refinement: where an aliased place 1-3 m away scores
