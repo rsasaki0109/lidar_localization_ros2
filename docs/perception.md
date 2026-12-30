@@ -3,8 +3,9 @@
 `map_diff_object_detector.py` finds the things in a LiDAR scan that are not in the map
 and are moving, people and vehicles, and publishes them as boxes. It needs the map the
 localizer uses and the localizer's pose, and nothing else: no trained model, no
-second sensor. A scan is compared with the map; what is off the map is clustered,
-tracked in the map frame, and called dynamic once it has moved.
+second sensor. A scan is compared with the map; what is off the map is clustered, the
+clusters are cut into single people, tracked in the map frame, and called dynamic once
+they move steadily.
 
 It is a research tool, not a safety function. [Limits](#limits) lists what it misses.
 
@@ -61,8 +62,12 @@ them. The ones to know:
 | `ground_clearance_m`, `max_height_m` | 0.2, 4.0 | candidates between these heights over the map's local ground |
 | `min_range_m`, `max_range_m` | 1, 40 | |
 | `cluster_cell_m` | 0.3 | clusters are connected cells of this size in x, y |
-| `min_track_scans`, `dynamic_speed_mps`, `dynamic_displacement_m` | 5, 0.3, 1.0 | a track is dynamic after 5 scans at 0.3 m/s or more, or when it is 1 m from where it began |
-| `merge_gap_m` | 0.4 | dynamic clusters this close (the gap between their x, y bounds) are one detection: a person seen as legs, torso and arms |
+| `split_saddle_ratio` | 0.7 | a cluster is cut between two density peaks unless the density between them is this share of the lower one (two people side by side are two); 0 cuts nothing |
+| `min_track_scans`, `dynamic_speed_mps`, `motion_ratio` | 5, 0.3, 4 | a track is dynamic after 5 scans, at 0.3 m/s or more over the last 2 s (`motion_window_sec`), when that speed is 4 times its standard error: what jumps about without going anywhere is not a mover |
+| `dynamic_displacement_m` | 1.0 | a track this far from where it began, moving clearly (twice `motion_ratio`), stays dynamic when it stops; before that it is dropped when its motion fades (`motion_keep_ratio`, 2.5) |
+| `background_sec`, `background_share` | 1.5, 0.5 | where the map has no ground within 3 m, a voxel (0.4 m) occupied more than half of about the last 1.5 s is structure; 0 s turns it off |
+| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles |
+| `merge_gap_m` | 0 (off) | dynamic clusters this close (the gap between their x, y bounds) are one detection; it also joins neighbours in a crowd |
 
 **The pose.** In `detect` mode (`pose_source:=auto`) the detector asks TF for
 `map -> sensor` at the scan's stamp and holds the scan (and the ones behind it, so the
@@ -81,7 +86,7 @@ it a wrong `map -> odom`, and the boxes are then wrong by as much. That coupling
 measured below.
 
 **Cost.** The map is loaded and voxelised once at start (a few seconds for a campus
-map). A scan takes about 30 ms (90-100 ms at p95) with 150 people in view, on one core
+map). A scan takes about 40 ms (70-80 ms at p95) with 150 people in view, on one core
 of a 4-vCPU machine shared with the localizer and the odometry (the log's `ms` column).
 
 ## Scoring it against the simulator
@@ -138,20 +143,22 @@ plugin (`ros-$ROS_DISTRO-vision-msgs-rviz-plugins`) beside `dynamic_points`.
 ## Limits
 
 See the [measurement in benchmark.md](benchmark.md#map-difference-object-detection-with-the-localizers-pose-2026-11-30)
+and [its update](benchmark.md#map-difference-detector-people-in-a-crowd-told-apart-2026-12-30)
 for numbers (Koide `outdoor_hard_02b`, 150 simulated people): where the localization
-is within 0.3 m the detector finds about 62% of the visible people with 80% of its
-boxes right; the boxes get worse as the pose does; track ids change often (15% of
-the matches); and in a run without injected people it reports about 10 objects per
-scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
+is within 0.3 m the detector finds about 70% of the visible people with 83% of its
+boxes right (a lower bound: a box on a person with fewer than 10 points counts as
+wrong); the boxes get worse as the pose does; track ids change often (10% of the
+matches); about half of the fast vehicles are found; and before the injected people
+start it reports 3-6 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
 exits there. In short:
 
 - **It needs a map without the objects, and a pose.** A person standing in the map's
   recording is map. A lost localization moves every box.
-- **A person has to move first.** A track is dynamic after 5 scans and 0.3 m/s or
-  1 m of travel; a person who is standing still is not reported (it is static off-map),
+- **A person has to move first.** A track is dynamic after 5 scans of steady motion at
+  0.3 m/s or more; a person who is standing still is not reported (it is static off-map),
   and one who starts walking is reported after about half a second.
-- **One person can be several tracks**, and groups merge into one cluster: the box is
-  that of the cluster.
+- **One person can be several tracks**, and people closer than about half a metre can
+  still share a box.
 - **A real mover that is not in the ground truth is a false positive**, and anything
   moving that is in the map's volume (a door, a parked car that left) is missed or
   not.
