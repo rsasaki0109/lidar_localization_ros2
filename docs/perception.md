@@ -66,7 +66,8 @@ them. The ones to know:
 | `min_track_scans`, `dynamic_speed_mps`, `motion_ratio` | 5, 0.3, 4 | a track is dynamic after 5 scans, at 0.3 m/s or more over the last 2 s (`motion_window_sec`), when that speed is 4 times its standard error: what jumps about without going anywhere is not a mover |
 | `dynamic_displacement_m` | 1.0 | a track this far from where it began, moving clearly (twice `motion_ratio`), stays dynamic when it stops; before that it is dropped when its motion fades (`motion_keep_ratio`, 2.5) |
 | `background_sec`, `background_share` | 1.5, 0.5 | where the map has no ground within 3 m, a voxel (0.4 m) occupied more than half of about the last 1.5 s is structure; 0 s turns it off |
-| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles |
+| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles, unless more than half of their points (`vehicle_walker_share`) are people seen walking |
+| `person_top_m`, `canopy_gap_m` | 2.1, 0.4 | in a cluster, points above this height go when a gap this big is under them: branches over a person |
 | `merge_gap_m` | 0 (off) | dynamic clusters this close (the gap between their x, y bounds) are one detection; it also joins neighbours in a crowd |
 
 **The pose.** In `detect` mode (`pose_source:=auto`) the detector asks TF for
