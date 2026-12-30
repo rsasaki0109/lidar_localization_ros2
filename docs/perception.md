@@ -86,7 +86,7 @@ it a wrong `map -> odom`, and the boxes are then wrong by as much. That coupling
 measured below.
 
 **Cost.** The map is loaded and voxelised once at start (a few seconds for a campus
-map). A scan takes about 30 ms (90-100 ms at p95) with 150 people in view, on one core
+map). A scan takes about 40 ms (70-80 ms at p95) with 150 people in view, on one core
 of a 4-vCPU machine shared with the localizer and the odometry (the log's `ms` column).
 
 ## Scoring it against the simulator
@@ -143,20 +143,22 @@ plugin (`ros-$ROS_DISTRO-vision-msgs-rviz-plugins`) beside `dynamic_points`.
 ## Limits
 
 See the [measurement in benchmark.md](benchmark.md#map-difference-object-detection-with-the-localizers-pose-2026-11-30)
+and [its update](benchmark.md#map-difference-detector-people-in-a-crowd-told-apart-2026-12-30)
 for numbers (Koide `outdoor_hard_02b`, 150 simulated people): where the localization
-is within 0.3 m the detector finds about 62% of the visible people with 80% of its
-boxes right; the boxes get worse as the pose does; track ids change often (15% of
-the matches); and in a run without injected people it reports about 10 objects per
-scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
+is within 0.3 m the detector finds about 70% of the visible people with 83% of its
+boxes right (a lower bound: a box on a person with fewer than 10 points counts as
+wrong); the boxes get worse as the pose does; track ids change often (10% of the
+matches); about half of the fast vehicles are found; and before the injected people
+start it reports 3-6 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
 exits there. In short:
 
 - **It needs a map without the objects, and a pose.** A person standing in the map's
   recording is map. A lost localization moves every box.
-- **A person has to move first.** A track is dynamic after 5 scans and 0.3 m/s or
-  1 m of travel; a person who is standing still is not reported (it is static off-map),
+- **A person has to move first.** A track is dynamic after 5 scans of steady motion at
+  0.3 m/s or more; a person who is standing still is not reported (it is static off-map),
   and one who starts walking is reported after about half a second.
-- **One person can be several tracks**, and groups merge into one cluster: the box is
-  that of the cluster.
+- **One person can be several tracks**, and people closer than about half a metre can
+  still share a box.
 - **A real mover that is not in the ground truth is a false positive**, and anything
   moving that is in the map's volume (a door, a parked car that left) is missed or
   not.

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
+  People side by side get a box each, a track counts as moving only when its speed is well over
+  its standard error, places the map does not cover no longer turn into movers, and fast vehicles
+  are tracked whole. Live on Koide with 150 simulated people: recall 61-64 % to 69-70 %, id switches
+  15 % to 10-11 % of the matches; the detection latency's p95 grew from 0.7-0.8 s to 1.2 s
+  (docs/benchmark.md). **Changed defaults:** `merge_gap_m` is 0 (was 0.4), and
+  `dynamic_displacement_m` no longer makes a track dynamic by itself (docs/perception.md).
+
 - `dynamic_obstacles.py`: natural motion for the injected people and vehicles, opt-in.
   `--people-motion smooth` turns people gradually, slows them down before structure and
   turns them back at ledges; the default (`stepped`) turns them on the spot and lifts them

@@ -2996,6 +2996,62 @@ without more filtering.**
   `ObjectHypothesisWithPose.hypothesis`; the node exits there with an install hint
   (not run on Foxy or Humble).
 
+### Map-difference detector: people in a crowd told apart (2026-12-30)
+
+The detector above found 62% of the visible people where the pose was right. Scored
+offline at the **ground-truth** poses it still found 61%, so the pose was not the
+cause. What was (Koide `outdoor_hard_02b`, 150 people, seed 1, 60-100 s of the bag):
+
+- 19% of the people shared a box with a neighbour: the largest part of the misses.
+- Where the map has no points at all (the robot itself is off the map for about 45 s
+  of this bag) everything is off the map, and walls and trees that jitter in the
+  tracker passed the speed threshold: 27 false movers a scan at 180-220 s, against 5
+  at 60-100 s.
+- Nearly all the "extra" boxes on injected points (9.9 of 10.1 a scan) were boxes round
+  a real person with fewer than 10 points, whom the ground truth leaves out. **The
+  objects' precision here and above is therefore a lower bound**: 94% of the boxes were
+  on a person, not 78%.
+
+Changed: clusters are cut between their density peaks, and are no longer joined after
+(`merge_gap_m` 0); a track is dynamic when its fitted speed is 4 times its standard
+error; off the map's coverage, what stays in its voxels is structure; and clusters that
+move at 3 m/s or more are tracked whole on coarser cells
+([parameters](perception.md#running-it)).
+
+**Offline, ground-truth poses, windows and seeds not used for tuning:**
+
+| window | | objects P | objects R | ID switches per match | boxes on a person |
+|---|---|---|---|---|---|
+| 110-145 s, seed 3 | before | 79% | 61% | 15% | 94% |
+| | after | 81% | 78% | 9% | 94% |
+| 235-265 s, seed 4, `--people-motion smooth` | before | 69% | 64% | 13% | 87% |
+| | after | 78% | 81% | 7% | 94% |
+
+Vehicles (`--scenario traffic --seed 1`, 158-188 s, 210 vehicle-scans at over 3 m/s with
+at least 10 points): at least half of the vehicle's points boxed in 19% before, 50% after.
+
+**Live**, as in the section above (localizer, odometry, injector and detector on 4 vCPUs
+at 1x), before and after in turn, one run each:
+
+| seed | detector | objects P / R, under 0.3 m | objects P / R, all scans | ID switches per match, under 0.3 m | detections per scan before the people | detector ms (median / p95) | latency s (median / p95) |
+|---|---|---|---|---|---|---|---|
+| 1 | before | 81% / 61% | 69% / 55% | 15% | 8.8 | 32 / 90 | 0.36 / 0.73 |
+| 1 | after | 83% / 69% | 79% / 66% | 10% | 5.9 | 41 / 78 | 0.51 / 1.26 |
+| 3 | before | 77% / 64% | 73% / 59% | 15% | 9.3 | 34 / 114 | 0.38 / 0.83 |
+| 3 | after | 84% / 70% | 76% / 64% | 11% | 2.6 | 39 / 72 | 0.41 / 1.18 |
+
+- The gain live (6-8 points of recall) is less than half of the gain offline (17). The
+  localizer's pose moves by up to 0.3 m there and scans are dropped; which of the two
+  costs more was not separated.
+- **The latency grew**, its p95 from 0.7-0.8 s to about 1.2 s.
+- Localization (median / p95 / max m): seed 1 0.14 / 0.89 / 2.41 before, 0.13 / 0.53 /
+  1.53 after; seed 3 0.14 / 0.43 / 2.20 and 0.17 / 0.67 / 1.93. An earlier run of seed 1
+  with a slower version of the new detector (56 / 139 ms) was up to 7.1 m off for a
+  while (12.5% of its poses over 1 m). It did not repeat; with one run each, an effect
+  of the detector's load on the localizer is not excluded.
+- A vehicle is still missed about half of the time, a person who stops soon after
+  starting is dropped, and `filter` mode was not measured again.
+
 ### Failure modes
 
 | failure | where | load |
