@@ -14,9 +14,12 @@ pose by hand.
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
-- **quickstart finds the place again on that recording.** With its defaults 3 of 22 scans named the right
-  place. In a replay of all three covers with `quickstart.py`'s defaults and RKO-LIO the pose is now back
-  within 2 m after each, where before it was not after the second and third. Changes to the defaults of quickstart:
+- **quickstart finds the place again on that recording.** Replayed twice with the defaults of
+  `quickstart.py`, RKO-LIO and the gate. After the first two covers the pose was right again within 12 s of
+  uncovering and the gate open after 11-21 s, both times. After the third the pose was right after 8 and
+  27 s; the gate stayed shut to the end, 35 s after uncovering: once the check had not finished, once it
+  preferred a wrong place. The gate was never open with the pose more than 2 m off. Before, the pose did
+  not come back after the second and third cover. The new defaults:
   - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % it is
     now made from the points 2-5 m above the ground if fewer cells are occupied then (docs/quickstart.md).
     Cached grids are generated again.
@@ -27,6 +30,14 @@ pose by hand.
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.
+
+### Validation
+
+- With the settings of `vehicle_edge.launch.py`, 6 of the 18 Istanbul places replayed once each: the gate
+  shut after 1.6 s, and 5 vehicles moved again after 16-26 s (16-32 s in 1.16.1), all at the right place. The
+  sixth has no answer near it, as in 1.16.1.
+- Registering again with the near points, on scans of standing vehicles at 34 Istanbul and 28 Boreas places,
+  map-wide and near the place: the same clear answers as before, none wrong.
 
 ## 1.16.1 - 2026-12-30
 
