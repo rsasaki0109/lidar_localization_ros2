@@ -14,19 +14,26 @@ pose by hand.
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
-- **quickstart finds the place again on that recording.** Replayed twice with the defaults of
-  `quickstart.py`, RKO-LIO and the gate. After the first two covers the pose was right again within 12 s of
-  uncovering and the gate open after 11-21 s, both times. After the third the pose was right after 8 and
-  27 s; the gate stayed shut to the end, 35 s after uncovering: once the check had not finished, once it
-  preferred a wrong place. The gate was never open with the pose more than 2 m off. Before, the pose did
-  not come back after the second and third cover. The new defaults:
-  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % it is
-    now made from the points 2-5 m above the ground if fewer cells are occupied then (docs/quickstart.md).
-    Cached grids are generated again.
+- **quickstart finds the place again on that recording.** Three replays with the defaults of `quickstart.py`,
+  RKO-LIO and the gate: two recovered from all three covers, with the gate open again 17-26 s after
+  uncovering. The third recovered from the first cover, was right again 27 s after the second, too late for
+  the gate to open before the next cover, and did not find the place after that. The gate was never open
+  with the pose more than 2 m off. Before, the pose did not come back after the second and third cover. The
+  new defaults:
+  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % the
+    search now also looks in a grid of the points 2-5 m above the ground, if fewer cells are occupied there
+    (new `g2_second_occupancy_yaml`; docs/quickstart.md). Such a search takes about twice as long. Cached
+    grids are generated again.
   - New G2 option `ndt_scan_retry_range` (`g2_ndt_scan_retry_range`; quickstart 30 m, elsewhere off):
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
   - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **quickstart starts at a wrong place less often.** The global search answers with the pose NDT registered
+  instead of the raw search cell, which can be 1-2 m off (`--no-refine-global-candidates` for the earlier
+  behaviour). Computed from every scan with the ground truth as odometry, starts more than 1 m off fell from
+  42 to 0 of 561 indoors (Go2) and from 35 to 0 of 217 outdoors (Koide `outdoor_hard_02b`), together with the
+  second grid (docs/benchmark.md). Also, a view with a similar place 1-2 m away is no longer confirmed by an
+  earlier view that agrees only within 2 m.
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.

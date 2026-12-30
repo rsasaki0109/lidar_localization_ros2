@@ -81,7 +81,7 @@ its horizontal plane. Only about 4% of its points reach the default height band
 (0.5 m and more above the sensor). With about 100 points, a building-sized or
 outdoor map fits the scan perfectly at many places, and the search returns the
 wrong ones. These options search from the sensor plane up on a thinner grid,
-keep more candidates for the 3D check, and publish its refined pose:
+keep more candidates for the 3D check, and publish its refined pose (the default after v1.16.1):
 
 ```bash
 ros2 run lidar_localization_ros2 quickstart.py --map output/my_area/map.pcd \

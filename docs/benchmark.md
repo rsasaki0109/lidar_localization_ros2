@@ -966,6 +966,43 @@ with 1. Set `expect_odometry: false` in a suite or case to measure a launched od
 without requiring it. Results before this check (up to #346) include runs that started
 without odometry in about 1 in 10 runs; the tables above name them.
 
+### Starts from every scan: the registered pose against the raw cell
+
+Which answer should quickstart's global search give: the raw search cell, or the pose NDT registered
+from it (`--refine-global-candidates`, the default after v1.16.1)? A few replays cannot tell, as one
+startup differs from the next. So the search answered the scans of a recording offline, and the startup
+policy was run from every one of them with quickstart's settings and at most 6 answers. This checks the
+search and the policy only: the ground truth served as odometry and levelled the scans.
+
+"v1.16.1" is its grid (points 0.4-2 m above the ground), no registration retry and the raw cell; the "high
+grid" is of the points 2-5 m above it ([quickstart](quickstart.md)). "Both" is what quickstart does now.
+
+| recording | starts | setting | < 0.5 m | 0.5-1 m | > 1 m off | manual pose |
+|---|---|---|---|---|---|---|
+| Go2 EIL_Box and EIL_Mix (JEPLO), map built from EIL_Mix | 561 | v1.16.1 | 413 | 38 | 42 | 68 |
+| | | high grid, raw cell | 418 | 46 | 36 | 61 |
+| | | high grid, registered pose | 461 | 28 | 3 | 69 |
+| | | **both grids, registered pose** | 469 | 30 | 0 | 62 |
+| Koide `outdoor_hard_02b` | 217 | v1.16.1 | 44 | 32 | 35 | 106 |
+| | | high grid, raw cell | 84 | 25 | 20 | 88 |
+| | | high grid, registered pose | 121 | 0 | 5 | 91 |
+| | | **both grids, registered pose** | 138 | 0 | 0 | 79 |
+
+A raw cell can lie 1-2 m from where its scan registers. Two raw cells had to agree within 2 m only, which
+holds the right place and a similar one next to it; registered poses must agree within 0.5 m. Neither grid
+finds every place the other does: started live at the head of `outdoor_hard_02b`, the low grid alone found
+it in 6 of 6 runs, the high grid alone in 3 of 6 (no wrong start). (Go2 with both grids: computed by
+merging the answers of the two.)
+
+Replayed live with both grids and the registered pose:
+
+- 6 starts at the head of `outdoor_hard_02b`: all within 0.11 m; a search took 2.0-2.3 s (1.0-1.7 s with one
+  grid).
+- 8 starts at four points of the two Go2 recordings: 7 within 0.06 m, one asked for a manual pose.
+- 3 full replays of the covered LiDAR (Koide `outdoor_kidnap_a`): the gate was never open with the pose more
+  than 2 m off. Two recovered from all three covers, the gate open again 17-26 s after uncovering; the third
+  from the first cover only in time. A search while recovering took 8-11 s on 4 vCPUs.
+
 ### Odometry faults in a replay
 
 `--odom-fault ARGS` (or a case's `odom_fault: [ARGS]`) injects a fault into the

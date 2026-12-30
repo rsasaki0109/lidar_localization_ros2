@@ -19,7 +19,8 @@ Without a known pose, quickstart searches the whole map. It generates the 2D occ
 grid that the G2 BBS_2D engine needs from the point cloud map (points from 0.4 m to
 2.0 m above the ground are obstacles, so ceilings and tree canopy are not). Where that leaves
 more than 80 % of the seen cells occupied, as among trees and bushes, any scan matches
-anywhere; if points from 2 m to 5 m leave fewer, the grid is made from those. It is cached
+anywhere; if points from 2 m to 5 m leave fewer, the search looks in a grid of those as well
+(`<name>_high.yaml` beside the first) and registration ranks the places of both. It is cached
 under `~/.cache/lidar_localization_ros2/occupancy/` by map contents:
 
 ```bash
@@ -291,8 +292,9 @@ A candidate is published only when:
 - at least `--global-consensus-samples` results from distinct scan timestamps agree
   within the configured translation and yaw bounds (with odometry, after moving each
   earlier result to the new scan time; see below). Two results whose poses NDT refined
-  (`--refine-global-candidates`, or the sparse-band search) must agree within 0.5 m and
-  10 degrees instead of 2 m and 20 degrees;
+  (the default; off with `--no-refine-global-candidates`) must agree within 0.5 m and
+  10 degrees instead of 2 m and 20 degrees. Only that close bound counts for a result
+  with a similar place 1-2 m away, as the wide one can hold both;
 - a refined top candidate also registers at most half as well as the best refined
   candidate 1 m or more away, or turned 20 degrees or more (see
   `ambiguous_registration_retry` below);
@@ -360,9 +362,10 @@ of height, global initialization started 125 s into the bag (11 m below the map 
 took 29 s and 12 retries with a fixed seed z of 0 and the first query with the ground
 seed; on Koide `outdoor_hard_02b` it replaces `--global-seed-z -11.4` with the same
 result (median 0.09 m); on the Go2 `EIL_Box` and `EIL_Stairs` sequences it matched the
-fixed z of 0. HDL-style maps may
-need `--refine-global-candidates`; refinement remains opt-in because repeated geometry
-can make several BBS hypotheses converge to the same local optimum. The candidate age
+fixed z of 0. Quickstart answers with the pose NDT registered, not with the raw search cell
+it started from, which can be 1-2 m off and then agrees with a similar place next to it
+(`--no-refine-global-candidates` for the raw cell, the default up to v1.16.1;
+[measured](benchmark.md#starts-from-every-scan-the-registered-pose-against-the-raw-cell)). The candidate age
 and query timeout defaults are 30 seconds, and an over-time in-flight query falls back
 directly to the operator instead of issuing duplicate work. Quickstart uses 256 scan
 points, 5-degree yaw sampling, eight candidates, and 3 m BBS non-maximum suppression to keep the guarded query bounded;
