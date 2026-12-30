@@ -78,6 +78,9 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
             declare("warn_speed_scale", defaults.warn_speed_scale).value
         ),
         localizer_name=str(declare("localizer_name", defaults.localizer_name).value),
+        stop_on_unverified_reset=bool(
+            declare("stop_on_unverified_reset", defaults.stop_on_unverified_reset).value
+        ),
         hold_until_reset_verified=bool(
             declare(
                 "hold_until_reset_verified", defaults.hold_until_reset_verified
@@ -201,7 +204,7 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
         f"{params.resume_hold_sec:.1f} s{', latched' if params.latch else ''}"
         + (
             f", until {params.supervisor_name} verified its reset"
-            if params.hold_until_reset_verified
+            if params.hold_until_reset_verified or params.stop_on_unverified_reset
             else ""
         )
     )

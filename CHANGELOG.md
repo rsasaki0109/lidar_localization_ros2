@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+**Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
+it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
+pose by hand.
+
+- **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
+  recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
+  several times, for up to 9 s, with the pose more than 50 m off. Three causes:
+  - A few scans can pass at a wrong pose, and one ended the `localization` ERROR. It now ends after scans
+    were accepted for 1 s without a rejected one (new `health_localization_recover_sec`; 0 = as before).
+  - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
+  - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
+    The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
+- **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
+  `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
+  about any `g2_` or `supervisor_` argument it does not have.
+
 ## 1.16.1 - 2026-12-30
 
 **Upgrading:** nothing to change. One fix, for those who use G2's `near_search_radius_m`, which

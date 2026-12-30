@@ -57,7 +57,7 @@ second it reports these tasks, named `<node name>: <task>`:
 | `odom tf` (with `use_odom_tf_prediction`) | every scan of the last second had an `odom -> base` TF | some scans had none, or none ever had | the TF existed before and no scan of the last second had it |
 | `processing` | | mean scan processing above `scan_period` (scans are dropped) | a scan callback has run longer than `health_processing_stuck_sec` (stuck) |
 | `time` | | out-of-order or duplicate scans were dropped (10 s) | the ROS clock or the scan stamps jumped back (10 s): a restarted or looped bag, a rebooted sensor |
-| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec` (and, once lost, until a scan matches a newly set pose); alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
+| `localization` | tracking | waiting for an initial pose; no accepted scan for `health_localization_warn_sec`; the latest alignment status is WARN, or ERROR for less than `health_alignment_error_sec` in a row | no map; no accepted scan for `health_localization_error_sec` (and, once lost, until scans are accepted again for `health_localization_recover_sec`); alignment statuses ERROR (scan empty or too sparse after filtering, registration failed) in a row for `health_alignment_error_sec` |
 | `pose consistency` (opt-in, with `health_pose_consistency_window_sec` > 0) | `off`, or the corrections cancel | the accepted scans' corrections (registered pose minus its seed, map frame) of the last window add up to more than `health_pose_consistency_warn_m` or `health_pose_consistency_warn_yaw_deg`: a slide along a corridor, or a lock onto the wrong place | never: it only reports |
 
 Each task carries its numbers (rates, ages, counts, processing mean/max) as
@@ -112,6 +112,7 @@ consumer such as the safety gate must not read as healthy.
 | `health_processing_stuck_sec` | 5.0 | a running scan callback this long is stuck; 0 = off |
 | `health_localization_warn_sec` | 2.0 | no accepted scan this long is a WARN; 0 = off |
 | `health_localization_error_sec` | 5.0 | no accepted scan this long is an ERROR; 0 = off. With external odometry bridging long rejections, raise it |
+| `health_localization_recover_sec` | 1.0 | after that ERROR, scans must be accepted this long, without a rejected scan or a gap of 1 s between them, to end it: a few scans can pass at a wrong pose. 0 = the first accepted scan ends it |
 | `health_localization_min_inlier_ratio` | 0.0 | an accepted scan whose `inlier_ratio` (share of its points within `inlier_ratio_distance_m` of the map) is below this, or unknown, does not count as localized for the two times above; 0 = every accepted scan counts |
 | `health_localization_max_fitness` | 0.0 | an accepted scan whose registration fitness (mean squared distance to the map, m²) is above this, or unknown, does not count as localized either; 0 = off |
 | `health_alignment_error_sec` | 1.0 | alignment statuses at ERROR in a row this long are an ERROR, a shorter run a WARN; 0 = every ERROR status at once (the earlier behaviour) |
@@ -224,7 +225,8 @@ in a row (with `warn_speed_scale` below 1 the commands slow down for that report
 It also holds through a long stretch where scans are rejected, for example off the
 map, even while external odometry carries the pose: `localization` is ERROR after
 `health_localization_error_sec` (5 s) without an accepted scan and stays ERROR until
-scans are accepted again. On Koide outdoor_hard_02b, which leaves the map for about
+scans are accepted again for `health_localization_recover_sec` (1 s) without a rejected one
+between them. On Koide outdoor_hard_02b, which leaves the map for about
 70 s (181-250 s), the gate held the robot stopped for those ~70 s. That is the
 watchdog reporting correctly that localization against the map is degraded. Where
 the odometry is trusted to bridge such stretches, either raise
@@ -247,18 +249,18 @@ stopped) and reason. It reads only the statuses of `localizer_name`
 (`lidar_localization`, the name the launch files give the localizer; `""` takes any
 node's, so another node's `<name>: localization` status would stop the robot too).
 
-With the automatic reinitialization, `hold_until_reset_verified:=true` (default
-`false`) also keeps the robot stopped after a reset the supervisor published until it
-verified it. A reset can put the localizer on a pose a few metres off along a road
+With the automatic reinitialization the robot also stays stopped after a reset the
+supervisor published until it verified it (`stop_on_unverified_reset`, default `true`;
+without a supervisor nothing is waited for). A reset can put the localizer on a pose a few metres off along a road
 that it then tracks with good fitness: the watchdog is healthy, and only the
 supervisor's cross-check (`confirm_cross_check`, a second G2 query compared with the
 tracked pose) tells it apart. The supervisor publishes
 `reinitialization_supervisor_node: reset verification` on `/diagnostics` every tick
 (`reset_verification_topic`, `""` for none): ERROR from its first reset in an episode
 until a check confirms it or an operator sets an `/initialpose`; a request that clears, also
-after a give-up, does not end it (with `confirm_cross_check: false` it does). The gate reads only `supervisor_name`'s status, and
-with the hold on also stops while that status is missing or older than
-`health_timeout_sec`. A cross-check that times out or fails without an answer does
+after a give-up, does not end it (with `confirm_cross_check: false` it does). The gate reads only `supervisor_name`'s status.
+With `hold_until_reset_verified:=true` (default `false`) it also stops while that status is
+missing or older than `health_timeout_sec`. A cross-check that times out or fails without an answer does
 not release the hold: it is repeated until G2 answers, so the robot stays stopped if G2 died.
 Restart G2, or set the pose by hand.
 

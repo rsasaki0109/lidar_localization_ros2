@@ -16,10 +16,11 @@ Fail-safe: the robot is stopped
 * while a task of ``stop_tasks`` is at ``stop_level`` or worse (ERROR by default:
   lost, LiDAR stopped, a stuck scan callback, a clock rewind).
 
-With ``hold_until_reset_verified`` the robot is also stopped while the
-reinitialization supervisor reports a reset it published but has not verified (its
-``<supervisor>: reset verification`` status at ``stop_level`` or worse), or when that
-status is missing or older than ``health_timeout_sec``. A reset can put the
+The robot is also stopped while the reinitialization supervisor reports a reset it
+published but has not verified (its ``<supervisor>: reset verification`` status at
+``stop_level`` or worse), unless ``stop_on_unverified_reset`` is off. Without a
+supervisor nothing is waited for; with ``hold_until_reset_verified`` the robot also
+stops when that status is missing or older than ``health_timeout_sec``. A reset can put the
 localizer on a pose a few metres off along a road that it then tracks with good
 fitness; the supervisor's cross-check is what tells it apart.
 
@@ -57,7 +58,9 @@ class GateParams:
     # gives the localizer. "" takes any node's tasks of the watchdog's names, so
     # another node's "<name>: localization" status would stop the robot too.
     localizer_name: str = "lidar_localization"
-    # Also stop until the supervisor verified its last reset (see the module doc).
+    # Stop while the supervisor reports a reset it has not verified (see the module doc).
+    stop_on_unverified_reset: bool = True
+    # The same, and also when the supervisor's report is missing or old.
     hold_until_reset_verified: bool = False
     supervisor_name: str = "reinitialization_supervisor_node"
 
@@ -142,11 +145,15 @@ class SafetyGatePolicy:
                     f"no reset verification for {age:.1f} s "
                     f"(timeout {p.health_timeout_sec:.1f} s)"
                 )
-            if self.verification.level >= p.stop_level:
-                name = LEVEL_NAMES.get(
-                    self.verification.level, str(self.verification.level)
-                )
-                return f"{RESET_VERIFICATION_TASK} {name}: {self.verification.message}"
+        if (
+            (p.hold_until_reset_verified or p.stop_on_unverified_reset)
+            and self.verification is not None
+            and self.verification.level >= p.stop_level
+        ):
+            name = LEVEL_NAMES.get(
+                self.verification.level, str(self.verification.level)
+            )
+            return f"{RESET_VERIFICATION_TASK} {name}: {self.verification.message}"
         return ""
 
     def evaluate(self, now: float) -> GateDecision:
