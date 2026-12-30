@@ -12,20 +12,23 @@ that are not part of the map and are moving: people, vehicles. Per scan it
 2. picks the off-map candidates: points at least ``--off-map-m`` from the map (a
    voxel test against the map loaded once, see MapIndex) between
    ``--ground-clearance-m`` and ``--max-height-m`` above the map's local ground;
-3. clusters them (connected cells of ``--cluster-cell-m`` in x, y) and keeps the
-   clusters of plausible size, from a person to a bus;
-4. tracks the clusters in the map frame (greedy nearest-neighbour association
+3. where the map has no ground near, leaves out what stays in its voxels
+   (``--background-sec``): with nothing to compare with, that is structure;
+4. clusters the rest (connected cells of ``--cluster-cell-m`` in x, y), cuts each
+   cluster between its density peaks (``--split-saddle-ratio``: people side by side)
+   and keeps the clusters of plausible size, from a person to a bus;
+5. tracks the clusters in the map frame (greedy nearest-neighbour association
    within ``--gate-m``, widened by ``--gate-growth-mps`` with the time since a track
-   was last seen; a constant-velocity Kalman filter per track);
-5. calls a track dynamic once it was seen in at least ``--min-track-scans`` scans and
-   moves faster than ``--dynamic-speed-mps`` over ``--speed-window-sec`` (window
-   displacement and filtered velocity both), or has moved more than
-   ``--dynamic-displacement-m`` from where it was first seen. A track once dynamic
-   stays dynamic (a walker who stops is still not map). Static off-map clusters are
-   not reported: that is the difference from a plain map-distance filter. The
-   clusters of dynamic tracks within ``--merge-gap-m`` of each other (a person seen as
-   legs, torso and arms) are reported as one object, with the id of the track that has
-   been dynamic longest.
+   was last seen; a constant-velocity Kalman filter per track). Clusters on coarser
+   cells (``--vehicle-cell-m``) that move at ``--vehicle-min-speed-mps`` or more are
+   vehicles: tracked apart, and reported whole;
+6. calls a track dynamic once it was seen in at least ``--min-track-scans`` scans and
+   the straight motion fitted to its last ``--motion-window-sec`` is at least
+   ``--dynamic-speed-mps`` and ``--motion-ratio`` times its standard error (the
+   centre of a bush jumps about, but goes nowhere). One that has clearly moved
+   ``--dynamic-displacement-m`` stays dynamic (a walker who stops is still not map);
+   before that it is dropped when its motion fades. Static off-map clusters are not
+   reported: that is the difference from a plain map-distance filter.
 
 Two modes (``--mode``):
 
@@ -106,9 +109,13 @@ def pack_keys(ijk: np.ndarray) -> np.ndarray:
 def _in_sorted(sorted_keys: np.ndarray, keys: np.ndarray) -> np.ndarray:
     if not len(sorted_keys):
         return np.zeros(len(keys), dtype=bool)
-    pos = np.searchsorted(sorted_keys, keys)
-    pos = np.minimum(pos, len(sorted_keys) - 1)
-    return sorted_keys[pos] == keys
+    # In order: a large table is then walked once, not jumped about in.
+    order = np.argsort(keys)
+    ordered = keys[order]
+    pos = np.minimum(np.searchsorted(sorted_keys, ordered), len(sorted_keys) - 1)
+    out = np.empty(len(keys), dtype=bool)
+    out[order] = sorted_keys[pos] == ordered
+    return out
 
 
 @dataclass
@@ -209,9 +216,16 @@ class MapIndex:
     def ground(self, xy: np.ndarray) -> np.ndarray:
         """The map's ground z under each (x, y); NaN where none is near."""
         ij = np.floor(np.asarray(xy) / self.ground_cell).astype(np.int64)
-        out = np.full(len(ij), np.nan)
         if not len(self.ground_keys) or not len(ij):
-            return out
+            return np.full(len(ij), np.nan)
+        # Once per column.
+        _, first, inverse = np.unique(
+            pack_keys(ij), return_index=True, return_inverse=True
+        )
+        return self._column_ground(ij[first])[inverse.reshape(-1)]
+
+    def _column_ground(self, ij: np.ndarray) -> np.ndarray:
+        out = np.full(len(ij), np.nan)
         hit, z = self._column(ij)
         out[hit] = z[hit]
         for ring in range(1, self.search_cells + 1):
@@ -306,6 +320,21 @@ def cluster_cells(xy: np.ndarray, cell: float) -> np.ndarray:
             break
     _, compact = np.unique(labels, return_inverse=True)
     return compact[inverse]
+
+
+def group_clusters(xy: np.ndarray, labels: np.ndarray):
+    """(members, centroids, sizes): per label, its point indices, the mean of its
+    points and their extents in x, y."""
+    if not len(labels):
+        return [], np.zeros((0, 2)), np.zeros((0, 2))
+    order = np.argsort(labels, kind="stable")
+    counts = np.bincount(labels)
+    starts = np.cumsum(counts) - counts
+    ordered = xy[order]
+    lo = np.minimum.reduceat(ordered, starts, axis=0)
+    hi = np.maximum.reduceat(ordered, starts, axis=0)
+    centroids = np.add.reduceat(ordered, starts, axis=0) / counts[:, None]
+    return np.split(order, starts[1:]), centroids, hi - lo
 
 
 def split_clusters(
@@ -451,27 +480,32 @@ class Tracker:
                 measurement_noise_m=params.vehicle_noise_m,
             )
         self.params = params
+        self.measurement = np.eye(2) * params.measurement_noise_m**2
         self.tracks: list[Track] = []
         self.next_id = 0
 
-    def _predict(self, track: Track, stamp: float) -> None:
-        dt = max(0.0, stamp - track.stamp)
-        F = np.eye(4)
-        F[0, 2] = F[1, 3] = dt
-        q = self.params.accel_noise**2
-        G = np.array([[0.5 * dt * dt, 0], [0, 0.5 * dt * dt], [dt, 0], [0, dt]])
-        track.x = F @ track.x
-        track.P = F @ track.P @ F.T + q * (G @ G.T)
-        track.stamp = stamp
+    def _predict_all(self, stamp: float) -> None:
+        steps: dict[float, tuple] = {}  # most tracks share their last stamp
+        for track in self.tracks:
+            if track.stamp not in steps:
+                dt = max(0.0, stamp - track.stamp)
+                F = np.eye(4)
+                F[0, 2] = F[1, 3] = dt
+                G = np.array([[0.5 * dt * dt, 0], [0, 0.5 * dt * dt], [dt, 0], [0, dt]])
+                steps[track.stamp] = F, self.params.accel_noise**2 * (G @ G.T)
+            F, Q = steps[track.stamp]
+            track.x = F @ track.x
+            track.P = F @ track.P @ F.T + Q
+            track.stamp = stamp
 
     def _correct(self, track: Track, z: np.ndarray) -> None:
-        H = np.zeros((2, 4))
-        H[0, 0] = H[1, 1] = 1.0
-        R = np.eye(2) * self.params.measurement_noise_m**2
-        S = H @ track.P @ H.T + R
-        K = track.P @ H.T @ np.linalg.inv(S)
-        track.x = track.x + K @ (z - H @ track.x)
-        track.P = (np.eye(4) - K @ H) @ track.P
+        # The position is measured: H = [I 0], so H P H' is P's top left corner.
+        S = track.P[:2, :2] + self.measurement
+        a, b, c, d = S[0, 0], S[0, 1], S[1, 0], S[1, 1]
+        inverse = np.array([[d, -b], [-c, a]]) / (a * d - b * c)
+        K = track.P[:, :2] @ inverse
+        track.x = track.x + K @ (z - track.x[:2])
+        track.P = track.P - K @ track.P[:2]
 
     def associate(self, predicted: np.ndarray, centroids: np.ndarray, gates=None):
         """Greedy nearest-neighbour pairs (track index, cluster index) within each
@@ -530,8 +564,7 @@ class Tracker:
         self.tracks = [
             t for t in self.tracks if stamp - t.updated <= self.params.max_coast_sec
         ]
-        for track in self.tracks:
-            self._predict(track, stamp)
+        self._predict_all(stamp)
         predicted = np.array([t.x[:2] for t in self.tracks]).reshape(-1, 2)
         # The gate widens with the time since a track's last measurement (a gap in
         # the scans, or a track not seen for a few).
@@ -730,33 +763,26 @@ class DynamicObjectFilter:
             p.split_sigma_m,
             p.split_saddle_ratio,
         )
-        count = int(labels.max()) + 1 if len(labels) else 0
         # Fast clusters are vehicles, tracked and reported whole; the rest in parts.
-        members, tracks = self._vehicles(stamp, world)
+        members, tracks, vehicle_centroids = self._vehicles(stamp, world)
         vehicle = np.zeros(len(world), dtype=bool)
         for m in members:
             vehicle[m] = True
-        vehicle_count = len(members)
         centroids, extents = [], []
-        order = np.argsort(labels, kind="stable")
-        bounds = np.searchsorted(labels[order], np.arange(count + 1))
-        for k in range(count):
-            m = order[bounds[k] : bounds[k + 1]]
-            if len(m) < p.min_cluster_points or vehicle[m[0]]:
-                continue
-            xy = world[m, :2]
-            size = np.ptp(xy, axis=0)
-            if not self._plausible(size):
+        for m, centroid, size in zip(*group_clusters(world[:, :2], labels)):
+            if (
+                len(m) < p.min_cluster_points
+                or vehicle[m[0]]
+                or not self._plausible(size)
+            ):
                 continue
             members.append(m)
-            centroids.append(xy.mean(axis=0))
-            extents.append(float(np.hypot(*size)))
+            centroids.append(centroid)
+            extents.append(math.hypot(*size))
         centroids = np.array(centroids).reshape(-1, 2)
         result.clusters = len(members)
         assigned = tracks + self.tracker.update(stamp, centroids, extents)
-        centroids = np.vstack(
-            [*(world[m, :2].mean(axis=0) for m in members[:vehicle_count]), centroids]
-        )
+        centroids = np.vstack([vehicle_centroids, centroids])
         everything = self.tracker.tracks + self.vehicles.tracks
         dynamic = [t for t in everything if t.dynamic]
         result.tracks = len(everything)
@@ -803,32 +829,28 @@ class DynamicObjectFilter:
         )
 
     def _vehicles(self, stamp: float, world: np.ndarray):
-        """The clusters (point indices) that move like a vehicle, and their tracks. Its
-        cells are coarser: a car 25 m away is a few dozen points over 4 m."""
+        """The clusters (point indices) that move like a vehicle, their tracks and
+        their centroids. The cells are coarser: a car 25 m away is a few dozen points over 4 m."""
         p = self.params
         labels = cluster_cells(world[:, :2], p.vehicle_cell_m)
         members, centroids, extents = [], [], []
-        order = np.argsort(labels, kind="stable")
-        count = int(labels.max()) + 1 if len(labels) else 0
-        bounds = np.searchsorted(labels[order], np.arange(count + 1))
-        for k in range(count):
-            m = order[bounds[k] : bounds[k + 1]]
-            if len(m) < p.min_cluster_points:
-                continue
-            size = np.ptp(world[m, :2], axis=0)
-            extent = float(np.hypot(*size))
-            if extent >= p.vehicle_extent_m and self._plausible(size):
+        for m, centroid, size in zip(*group_clusters(world[:, :2], labels)):
+            extent = math.hypot(*size)
+            if (
+                len(m) >= p.min_cluster_points
+                and extent >= p.vehicle_extent_m
+                and self._plausible(size)
+            ):
                 members.append(m)
-                centroids.append(world[m, :2].mean(axis=0))
+                centroids.append(centroid)
                 extents.append(extent)
+        centroids = np.array(centroids).reshape(-1, 2)
         # Ids of one series for people and vehicles.
         self.vehicles.next_id = self.tracker.next_id
-        tracks = self.vehicles.update(
-            stamp, np.array(centroids).reshape(-1, 2), extents
-        )
+        tracks = self.vehicles.update(stamp, centroids, extents)
         self.tracker.next_id = self.vehicles.next_id
         fast = [i for i, t in enumerate(tracks) if t is not None and t.dynamic]
-        return [members[i] for i in fast], [tracks[i] for i in fast]
+        return [members[i] for i in fast], [tracks[i] for i in fast], centroids[fast]
 
     @staticmethod
     def _detection(track: Track, world: np.ndarray, index: np.ndarray) -> Detection:

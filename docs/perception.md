@@ -3,8 +3,9 @@
 `map_diff_object_detector.py` finds the things in a LiDAR scan that are not in the map
 and are moving, people and vehicles, and publishes them as boxes. It needs the map the
 localizer uses and the localizer's pose, and nothing else: no trained model, no
-second sensor. A scan is compared with the map; what is off the map is clustered,
-tracked in the map frame, and called dynamic once it has moved.
+second sensor. A scan is compared with the map; what is off the map is clustered, the
+clusters are cut into single people, tracked in the map frame, and called dynamic once
+they move steadily.
 
 It is a research tool, not a safety function. [Limits](#limits) lists what it misses.
 
@@ -61,8 +62,12 @@ them. The ones to know:
 | `ground_clearance_m`, `max_height_m` | 0.2, 4.0 | candidates between these heights over the map's local ground |
 | `min_range_m`, `max_range_m` | 1, 40 | |
 | `cluster_cell_m` | 0.3 | clusters are connected cells of this size in x, y |
-| `min_track_scans`, `dynamic_speed_mps`, `dynamic_displacement_m` | 5, 0.3, 1.0 | a track is dynamic after 5 scans at 0.3 m/s or more, or when it is 1 m from where it began |
-| `merge_gap_m` | 0.4 | dynamic clusters this close (the gap between their x, y bounds) are one detection: a person seen as legs, torso and arms |
+| `split_saddle_ratio` | 0.7 | a cluster is cut between two density peaks unless the density between them is this share of the lower one (two people side by side are two); 0 cuts nothing |
+| `min_track_scans`, `dynamic_speed_mps`, `motion_ratio` | 5, 0.3, 4 | a track is dynamic after 5 scans, at 0.3 m/s or more over the last 2 s (`motion_window_sec`), when that speed is 4 times its standard error: what jumps about without going anywhere is not a mover |
+| `dynamic_displacement_m` | 1.0 | a track this far from where it began, moving clearly (twice `motion_ratio`), stays dynamic when it stops; before that it is dropped when its motion fades (`motion_keep_ratio`, 2.5) |
+| `background_sec`, `background_share` | 1.5, 0.5 | where the map has no ground within 3 m, a voxel (0.4 m) occupied more than half of about the last 1.5 s is structure; 0 s turns it off |
+| `vehicle_min_speed_mps`, `vehicle_extent_m`, `vehicle_cell_m` | 3, 1.5, 1.0 | clusters of 1.5 m or more on 1 m cells that move at 3 m/s or more are tracked and reported whole, as vehicles |
+| `merge_gap_m` | 0 (off) | dynamic clusters this close (the gap between their x, y bounds) are one detection; it also joins neighbours in a crowd |
 
 **The pose.** In `detect` mode (`pose_source:=auto`) the detector asks TF for
 `map -> sensor` at the scan's stamp and holds the scan (and the ones behind it, so the
