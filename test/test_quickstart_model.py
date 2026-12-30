@@ -1113,6 +1113,44 @@ class TestStartupPolicy(unittest.TestCase):
         self.assertEqual(views[1].reason, "ambiguous_registration_retry")
         self.assertEqual(views[2].action, MODEL.ACTION_PUBLISH_GLOBAL)
 
+    def test_loose_agreement_does_not_pick_one_of_two_near_places(self):
+        # Go2 on the EIL_Mix map: a clear view NDT did not refine, then one whose top
+        # (0.8 m off) has a twin 1.9 m along the room. Both lie within the 2 m bound
+        # of the first view, so agreeing with it says nothing about which is right.
+        on = replace(self.params, global_consensus_near_alias_samples=3)
+        start = MODEL.decide_startup(on, MODEL.StartupState(), self.obs(0.0))
+        clear = {
+            "query_candidate_scores": (0.99, 0.98),
+            "query_candidate_age_sec": 0.3,
+            "query_top_pose": (1.61, -0.17, math.radians(-174.0)),
+            "query_scan_stamp_sec": 10.0,
+            "query_odom_pose": (0.0, 0.0, math.radians(-174.0)),
+            "query_top_registration_fitness": 0.010,
+            "query_alternative_registration_fitness": 0.108,
+        }
+        first = MODEL.decide_startup(on, start.state, self.obs(1.0, **clear))
+        self.assertEqual(first.reason, "global_consensus_primed")
+        twin = dict(
+            clear,
+            query_top_pose=(1.94, 0.10, math.radians(-179.6)),
+            query_scan_stamp_sec=10.7,
+            query_odom_pose=(-0.49, 0.23, math.radians(-180.0)),
+            query_top_refined=True,
+            query_top_registration_fitness=0.0227,
+            query_alternative_registration_fitness=0.127,
+            query_refined_alternative_registration_fitness=0.027,
+        )
+        second = MODEL.decide_startup(on, first.state, self.obs(1.7, **twin))
+        self.assertEqual(second.reason, "ambiguous_registration_retry")
+        # The same twin again: two refined views are not the three it takes.
+        again = dict(twin, query_scan_stamp_sec=11.4)
+        third = MODEL.decide_startup(on, second.state, self.obs(2.4, **again))
+        self.assertEqual(third.reason, "ambiguous_registration_retry")
+        # A refined view without a twin needs no more than the first, clear one.
+        alone = dict(twin, query_refined_alternative_registration_fitness=None)
+        decision = MODEL.decide_startup(on, first.state, self.obs(1.7, **alone))
+        self.assertEqual(decision.action, MODEL.ACTION_PUBLISH_GLOBAL)
+
     def test_near_alias_needs_views_that_agree(self):
         on = replace(self.params, global_consensus_near_alias_samples=3)
         decision = MODEL.decide_startup(on, MODEL.StartupState(), self.obs(0.0))

@@ -1124,15 +1124,18 @@ def _odom_agreements(
     obs: StartupObservation,
     gated_only: bool,
     near_alias_too: bool = False,
+    refined_only: bool = False,
 ) -> int:
     """Earlier fixes (from other scans) that, moved by odometry, match this fix.
 
     With gated_only, only gated fixes count, and near-alias fixes as well with
-    near_alias_too.
+    near_alias_too. With refined_only, only fixes held to the refined bounds count:
+    the wide bound can hold this fix and its alternative 1-2 m away alike.
     """
     return sum(
         anchor.scan_stamp_sec < obs.query_scan_stamp_sec - 1.0e-9
         and (anchor.gated or not gated_only or (near_alias_too and anchor.near_alias))
+        and (not refined_only or (anchor.refined and obs.query_top_refined))
         and _consensus_consistent(
             params,
             obs.query_top_pose,
@@ -1272,9 +1275,17 @@ def decide_startup(
         scores = obs.query_candidate_scores
         state = _refund_attempt_after_travel(params, state, obs)
         odom_fix = _odom_fix_usable(params, obs)
+        ambiguous_nearby = registration_ambiguous(
+            params,
+            obs.query_top_registration_fitness,
+            obs.query_refined_alternative_registration_fitness,
+        )
         if (
             odom_fix
-            and _odom_agreements(params, state, obs, gated_only=True) + 1
+            and _odom_agreements(
+                params, state, obs, gated_only=True, refined_only=ambiguous_nearby
+            )
+            + 1
             >= params.global_consensus_samples
         ):
             # Matching where an earlier gated fix has moved to is stronger evidence
@@ -1310,11 +1321,6 @@ def decide_startup(
             obs.query_top_registration_fitness,
             obs.query_alternative_registration_fitness,
         )
-        ambiguous_nearby = registration_ambiguous(
-            params,
-            obs.query_top_registration_fitness,
-            obs.query_refined_alternative_registration_fitness,
-        )
         if not high_confidence and (ambiguous_elsewhere or ambiguous_nearby):
             if (
                 odom_fix
@@ -1330,7 +1336,12 @@ def decide_startup(
                 # Only an alternative along the room at the same heading: let
                 # repeated views of it decide.
                 agreeing = _odom_agreements(
-                    params, state, obs, gated_only=True, near_alias_too=True
+                    params,
+                    state,
+                    obs,
+                    gated_only=True,
+                    near_alias_too=True,
+                    refined_only=True,
                 )
                 if agreeing + 1 >= params.global_consensus_near_alias_samples:
                     return _publish_confirmed_fix(params, state, obs)
