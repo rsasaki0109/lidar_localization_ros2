@@ -759,3 +759,175 @@ def test_objects_message_follows_the_detection_interface():
     assert msg.id == "5" and msg.results[0].hypothesis.class_id == "person"
     assert (msg.bbox.size.x, msg.bbox.size.z) == (0.5, 1.7)
     assert (msg.bbox.center.position.y, msg.bbox.center.orientation.w) == (2.0, 1.0)
+
+
+# -- natural motion (--people-motion smooth, --scenario traffic)
+
+
+def _turn(a, b):
+    return abs((b - a + math.pi) % (2.0 * math.pi) - math.pi)
+
+
+def test_smooth_people_turn_gradually_and_stay_out_of_structure():
+    _, traj = _crowd()
+    occupancy = _street_map()
+    crowd = dyn.SmoothCrowd(4, traj, 40, occupancy, 1.3)
+    before = crowd.obstacles(traj.start)
+    walked = turned = 0
+    for t in np.arange(traj.start + 0.05, traj.start + 20.0, 0.05):
+        now = crowd.obstacles(t)
+        for a, b in zip(before, now):
+            step = math.hypot(b.x - a.x, b.y - a.y)
+            if step > 1.0:  # recycled
+                continue
+            assert _turn(a.yaw, b.yaw) <= crowd.TURN_RATE * 0.05 + 1e-6
+            assert abs(b.ground_z - a.ground_z) <= crowd.CLIMB_RATE * 0.05 + 1e-6
+            walked += step > 0.02
+            turned += _turn(a.yaw, b.yaw) > 0.01
+        assert not crowd.blocked(np.array([[o.x, o.y] for o in now])).any()
+        before = now
+    assert walked > 1000 and turned > 100
+
+
+def test_smooth_people_turn_back_at_a_ledge():
+    # Level ground, 1 m lower beyond x = 6.
+    grid = np.arange(-30.0, 60.0, 0.25)
+    x, y = (g.ravel() for g in np.meshgrid(grid, grid))
+    ground = np.column_stack([x, y, np.where(x > 6.0, -1.0, 0.0)])
+    traj = _straight_trajectory(speed=0.0, seconds=60.0, height=1.3)
+    crowd = dyn.SmoothCrowd(1, traj, 30, dyn.MapOccupancy(ground), None)
+    heights = np.array(
+        [[o.ground_z for o in crowd.obstacles(traj.start + t)] for t in range(40)]
+    )
+    places = np.array(
+        [[o.x for o in crowd.obstacles(traj.start + t)] for t in range(40)]
+    )
+    # Nobody floats between the two levels away from the edge.
+    away = np.abs(places - 6.0) > 3.0
+    assert np.all((np.abs(heights) < 0.05) | (np.abs(heights + 1.0) < 0.05) | ~away)
+
+
+def _overlapping(a, b):
+    """Whether two vehicles' footprints cut each other (separating axes)."""
+    if math.hypot(a.x - b.x, a.y - b.y) > 10.4:  # two trucks' diagonals
+        return False
+    axes, corners = [], []
+    for o in (a, b):
+        c, s = math.cos(o.yaw), math.sin(o.yaw)
+        u, v = np.array([c, s]), np.array([-s, c])
+        axes += [u, v]
+        length, width, _ = o.size
+        corners.append(
+            np.array(
+                [
+                    np.array([o.x, o.y]) + i * length / 2 * u + j * width / 2 * v
+                    for i in (-1, 1)
+                    for j in (-1, 1)
+                ]
+            )
+        )
+    for axis in axes:
+        p, q = (c @ axis for c in corners)
+        if p.max() <= q.min() or q.max() <= p.min():
+            return False
+    return True
+
+
+def test_traffic_never_overlaps_and_is_not_interrupted():
+    traj = _straight_trajectory(speed=1.0, seconds=60.0, height=1.3)
+    for seed in (1, 2):
+        traffic = dyn.Traffic(seed, traj, None, 1.3)
+        seen = {}
+        for i, t in enumerate(np.arange(traj.start, traj.start + 60.0, 0.1)):
+            vehicles = traffic.obstacles(t)
+            for n, a in enumerate(vehicles):
+                seen.setdefault(a.ident, []).append((i, a.x, a.y))
+                assert not any(_overlapping(a, b) for b in vehicles[:n])
+        assert len(seen) > 20
+        for track in seen.values():
+            index, x, y = np.array(track).T
+            assert np.all(np.diff(index) == 1)
+            assert np.all(np.hypot(np.diff(x), np.diff(y)) < 12.0 * 0.1 + 1e-6)
+
+
+def test_traffic_brakes_for_the_sensor_in_its_lane():
+    # The sensor walks onto the road and stands in it.
+    probe = dyn.Traffic(3, _straight_trajectory(0.0, 10.0, 1.3), None, 1.3)
+    lane = probe.lanes[0]
+    spot = lane.start + 60.0 * lane.along
+    rows = [
+        [100.0 + t, *(spot * min(1.0, t / 20.0)), 1.3, 0.0, 0.0, 0.0, 1.0]
+        for t in np.arange(0.0, 60.0, 0.1)
+    ]
+    traj = dyn.Trajectory(np.array(rows))
+    traffic = dyn.Traffic(3, traj, None, 1.3)
+    assert np.allclose(traffic.lanes[0].start, lane.start)
+    for t in np.arange(130.0, 159.0, 0.5):
+        for o in traffic.obstacles(t):
+            assert dyn.placement_ok(o, spot, None, 0.2)
+
+
+def test_traffic_lanes_are_clear_of_the_map():
+    # A wall 20 m to the left of the route, along it.
+    grid = np.arange(-40.0, 80.0, 0.3)
+    x, y = (g.ravel() for g in np.meshgrid(grid, grid))
+    ground = np.column_stack([x, y, np.zeros(len(x))])
+    x, z = (g.ravel() for g in np.meshgrid(grid, np.arange(0.0, 4.0, 0.3)))
+    occupancy = dyn.MapOccupancy(
+        np.vstack([ground, np.column_stack([x, np.full(len(x), 20.0), z])])
+    )
+    traj = _straight_trajectory(speed=0.5, seconds=30.0, height=1.3)
+    traffic = dyn.Traffic(1, traj, occupancy, 1.3)
+    assert traffic.lanes
+    shown = 0
+    for t in np.arange(traj.start, traj.start + 25.0, 0.5):
+        for o in traffic.obstacles(t):
+            shown += 1
+            assert o.y + o.size[0] / 2 * abs(math.sin(o.yaw)) < 20.5
+            assert abs(o.ground_z) < 0.05
+    assert shown > 20
+
+
+def test_natural_motion_online_uses_only_poses_already_known():
+    rows = _curvy_rows()
+    make = (
+        lambda traj: dyn.SmoothCrowd(3, traj, 20, None, 1.3),
+        lambda traj: dyn.Traffic(3, traj, None, 1.3),
+    )
+    for build in make:
+        online = dyn.GrowingTrajectory()
+        simulation, seen = None, []
+        for row in rows[:200]:
+            online.add(row[0], row[1:4], row[4:8])
+            simulation = simulation or build(online)
+            seen.append(simulation.obstacles(row[0] + 0.03))
+            last = simulation.t0 + (len(simulation.history) - 1) * simulation.STEP_SEC
+            assert last <= online.t[-1] + 1e-6
+        later = build(_growing(rows))
+        assert seen == [later.obstacles(row[0] + 0.03) for row in rows[:200]]
+
+
+def test_injector_runs_the_natural_motion_options():
+    base = ["--input", "/a_raw", "--output", "/a", "--sensor", "mid360", "--gt", "x"]
+    people = [*base, "--scenario", "pedestrians"]
+    assert dyn.parse_args(people).people_motion == "stepped"
+    traj = _straight_trajectory(speed=1.0, seconds=20.0, height=1.3)
+    for options, kind in (
+        ([*people, "--people-motion", "smooth"], dyn.SmoothCrowd),
+        (people, dyn.PedestrianCrowd),
+        ([*base, "--scenario", "traffic"], dyn.Traffic),
+    ):
+        injector = dyn.Injector(dyn.parse_args(options), traj, None)
+        assert type(injector.crowd) is kind
+        rendered, obstacles = injector.process(traj.start + 5.0, _ring_scan())
+        assert obstacles and len(rendered.obstacle_points)
+    try:
+        dyn.Injector(
+            dyn.parse_args([*base, "--scenario", "traffic", "--fraction", "0.2"]),
+            traj,
+            None,
+        )
+    except ValueError as error:
+        assert "traffic" in str(error)
+    else:
+        raise AssertionError("--fraction should be refused")

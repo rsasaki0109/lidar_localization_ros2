@@ -45,6 +45,8 @@ Scenarios (``--scenario``):
   parked     cars, trucks and standing people along the route, fixed in the map
   startup    cars and people fixed around the start pose (global localization)
   pedestrians  a walking population of ``--people N`` (default 60), all rendered
+  traffic    a two-way road across the sensor's way with cars and trucks that keep their
+             distance, brake for the sensor and drive from one end to the other
 
 The ``pedestrians`` scenario is a simulation rather than a selection. N people are
 placed around the route at the trajectory's start and walk for the whole run on a
@@ -59,6 +61,19 @@ scan: the share of the points follows from N and the scene (the log reports it),
 ``--fraction`` is refused. The ``crowd`` scenario is unchanged (it re-draws its
 pedestrians every 10 s and adds them until ``--fraction`` is reached).
 
+``--people-motion smooth`` moves them the way people walk: they turn at up to 120 deg/s,
+speed up and slow down gradually, slow down before structure and turn back at a ledge
+instead of jumping to the next ground height. The default, ``stepped``, turns them on
+the spot and is what the published benchmarks used; the two give different crowds.
+
+``traffic`` is simulated on the same grid. One road at a time, two lanes each way, is
+placed 8-20 m ahead of the sensor (farther for a fast one) and stays there until the
+sensor is 45 m from it. Vehicles cruise at 6-12 m/s, never overlap and are not dropped
+from single scans, unlike ``crossing``, which re-draws its platoons every 4 s wherever
+they fall and skips a vehicle in each scan where it cuts the map. With ``--map`` a lane
+is the stretch clear of structure around the crossing, and vehicles come and go where it
+ends. If no road fits, none is shown until one does. ``--fraction`` is refused.
+
 ``--fraction F`` sets the load: obstacles are added in a fixed, seeded order until F of
 the output points within ``--min-range``..``--max-range`` lie on obstacles (0 adds
 none). Without it, every obstacle of the scenario is shown. Each obstacle's
@@ -69,8 +84,8 @@ or the sensor is skipped when ``--map`` is given.
 With ``--reference-frame`` (no ground truth) nothing may look ahead along the route:
 ``crowd`` centres an episode on the sensor at its start (not halfway through it),
 ``crossing`` aims its cars from the sensor's pose at their spawn, ``pedestrians``
-simulates each 0.1 s step once the trajectory reaches it and shows people as they
-were one step (0.1 s) before the scan, and ``parked`` (which needs the whole route) is
+and ``traffic`` simulate each 0.1 s step once the trajectory reaches it and show it
+as it was one step (0.1 s) before the scan, and ``parked`` (which needs the whole route) is
 refused. A run is still a function of the seed and the poses: the same bag and
 odometry give the same obstacles. A scan whose pose TF cannot give within
 ``--tf-timeout`` passes through unchanged. ``--save-trajectory TUM`` writes the poses
@@ -87,7 +102,7 @@ header.frame_id ``--objects-frame``, default ``map``, the frame of the poses use
 one Detection3D per obstacle that has at least ``--objects-min-points`` (10) of the
 scan's injected points: ``bbox.center`` (position, yaw), ``bbox.size`` (the footprint
 and the height; a ``--person-shape human`` is as tall as its stature), ``id`` (a
-pedestrian's index in the crowd; otherwise the obstacle's place in the scenario's
+pedestrian's index in the crowd, a ``traffic`` vehicle's number; otherwise the obstacle's place in the scenario's
 priority order) and ``class_id`` person, car or truck. ``--objects-all-topic`` has
 every obstacle in range, seen or not. An empty array is published for a scan that
 gets no obstacles, so a subscriber sees every scan.
@@ -100,6 +115,7 @@ usage: dynamic_obstacles.py --input T_raw --output T --scenario S
                             [--map MAP] [--save-trajectory TUM]
                             [--sensor-height H|auto] [--log CSV] [--active A:B]
                             [--person-shape box|human] [--people N]
+                            [--people-motion stepped|smooth]
                             [--label-topic T] [--objects-topic T]
                             [--objects-all-topic T] [--objects-min-points N]
                             [--objects-frame map]
@@ -124,8 +140,8 @@ KINDS = {
     "truck": (10.0, 2.5, 3.0),
 }
 SCENARIOS = ("crowd", "crossing", "alongside", "parked", "startup")
-# Scenarios with state: a simulated population (PedestrianCrowd).
-SIMULATED = ("pedestrians",)
+# Scenarios with state: simulated people (PedestrianCrowd) or vehicles (Traffic).
+SIMULATED = ("pedestrians", "traffic")
 # --sensor presets: approximate scan patterns (uniform rings over the datasheet's
 # vertical field of view, the horizontal step at 10 Hz). The real ring spacing of
 # some sensors is not uniform; the obstacles only need a plausible density.
@@ -171,6 +187,8 @@ class Obstacle:
     # A stable id: a pedestrian's index in the crowd, else the obstacle's place in
     # the scenario's priority order (--objects-topic). -1: none given.
     ident: int = -1
+    # The share of the full leg and arm swing (--people-motion smooth: less when slow).
+    swing: float = 1.0
 
     @property
     def size(self) -> tuple[float, float, float]:
@@ -511,7 +529,50 @@ def scenario_obstacles(
 # A walking population (scenario "pedestrians")
 
 
-class PedestrianCrowd:
+class GridSimulation:
+    """A population advanced on a fixed STEP_SEC grid from the trajectory's start, with
+    a snapshot of every step, so its state at a time does not depend on the scans."""
+
+    STEP_SEC = 0.1
+
+    def advance_to(self, stamp: float) -> None:
+        """Simulate up to the grid step after STAMP."""
+        self.advance_steps(math.ceil((stamp - self.t0) / self.STEP_SEC) + 1)
+
+    def advance_steps(self, last: int) -> None:
+        """Simulate up to grid step LAST."""
+        while len(self.history) <= last:
+            self._step(len(self.history))
+            self.history.append(self._snapshot())
+
+    def bracket(self, stamp: float) -> tuple[tuple, tuple, float]:
+        """The snapshots of the two grid steps around STAMP, and the share of the way
+        from the first to the second.
+
+        On a trajectory that is still growing (``traj.complete`` False) STAMP is taken
+        one grid step earlier, so both grid steps are at or before the scan: a step is
+        simulated only from poses already known, and adding later poses never changes
+        it."""
+        stamp = max(stamp, self.t0)
+        if self.traj.complete:
+            self.advance_to(stamp)
+            f = (stamp - self.t0) / self.STEP_SEC
+            k = math.floor(f)
+            after = k + 1
+        else:
+            # The last grid step at or before STAMP (whose pose is known: the
+            # scan's own pose is added before it is rendered).
+            reached = math.floor((stamp - self.t0) / self.STEP_SEC + 1e-6)
+            stamp = max(self.t0, stamp - self.STEP_SEC)
+            f = (stamp - self.t0) / self.STEP_SEC
+            k = math.floor(f)
+            self.advance_steps(max(k, min(k + 1, reached)))
+            # (Within the first step: the start itself.)
+            after = k + 1 if k + 1 <= reached else k
+        return self.history[k], self.history[after], f - k
+
+
+class PedestrianCrowd(GridSimulation):
     """N people who walk around the route for the whole run.
 
     Simulated on a fixed STEP_SEC grid from the trajectory start, from the seed alone,
@@ -526,7 +587,6 @@ class PedestrianCrowd:
     ahead of the sensor, SPAWN_M away, so nobody appears or vanishes near it.
     """
 
-    STEP_SEC = 0.1
     MIN_GAP_M = 0.6
     RIGHT_OF_WAY_M = 1.4
     START_M = (2.0, 17.0)
@@ -740,42 +800,10 @@ class PedestrianCrowd:
             self.walking[i] = True
             self.timer[i] = rng.uniform(4.0, 12.0)
 
-    def advance_to(self, stamp: float) -> None:
-        """Simulate up to the grid step after STAMP."""
-        self.advance_steps(math.ceil((stamp - self.t0) / self.STEP_SEC) + 1)
-
-    def advance_steps(self, last: int) -> None:
-        """Simulate up to grid step LAST."""
-        while len(self.history) <= last:
-            self._step(len(self.history))
-            self.history.append(self._snapshot())
-
     def obstacles(self, stamp: float) -> list[Obstacle]:
-        """Every person at STAMP, interpolated between the two grid steps around it.
-
-        On a trajectory that is still growing (``traj.complete`` False) the people are
-        shown as they were one grid step before STAMP, so both grid steps used are at
-        or before STAMP: a step is simulated only from poses already known, and adding
-        later poses never changes it."""
-        stamp = max(stamp, self.t0)
-        if self.traj.complete:
-            self.advance_to(stamp)
-            f = (stamp - self.t0) / self.STEP_SEC
-            k = math.floor(f)
-        else:
-            # The last grid step at or before STAMP (whose pose is known: the
-            # scan's own pose is added before it is rendered).
-            reached = math.floor((stamp - self.t0) / self.STEP_SEC + 1e-6)
-            stamp = max(self.t0, stamp - self.STEP_SEC)
-            f = (stamp - self.t0) / self.STEP_SEC
-            k = math.floor(f)
-            self.advance_steps(max(k, min(k + 1, reached)))
-        a = f - k
-        p0, z0, _, w0, walking0 = self.history[k]
-        # (Online, within the first step: the start itself.)
-        p1, z1, yaw1, w1, walking1 = self.history[
-            k + 1 if self.traj.complete or k + 1 <= reached else k
-        ]
+        """Every person at STAMP, interpolated between the two grid steps around it
+        (one step late on a growing trajectory, see bracket)."""
+        (p0, z0, _, w0, walking0), (p1, z1, yaw1, w1, walking1), a = self.bracket(stamp)
         jump = np.hypot(*(p1 - p0).T) > 1.0  # recycled in between: no sweep
         pos = np.where(jump[:, None], p1, (1 - a) * p0 + a * p1)
         z = np.where(jump, z1, (1 - a) * z0 + a * z1)
@@ -799,6 +827,441 @@ class PedestrianCrowd:
             )
             for i in range(self.n)
         ]
+
+
+def _wrap(angle):
+    return (angle + math.pi) % (2.0 * math.pi) - math.pi
+
+
+class SmoothCrowd(PedestrianCrowd):
+    """The same population moving the way people do (``--people-motion smooth``).
+
+    PedestrianCrowd turns people on the spot from one grid step to the next, lets the
+    body follow every small push and drops them on the ground of the cell they enter.
+    Here each person has a facing that turns at up to TURN_RATE and a pace that changes
+    gradually: they slow down to turn, look LOOK_M ahead for structure, and turn back at
+    a ledge (a ground step of more than LEDGE_M) instead of jumping up or down it.
+    """
+
+    TURN_RATE = math.radians(120.0)
+    ACCEL = 1.5
+    LOOK_M = 0.6
+    LEDGE_M = 0.4
+    CLIMB_RATE = 0.8
+    # Nobody starts on ground this much above or below the sensor's (roofs).
+    SPAWN_STEP_M = 2.0
+
+    def __init__(self, seed, traj, count, occupancy=None, sensor_height=None):
+        # Read by _snapshot, which the base class calls once at its end.
+        self.z = None
+        super().__init__(seed, traj, count, occupancy, sensor_height)
+        self.z = self.grounds(self.pos)
+        self.face = self.yaw.copy()
+        self.pace = self.speed * self.walking
+        self.drift = np.zeros((self.n, 2))
+        self.history = [self._snapshot()]
+
+    def _snapshot(self):
+        if self.z is None:
+            return ()
+        return (
+            self.pos.copy(),
+            self.z.copy(),
+            self.face.copy(),
+            self.walked.copy(),
+            np.clip(self.pace / 0.6, 0.0, 1.0),
+        )
+
+    def _free_spot(self, rng, centre, bearing, spread, radii, others, tries=40):
+        level = self.ground(centre[0], centre[1])
+        for _ in range(5):
+            xy = super()._free_spot(rng, centre, bearing, spread, radii, others, tries)
+            if abs(self.ground(xy[0], xy[1]) - level) < self.SPAWN_STEP_M:
+                break
+        return xy
+
+    def _closed(self, xy: np.ndarray, z: np.ndarray) -> np.ndarray:
+        """Whether people at height Z cannot stand at XY: structure or a ledge."""
+        xy = np.atleast_2d(xy)
+        if self.occupancy is None or not len(xy):
+            return np.zeros(len(xy), dtype=bool)
+        return self.blocked(xy) | (np.abs(self.grounds(xy) - z) > self.LEDGE_M)
+
+    def _step(self, k: int) -> None:
+        """Advance from grid step K - 1 to K."""
+        dt = self.STEP_SEC
+        t = self.t0 + k * dt
+        rng = _rng(self.seed, 8, 2, k)
+        _, sensor = self.traj.pose(t)
+        sensor = sensor[:2]
+        heading = self.traj.heading(t)
+        self.timer -= dt
+        for i in np.flatnonzero(self.timer <= 0.0):
+            self.walking[i] = rng.uniform() >= 0.25
+            if self.walking[i]:
+                self.timer[i] = rng.uniform(4.0, 12.0)
+                self.yaw[i] += rng.normal(0.0, math.radians(40.0))
+            else:
+                self.timer[i] = rng.uniform(2.0, 8.0)
+        # Look ahead along the wanted heading; pick another before reaching structure.
+        ahead = self.pos + self.LOOK_M * np.column_stack(
+            [np.cos(self.yaw), np.sin(self.yaw)]
+        )
+        for i in np.flatnonzero(self.walking & self._closed(ahead, self.z)):
+            turns = rng.permutation([math.pi / 2, -math.pi / 2, math.pi])
+            yaws = self.yaw[i] + turns + rng.uniform(-0.4, 0.4, 3)
+            spots = self.pos[i] + self.LOOK_M * np.column_stack(
+                [np.cos(yaws), np.sin(yaws)]
+            )
+            free = np.flatnonzero(~self._closed(spots, self.z[i]))
+            if len(free):
+                self.yaw[i] = yaws[free[0]]
+            else:
+                self.walking[i] = False
+                self.timer[i] = rng.uniform(1.0, 3.0)
+                self.yaw[i] += math.pi
+        # Turn towards the wanted heading, slower the farther off it is.
+        off = _wrap(self.yaw - self.face) * self.walking
+        self.face += np.clip(off, -self.TURN_RATE * dt, self.TURN_RATE * dt)
+        wanted = self.speed * self.walking * np.maximum(0.0, np.cos(off))
+        self.pace += np.clip(
+            wanted - self.pace, -2.0 * self.ACCEL * dt, self.ACCEL * dt
+        )
+        # Social force from the people and the sensor, eased in.
+        push = 0.5 * self._pair_push(
+            self.pos, 1.5, lambda d: np.exp(-(d - self.MIN_GAP_M) / 0.3)
+        )
+        rel = self.pos - sensor
+        d = np.maximum(np.hypot(rel[:, 0], rel[:, 1]), 1e-6)
+        push += (rel / d[:, None]) * np.exp(-(d - self.RIGHT_OF_WAY_M) / 0.4)[:, None]
+        self.drift += (push - self.drift) * dt / 0.3
+        direction = np.column_stack([np.cos(self.face), np.sin(self.face)])
+        step = (self.pace[:, None] * direction + self.drift) * dt
+        size = np.hypot(step[:, 0], step[:, 1])
+        step *= np.minimum(1.0, 1.6 * dt / np.maximum(size, 1e-9))[:, None]
+        candidate = self.pos + step
+        stuck = self._closed(candidate, self.z)
+        candidate[stuck] = self.pos[stuck]
+        self.pace[stuck] = 0.0
+        self.drift[stuck] = 0.0
+        # Hard separation, and out of the sensor's way, as in PedestrianCrowd.
+        for _ in range(3):
+            shift = self._pair_push(
+                candidate, self.MIN_GAP_M, lambda d: 0.5 * (self.MIN_GAP_M - d)
+            )
+            if not shift.any():
+                break
+            moved = candidate + shift
+            ok = ~self._closed(moved, self.z)
+            candidate[ok] = moved[ok]
+        rel = candidate - sensor
+        d = np.hypot(rel[:, 0], rel[:, 1])
+        close = np.flatnonzero(d < self.RIGHT_OF_WAY_M)
+        if len(close):
+            out = sensor + rel[close] / np.maximum(d[close], 1e-6)[:, None] * (
+                self.RIGHT_OF_WAY_M
+            )
+            free = ~self.blocked(out)
+            candidate[close[free]] = out[free]
+        self.pos = candidate
+        self.walked += self.pace * dt
+        climb = self.CLIMB_RATE * dt
+        self.z += np.clip(self.grounds(self.pos) - self.z, -climb, climb)
+        # Recycle those left far behind: ahead of the sensor, out of the way.
+        rel = self.pos - sensor
+        d = np.hypot(rel[:, 0], rel[:, 1])
+        front = rel @ np.array([math.cos(heading), math.sin(heading)])
+        gone = ((d > self.RECYCLE_M) & (front < 0.0)) | (d > self.RECYCLE_FAR_M)
+        for i in np.flatnonzero(gone):
+            others = np.delete(self.pos, i, axis=0)
+            self.pos[i] = self._free_spot(
+                rng, sensor, heading, math.radians(75.0), self.SPAWN_M, others
+            )
+            self.z[i] = self.ground(*self.pos[i])
+            self.yaw[i] = self.face[i] = rng.uniform(-math.pi, math.pi)
+            self.walking[i] = True
+            self.pace[i] = self.speed[i]
+            self.drift[i] = 0.0
+            self.timer[i] = rng.uniform(4.0, 12.0)
+
+    def obstacles(self, stamp: float) -> list[Obstacle]:
+        """Every person at STAMP, interpolated between the two grid steps around it."""
+        (p0, z0, y0, w0, s0), (p1, z1, y1, w1, s1), a = self.bracket(stamp)
+        # Recycled in between: no sweep.
+        b = np.where(np.hypot(*(p1 - p0).T) > 1.0, 1.0, a)
+        pos = p0 + b[:, None] * (p1 - p0)
+        z = z0 + b * (z1 - z0)
+        yaw = y0 + b * _wrap(y1 - y0)
+        walked = w0 + b * (w1 - w0)
+        swing = s0 + b * (s1 - s0)
+        return [
+            Obstacle(
+                "pedestrian",
+                float(pos[i, 0]),
+                float(pos[i, 1]),
+                float(z[i]),
+                float(yaw[i]),
+                float(self.stature[i]),
+                float(self.build[i]),
+                2.0 * math.pi * float(walked[i]) / STRIDE_CYCLE_M
+                if swing[i] > 0.0
+                else None,
+                i,
+                float(swing[i]),
+            )
+            for i in range(self.n)
+        ]
+
+
+@dataclass
+class _Lane:
+    """A straight lane: from START along the unit vector ALONG for LENGTH metres, with
+    the ground height HEIGHTS every Traffic.SAMPLE_M."""
+
+    start: np.ndarray
+    along: np.ndarray
+    length: float
+    heights: np.ndarray
+    vehicles: list = field(default_factory=list)  # front first
+    gap: float = 0.0  # to leave free before the next one enters
+
+
+@dataclass
+class _Vehicle:
+    ident: int
+    kind: str
+    x: float  # of its centre, along the lane
+    speed: float
+    cruise: float
+
+
+class Traffic(GridSimulation):
+    """Cars and trucks on a road across the sensor's way (``--scenario traffic``).
+
+    The road has two lanes each way (right-hand traffic) and stays where it is in the
+    map. Vehicles enter at one end of their lane, keep a distance to the one ahead and
+    brake for the sensor when it is in or near their lane, so they never overlap, and
+    each is there from one end of its lane to the other. When the sensor is out of range
+    of the road the next one is placed ahead of it. With a map, a lane is the stretch
+    around the crossing that is clear of structure: vehicles come and go where it ends.
+    """
+
+    HALF_M = 60.0
+    SAMPLE_M = 3.0
+    LANES_M = (1.75, 5.25)  # from the road's centre line, on either side
+    MIN_LANE_M = 24.0
+    AHEAD_M = (8.0, 20.0)
+    CRUISE = (6.0, 12.0)
+    GAP_M = (6.0, 25.0)
+    ACCEL = 2.0
+    BRAKE = 4.0
+    STAND_M = 2.0  # behind a stopped vehicle
+    YIELD_M = 1.5  # the sensor this far beside a vehicle's path is in its way
+    TRIES = 12
+    RETRY_SEC = 1.0
+
+    def __init__(self, seed, traj, occupancy=None, sensor_height=None):
+        self.seed = int(seed)
+        self.traj = traj
+        self.occupancy = occupancy
+        self.sensor_height = sensor_height
+        self.t0 = traj.start
+        self.lanes = []
+        self.next_ident = 0
+        self.told = False
+        self.wait = 0.0
+        self._place_road(self.t0, _rng(self.seed, 9, 0))
+        # The first road is already busy.
+        for i in range(round(2.0 * self.HALF_M / self.CRUISE[0] / self.STEP_SEC)):
+            self._drive(None, _rng(self.seed, 9, 1, i))
+        # Nobody is standing on the sensor's place at the start.
+        _, p = traj.pose(self.t0)
+        for lane in self.lanes:
+            rel = p[:2] - lane.start
+            along = float(rel @ lane.along)
+            if self._beside(lane, p[:2]) < self.YIELD_M + 1.25:
+                lane.vehicles = [v for v in lane.vehicles if abs(v.x - along) > 9.0]
+        self.history = [self._snapshot()]
+
+    # -- the road
+
+    def _ground_at(self, xy, level):
+        if self.occupancy is None:
+            return level
+        z = self.occupancy.ground_z(float(xy[0]), float(xy[1]))
+        return level if z is None else z
+
+    def _lane(self, centre, along, level):
+        """The free stretch around CENTRE of a lane along ALONG, or None."""
+        n = round(self.HALF_M / self.SAMPLE_M)
+        s = np.arange(-n, n + 1) * self.SAMPLE_M
+        places = centre + s[:, None] * along
+        heights = np.array([self._ground_at(xy, level) for xy in places])
+        if self.occupancy is None:
+            free = np.ones(len(s), dtype=bool)
+        else:
+            yaw = math.atan2(along[1], along[0])
+            free = np.array(
+                [
+                    self.occupancy.occupied(
+                        box_samples(Obstacle("car", x, y, z, yaw))
+                    ).mean()
+                    <= 0.03
+                    for (x, y), z in zip(places, heights)
+                ]
+            )
+            # A wall, a roof edge or a ledge is no road.
+            steep = np.abs(np.diff(heights)) > 0.25 * self.SAMPLE_M
+            free[1:] &= ~steep
+            free[:-1] &= ~steep
+        if not free[n]:
+            return None
+        first = last = n
+        while first > 0 and free[first - 1]:
+            first -= 1
+        while last < len(s) - 1 and free[last + 1]:
+            last += 1
+        if (last - first) * self.SAMPLE_M < self.MIN_LANE_M:
+            return None
+        # A level drive over the cells' small steps.
+        padded = np.pad(heights[first : last + 1], 2, mode="edge")
+        smooth = np.convolve(padded, np.ones(5) / 5.0, "valid")
+        return _Lane(places[first], along, (last - first) * self.SAMPLE_M, smooth)
+
+    def _place_road(self, t: float, rng) -> None:
+        """Try TRIES roads ahead of the sensor and keep the one with the most room."""
+        _, p = self.traj.pose(t)
+        _, before = self.traj.pose(max(self.t0, t - 1.0))
+        speed = float(np.hypot(*(p[:2] - before[:2])))
+        heading = self.traj.heading(t)
+        level = float(_ground(self.traj, t, self.sensor_height)[2])
+        best = 0.0
+        for _ in range(self.TRIES if self.occupancy is not None else 1):
+            # Farther ahead of a fast sensor, which is there sooner.
+            ahead = rng.uniform(*self.AHEAD_M) + min(25.0, 3.0 * speed)
+            across = heading + math.pi / 2 + rng.uniform(-0.35, 0.35)
+            u = np.array([math.cos(across), math.sin(across)])
+            left = np.array([-u[1], u[0]])
+            centre = p[:2] + ahead * np.array([math.cos(heading), math.sin(heading)])
+            lanes = []
+            for offset in self.LANES_M:
+                lanes.append(self._lane(centre - offset * left, u, level))
+                lanes.append(self._lane(centre + offset * left, -u, level))
+            lanes = [lane for lane in lanes if lane is not None]
+            room = sum(lane.length for lane in lanes)
+            if room > best:
+                best, self.lanes = room, lanes
+
+    def _road_distance(self, xy) -> float:
+        """From XY to the nearest lane (its clear stretch)."""
+        distance = math.inf
+        for lane in self.lanes:
+            rel = xy - lane.start
+            along = float(np.clip(rel @ lane.along, 0.0, lane.length))
+            distance = min(distance, float(np.hypot(*(rel - along * lane.along))))
+        return distance
+
+    # -- the vehicles
+
+    @staticmethod
+    def _beside(lane, xy) -> float:
+        rel = xy - lane.start
+        return abs(float(lane.along[0] * rel[1] - lane.along[1] * rel[0]))
+
+    def _drive(self, sensor, rng) -> None:
+        dt = self.STEP_SEC
+        for lane in self.lanes:
+            sensor_x = beside = None
+            if sensor is not None:
+                sensor_x = float((sensor - lane.start) @ lane.along)
+                beside = self._beside(lane, sensor)
+            ahead_rear, ahead_speed = math.inf, 0.0
+            for v in lane.vehicles:
+                length, width, _ = KINDS[v.kind]
+                front = v.x + length / 2
+                room, other = ahead_rear - front - self.STAND_M, ahead_speed
+                if beside is not None and beside < width / 2 + self.YIELD_M:
+                    to_sensor = sensor_x - 1.0 - front - self.STAND_M
+                    # (Not once the vehicle is alongside: it drives on.)
+                    if sensor_x > v.x and to_sensor < room:
+                        room, other = to_sensor, 0.0
+                # The speed from which it can still stop behind what is ahead.
+                room = max(0.0, room - v.speed * dt)
+                wanted = min(v.cruise, math.sqrt(other**2 + 2 * self.BRAKE * room))
+                v.speed = max(0.0, min(wanted, v.speed + self.ACCEL * dt))
+                v.x += v.speed * dt
+                ahead_rear, ahead_speed = v.x - length / 2, v.speed
+            lane.vehicles = [
+                v for v in lane.vehicles if v.x + KINDS[v.kind][0] / 2 < lane.length
+            ]
+            kind = "truck" if rng.uniform() < 0.25 else "car"
+            length = KINDS[kind][0]
+            rear = min(
+                (v.x - KINDS[v.kind][0] / 2 for v in lane.vehicles), default=math.inf
+            )
+            if rear - length > lane.gap + self.STAND_M:
+                cruise = rng.uniform(*self.CRUISE)
+                # Slow enough to follow the one it comes up behind.
+                last = lane.vehicles[-1].speed if lane.vehicles else cruise
+                lane.vehicles.append(
+                    _Vehicle(
+                        self.next_ident, kind, length / 2, min(cruise, last), cruise
+                    )
+                )
+                self.next_ident += 1
+                lane.gap = rng.uniform(*self.GAP_M)
+
+    def _step(self, k: int) -> None:
+        """Advance from grid step K - 1 to K."""
+        t = self.t0 + k * self.STEP_SEC
+        rng = _rng(self.seed, 9, 2, k)
+        _, p = self.traj.pose(t)
+        if self.lanes and self._road_distance(p[:2]) > OBSTACLE_RANGE_M:
+            self.lanes = []
+            self.wait = 0.0
+        if not self.lanes:
+            self.wait -= self.STEP_SEC
+            if self.wait <= 0.0:
+                self.wait = self.RETRY_SEC
+                self._place_road(t, rng)
+                if not self.lanes and not self.told:
+                    self.told = True
+                    print(
+                        f"traffic: no road of {self.MIN_LANE_M:.0f} m clear of the map "
+                        "fits near the sensor yet; no vehicles until one does",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+        self._drive(p[:2], rng)
+
+    def _snapshot(self):
+        out = {}
+        for lane in self.lanes:
+            yaw = math.atan2(lane.along[1], lane.along[0])
+            grid = np.arange(len(lane.heights)) * self.SAMPLE_M
+            for v in lane.vehicles:
+                x, y = lane.start + v.x * lane.along
+                z = float(np.interp(v.x, grid, lane.heights))
+                out[v.ident] = (v.kind, float(x), float(y), z, yaw)
+        return out
+
+    def obstacles(self, stamp: float) -> list[Obstacle]:
+        """The vehicles at STAMP, interpolated between the two grid steps around it."""
+        before, after, a = self.bracket(stamp)
+        out = []
+        for ident, (kind, x, y, z, yaw) in sorted(before.items()):
+            _, x1, y1, z1, _ = after.get(ident, before[ident])
+            out.append(
+                Obstacle(
+                    kind,
+                    x + a * (x1 - x),
+                    y + a * (y1 - y),
+                    z + a * (z1 - z),
+                    yaw,
+                    ident=ident,
+                )
+            )
+        return out
 
 
 # ----------------------------------------------------------------------------------
@@ -918,7 +1381,11 @@ def human_parts(obstacle: Obstacle) -> list[tuple[np.ndarray, np.ndarray, np.nda
     along the walk, z up from the ground): two legs, a torso, shoulders, two arms and
     a head. Legs and arms swing in opposite phase while walking."""
     h, w = obstacle.stature, obstacle.build
-    swing = 0.0 if obstacle.stride is None else SWING_RAD * math.sin(obstacle.stride)
+    swing = (
+        0.0
+        if obstacle.stride is None
+        else obstacle.swing * SWING_RAD * math.sin(obstacle.stride)
+    )
     leg, torso, neck, head = 0.48 * h, 0.30 * h, 0.04 * h, 0.13 * h
     arm = 0.34 * h
     shoulder_z = leg + torso
@@ -1542,19 +2009,11 @@ class Injector:
                 "parked needs the whole route: use --gt (e.g. a trajectory saved with "
                 "--save-trajectory from a clean run)"
             )
-        if (
-            args.scenario == "pedestrians"
-            and getattr(args, "fraction", None) is not None
-        ):
-            raise ValueError("--fraction does not apply to pedestrians; use --people")
-        if args.scenario == "pedestrians" and traj.complete:
-            self.crowd = PedestrianCrowd(
-                args.seed,
-                traj,
-                getattr(args, "people", 0) or 0,
-                occupancy,
-                self.sensor_height,
-            )
+        if args.scenario in SIMULATED and getattr(args, "fraction", None) is not None:
+            hint = "; use --people" if args.scenario == "pedestrians" else ""
+            raise ValueError(f"--fraction does not apply to {args.scenario}{hint}")
+        if args.scenario in SIMULATED and traj.complete:
+            self.crowd = self._simulation()
             self._crowd_lock = threading.Lock()
             # Simulate the whole run in the background; a scan waits only if it
             # gets ahead of it.
@@ -1562,6 +2021,28 @@ class Injector:
                 target=self._advance_crowd, args=(traj.t[-1],), daemon=True
             )
             self._crowd_thread.start()
+
+    def _simulation(self):
+        """The scenario's population, from the first pose of the trajectory."""
+        args = self.args
+        if args.scenario == "traffic":
+            height = self.configured_height
+            if height is None:
+                height = PedestrianCrowd.FALLBACK_HEIGHT_M
+                if self.occupancy is not None:
+                    _, p = self.traj.pose(self.traj.start)
+                    ground = self.occupancy.ground_z(p[0], p[1])
+                    if ground is not None:
+                        height = float(p[2] - ground)
+            return Traffic(args.seed, self.traj, self.occupancy, height)
+        smooth = getattr(args, "people_motion", "stepped") == "smooth"
+        return (SmoothCrowd if smooth else PedestrianCrowd)(
+            args.seed,
+            self.traj,
+            getattr(args, "people", 0) or 0,
+            self.occupancy,
+            self.configured_height,
+        )
 
     def _advance_crowd(self, end: float) -> None:
         stamp = self.crowd.t0
@@ -1619,18 +2100,12 @@ class Injector:
         elapsed = stamp - self.first_stamp
         if self.active and not self.active[0] <= elapsed <= self.active[1]:
             return None, []
-        if self.crowd is None and self.args.scenario == "pedestrians":
-            # A growing trajectory: the crowd starts at its first pose and is
-            # simulated step by step as the scans come (no background thread). Its
-            # ground is the one it would get with --gt: the map's, the given
-            # --sensor-height, else 1.5 m under the first pose.
-            self.crowd = PedestrianCrowd(
-                self.args.seed,
-                self.traj,
-                getattr(self.args, "people", 0) or 0,
-                self.occupancy,
-                self.configured_height,
-            )
+        if self.crowd is None and self.args.scenario in SIMULATED:
+            # A growing trajectory: the simulation starts at its first pose and goes
+            # step by step as the scans come (no background thread). Its ground is the
+            # one it would get with --gt: the map's, the given --sensor-height, else
+            # 1.5 m under the first pose.
+            self.crowd = self._simulation()
             self._crowd_lock = threading.Lock()
         if self.crowd is not None:
             # Placed by the simulation clear of the map and the sensor: all of them,
@@ -1639,6 +2114,8 @@ class Injector:
                 o
                 for o in self.crowd_obstacles(stamp)
                 if math.hypot(o.x - position[0], o.y - position[1]) < OBSTACLE_RANGE_M
+                # A vehicle the sensor itself has walked into.
+                and (o.kind == "pedestrian" or placement_ok(o, position[:2], None, 0.2))
             ]
         else:
             obstacles = self._scenario_obstacles(stamp, position)
@@ -1718,6 +2195,14 @@ def parse_args(argv=None):
         default="box",
         help="pedestrians as 0.5 x 0.5 x 1.7 m boxes (the default), or as a body: "
         "legs, torso, shoulders, arms and head, 1.6-1.8 m tall, walking",
+    )
+    parser.add_argument(
+        "--people-motion",
+        choices=("stepped", "smooth"),
+        default="stepped",
+        help="pedestrians: stepped (the default, as in the published benchmarks) turns "
+        "people on the spot; smooth turns and speeds up gradually, slows for walls and "
+        "turns back at ledges",
     )
     parser.add_argument(
         "--pattern",
