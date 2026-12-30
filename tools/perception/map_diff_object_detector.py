@@ -83,7 +83,7 @@ import math
 import sys
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
@@ -120,19 +120,35 @@ class FilterParams:
     max_height_m: float = 4.0
     min_range_m: float = 1.0
     max_range_m: float = 40.0
+    background_cell_m: float = 0.4
+    background_sec: float = 1.5
+    background_share: float = 0.5
     cluster_cell_m: float = 0.3
+    split_cell_m: float = 0.1
+    split_sigma_m: float = 0.15
+    split_saddle_ratio: float = 0.7
     min_cluster_points: int = 5
     max_cluster_extent_m: float = 12.0
     max_cluster_area_m2: float = 35.0
     gate_m: float = 1.0
     gate_growth_mps: float = 1.5
+    vehicle_extent_m: float = 1.5
+    vehicle_speed_mps: float = 15.0
+    vehicle_min_speed_mps: float = 3.0
+    vehicle_motion_ratio: float = 10.0
+    vehicle_cell_m: float = 1.0
+    vehicle_gate_m: float = 2.0
+    vehicle_noise_m: float = 0.5
     max_coast_sec: float = 1.5
     min_track_scans: int = 5
     dynamic_speed_mps: float = 0.3
     speed_window_sec: float = 0.5
+    motion_window_sec: float = 2.0
+    motion_ratio: float = 4.0
+    motion_keep_ratio: float = 2.5
     dynamic_displacement_m: float = 1.0
     near_track_m: float = 0.5
-    merge_gap_m: float = 0.4
+    merge_gap_m: float = 0.0
     expand_removal: bool = False
     expand_min_height_m: float = 0.1
     max_removed_ratio: float = 0.5
@@ -214,6 +230,48 @@ class MapIndex:
         return out
 
 
+class Background:
+    """What stays where it is in places the map does not cover.
+
+    Every occupied voxel has the share of the time it was seen occupied, over about
+    the last ``background_sec`` seconds (a decaying average). Structure stays in its
+    voxels, a walker is through one in half a second."""
+
+    def __init__(self, params: FilterParams):
+        self.cell = float(params.background_cell_m)
+        self.tau = float(params.background_sec)
+        self.share = float(params.background_share)
+        self.keys = np.zeros(0, dtype=np.int64)
+        self.value = np.zeros(0)
+        self.stamp = None
+
+    def update(self, stamp: float, points: np.ndarray) -> np.ndarray:
+        """Which of POINTS (of this scan, in the map) are in a voxel that was mostly
+        occupied before; then add them."""
+        if self.tau <= 0.0:
+            return np.zeros(len(points), dtype=bool)
+        dt = 0.0 if self.stamp is None else stamp - self.stamp
+        if dt < 0.0:  # a replay started again
+            self.keys, self.value, dt = self.keys[:0], self.value[:0], 0.0
+        self.stamp = stamp
+        # A pause in the scans is no evidence that a voxel emptied.
+        fade = math.exp(-min(dt, 0.3) / self.tau)
+        keys = pack_keys(np.floor(points / self.cell).astype(np.int64))
+        static = np.zeros(len(points), dtype=bool)
+        if len(self.keys) and len(points):
+            pos = np.minimum(np.searchsorted(self.keys, keys), len(self.keys) - 1)
+            static = (self.keys[pos] == keys) & (self.value[pos] >= self.share)
+        seen = np.unique(keys)
+        merged = np.union1d(self.keys, seen)
+        value = np.zeros(len(merged))
+        value[np.searchsorted(merged, self.keys)] = self.value * fade
+        value[np.searchsorted(merged, seen)] += 1.0 - fade
+        kept = value > 0.02
+        # (Every voxel of the first scan has 0 and is added again with the next.)
+        self.keys, self.value = merged[kept], value[kept]
+        return static
+
+
 def cluster_cells(xy: np.ndarray, cell: float) -> np.ndarray:
     """Connected components of the occupied (x, y) cells (8-neighbourhood): one
     label per point, 0..K-1."""
@@ -250,6 +308,94 @@ def cluster_cells(xy: np.ndarray, cell: float) -> np.ndarray:
     return compact[inverse]
 
 
+def split_clusters(
+    xy: np.ndarray, labels: np.ndarray, cell: float, sigma: float, saddle_ratio: float
+) -> np.ndarray:
+    """LABELS (one per point, 0..K-1) with every cluster cut between its density peaks:
+    two people side by side are one connected cluster with a peak each.
+
+    The point density is smoothed (a Gaussian of SIGMA) on cells of CELL. Each cell
+    climbs to its densest neighbour up to a peak, and two neighbouring peaks stay one
+    where the density on the way between them is at least SADDLE_RATIO of the lower
+    peak's (the side of a car, a person's shoulders). 0 splits nothing."""
+    if saddle_ratio <= 0.0 or cell <= 0.0 or not len(xy):
+        return labels
+    ij = np.floor(xy / cell).astype(np.int64)
+    # Cells of different clusters never mix: the cluster is part of the key.
+    keys, inverse, counts = np.unique(
+        pack_keys(np.column_stack([labels, ij])),
+        return_inverse=True,
+        return_counts=True,
+    )
+    inverse = inverse.reshape(-1)
+    n = len(keys)
+    first = np.zeros(n, dtype=np.int64)
+    first[inverse] = np.arange(len(xy))
+    node = np.column_stack([labels[first], ij[first]])
+    # Pairs of occupied cells of a cluster within 2.5 sigma of each other.
+    reach = max(1, math.ceil(2.5 * sigma / cell))
+    density = counts.astype(float)
+    a_list, b_list, d_list = [], [], []
+    for di in range(0, reach + 1):
+        for dj in range(-reach, reach + 1):
+            distance = cell * math.hypot(di, dj)
+            if (di == 0 and dj <= 0) or distance > 2.5 * sigma + 1e-9:
+                continue
+            other = pack_keys(node + np.array([0, di, dj]))
+            pos = np.minimum(np.searchsorted(keys, other), n - 1)
+            a = np.flatnonzero(keys[pos] == other)
+            a_list.append(a)
+            b_list.append(pos[a])
+            d_list.append(np.full(len(a), distance))
+    a, b = np.concatenate(a_list), np.concatenate(b_list)
+    distance = np.concatenate(d_list)
+    weight = np.exp(-0.5 * (distance / sigma) ** 2)
+    density += np.bincount(a, weight * counts[b], n) + np.bincount(
+        b, weight * counts[a], n
+    )
+    # A strict order, so that cells of equal density have one peak between them.
+    rank = np.empty(n, dtype=np.int64)
+    rank[np.lexsort((np.arange(n), density))] = np.arange(n)
+    # Climb to the densest cell within 1.5 sigma.
+    near = distance <= 1.5 * sigma + 1e-9
+    a, b = a[near], b[near]
+    best = rank.copy()
+    np.maximum.at(best, a, rank[b])
+    np.maximum.at(best, b, rank[a])
+    peak = np.argsort(rank)[best]
+    while True:
+        jumped = peak[peak]
+        if np.array_equal(jumped, peak):
+            break
+        peak = jumped
+    # The highest way between neighbouring peaks, highest first.
+    pa, pb = peak[a], peak[b]
+    border = pa != pb
+    if border.any():
+        height = np.minimum(density[a[border]], density[b[border]])
+        parent = np.arange(n)
+
+        def find(i):
+            while parent[i] != i:
+                parent[i] = parent[parent[i]]
+                i = parent[i]
+            return i
+
+        pa, pb = pa[border], pb[border]
+        for k in np.argsort(-height, kind="stable"):
+            i, j = find(pa[k]), find(pb[k])
+            if i == j:
+                continue
+            if rank[i] < rank[j]:
+                i, j = j, i
+            if height[k] >= saddle_ratio * density[j]:
+                parent[j] = i
+        for root in np.unique(peak):
+            parent[root] = find(root)
+        peak = parent[peak]
+    return np.unique(peak[inverse], return_inverse=True)[1].reshape(-1)
+
+
 @dataclass
 class Track:
     id: int
@@ -261,13 +407,49 @@ class Track:
     updated: float = 0.0  # stamp of the last measurement
     dynamic: bool = False
     dynamic_scans: int = 0
+    proven: bool = False  # went far enough to stay dynamic when it stops
+    extent: float = 0.0  # of its last cluster
     history: deque = field(default_factory=lambda: deque(maxlen=64))
 
 
-class Tracker:
-    """Constant-velocity Kalman tracks of cluster centroids in the map's x, y."""
+def steady_motion(history, window: float) -> tuple[float, float, float]:
+    """(speed, ratio, span) of the straight motion fitted to the last WINDOW seconds
+    of HISTORY, (stamp, xy) pairs. The ratio is the speed over its standard error:
+    large for something that goes somewhere, small for the centre of a bush or a
+    corner of a wall that jumps about as the view of it changes."""
+    now = history[-1][0]
+    rows = [(t, xy[0], xy[1]) for t, xy in history if now - t <= window]
+    if len(rows) < 3:
+        return 0.0, 0.0, 0.0
+    data = np.array(rows)
+    t = data[:, 0] - data[:, 0].mean()
+    xy = data[:, 1:] - data[:, 1:].mean(axis=0)
+    spread = float(t @ t)
+    if spread <= 0.0:
+        return 0.0, 0.0, 0.0
+    velocity = t @ xy / spread
+    residual = xy - t[:, None] * velocity
+    # At least 3 cm of noise, so that a few lucky points do not count as certain.
+    noise = max(float((residual**2).sum()) / (len(rows) - 2), 0.03**2)
+    speed = float(np.hypot(*velocity))
+    return speed, speed / math.sqrt(noise / spread), float(data[-1, 0] - data[0, 0])
 
-    def __init__(self, params: FilterParams):
+
+class Tracker:
+    """Constant-velocity Kalman tracks of cluster centroids in the map's x, y.
+
+    VEHICLES: only what moves at ``vehicle_min_speed_mps`` or more is dynamic."""
+
+    def __init__(self, params: FilterParams, vehicles: bool = False):
+        if vehicles:
+            params = replace(
+                params,
+                dynamic_speed_mps=params.vehicle_min_speed_mps,
+                motion_ratio=params.vehicle_motion_ratio,
+                motion_keep_ratio=0.5 * params.vehicle_motion_ratio,
+                gate_m=params.vehicle_gate_m,
+                measurement_noise_m=params.vehicle_noise_m,
+            )
         self.params = params
         self.tracks: list[Track] = []
         self.next_id = 0
@@ -315,34 +497,36 @@ class Tracker:
 
     def _decide(self, track: Track) -> None:
         p = self.params
+        speed, ratio, span = steady_motion(track.history, p.motion_window_sec)
         if track.dynamic:
-            track.dynamic_scans += 1
-            return
-        if track.hits < p.min_track_scans:
-            return
-        now_t, now_xy = track.history[-1]
-        old = None
-        for t, xy in track.history:
-            if now_t - t >= p.speed_window_sec:
-                old = (t, xy)
+            if not track.proven:
+                far = np.linalg.norm(track.x[:2] - track.first_xy)
+                track.proven = bool(
+                    far >= p.dynamic_displacement_m and ratio >= 2.0 * p.motion_ratio
+                )
+            if track.proven or (
+                speed >= 0.5 * p.dynamic_speed_mps and ratio >= p.motion_keep_ratio
+            ):
+                track.dynamic_scans += 1
             else:
-                break
-        moving = False
-        if old is not None:
-            window_speed = np.linalg.norm(now_xy - old[1]) / (now_t - old[0])
-            moving = (
-                window_speed >= p.dynamic_speed_mps
-                and np.linalg.norm(track.x[2:]) >= p.dynamic_speed_mps
-            )
-        displaced = np.linalg.norm(track.x[:2] - track.first_xy) >= (
-            p.dynamic_displacement_m
-        )
-        if moving or displaced:
+                track.dynamic = False
+                track.dynamic_scans = 0
+        elif (
+            track.hits >= p.min_track_scans
+            and span >= p.speed_window_sec
+            and speed >= p.dynamic_speed_mps
+            and ratio >= p.motion_ratio
+        ):
             track.dynamic = True
             track.dynamic_scans = 1
 
-    def update(self, stamp: float, centroids: np.ndarray) -> list[Track | None]:
-        """Advance to STAMP with these cluster centroids; the track of each."""
+    def update(
+        self, stamp: float, centroids: np.ndarray, extents=None
+    ) -> list[Track | None]:
+        """Advance to STAMP with these cluster centroids (and their extents); the track
+        of each."""
+        if extents is None:
+            extents = np.zeros(len(centroids))
         self.tracks = [
             t for t in self.tracks if stamp - t.updated <= self.params.max_coast_sec
         ]
@@ -358,19 +542,27 @@ class Tracker:
                 for t in self.tracks
             ]
         )
+        # A new track has no velocity yet, and a vehicle leaves the gate in one scan.
+        for i, t in enumerate(self.tracks):
+            if t.hits == 1 and t.extent >= self.params.vehicle_extent_m:
+                reach = self.params.vehicle_speed_mps * max(0.0, stamp - t.updated)
+                gates[i] = max(gates[i], reach)
         pairs = self.associate(predicted, centroids, gates)
         assigned: list[Track | None] = [None] * len(centroids)
         for ti, ci in pairs:
             track = self.tracks[ti]
             self._correct(track, centroids[ci])
             track.hits += 1
+            track.extent = float(extents[ci])
             track.updated = stamp
-            track.history.append((stamp, track.x[:2].copy()))
+            track.history.append((stamp, np.array(centroids[ci])))
             self._decide(track)
             assigned[ci] = track
         for ci in range(len(centroids)):
             if assigned[ci] is None:
-                P = np.diag([0.2**2, 0.2**2, 1.5**2, 1.5**2])
+                vehicle = extents[ci] >= self.params.vehicle_extent_m
+                v = 0.5 * self.params.vehicle_speed_mps if vehicle else 1.5
+                P = np.diag([0.2**2, 0.2**2, v**2, v**2])
                 track = Track(
                     self.next_id,
                     np.array([*centroids[ci], 0.0, 0.0]),
@@ -378,6 +570,7 @@ class Tracker:
                     stamp,
                     centroids[ci].copy(),
                     updated=stamp,
+                    extent=float(extents[ci]),
                 )
                 track.history.append((stamp, centroids[ci].copy()))
                 self.next_id += 1
@@ -496,6 +689,8 @@ class DynamicObjectFilter:
         self.params = params or FilterParams()
         self.map = MapIndex(map_points, self.params)
         self.tracker = Tracker(self.params)
+        self.vehicles = Tracker(self.params, vehicles=True)
+        self.background = Background(self.params)
 
     def process(
         self,
@@ -515,34 +710,56 @@ class DynamicObjectFilter:
         all_world = xyz[index] @ np.asarray(rotation).T + np.asarray(position)
         off = self.map.off_map(all_world)
         index, world = index[off], all_world[off]
-        height = world[:, 2] - self._ground(world[:, :2], position)
+        ground = self.map.ground(world[:, :2])
+        # Where the map holds nothing everything is off it: there, what stays in place
+        # is structure.
+        unmapped = np.flatnonzero(np.isnan(ground))
+        static = np.zeros(len(index), dtype=bool)
+        static[unmapped] = self.background.update(stamp, world[unmapped])
+        index, world, ground = index[~static], world[~static], ground[~static]
+        ground = np.where(np.isnan(ground), position[2] - 1.5, ground)
+        height = world[:, 2] - ground
         band = (height >= p.ground_clearance_m) & (height <= p.max_height_m)
         index, world, height = index[band], world[band], height[band]
         result = ScanResult(keep=keep, candidates=len(index), candidate_index=index)
         labels = cluster_cells(world[:, :2], p.cluster_cell_m)
+        labels = split_clusters(
+            world[:, :2],
+            labels,
+            p.split_cell_m,
+            p.split_sigma_m,
+            p.split_saddle_ratio,
+        )
         count = int(labels.max()) + 1 if len(labels) else 0
-        members, centroids = [], []
+        # Fast clusters are vehicles, tracked and reported whole; the rest in parts.
+        members, tracks = self._vehicles(stamp, world)
+        vehicle = np.zeros(len(world), dtype=bool)
+        for m in members:
+            vehicle[m] = True
+        vehicle_count = len(members)
+        centroids, extents = [], []
         order = np.argsort(labels, kind="stable")
         bounds = np.searchsorted(labels[order], np.arange(count + 1))
         for k in range(count):
             m = order[bounds[k] : bounds[k + 1]]
-            if len(m) < p.min_cluster_points:
+            if len(m) < p.min_cluster_points or vehicle[m[0]]:
                 continue
             xy = world[m, :2]
-            lo, hi = xy.min(axis=0), xy.max(axis=0)
-            size = hi - lo
-            if (
-                float(np.hypot(*size)) > p.max_cluster_extent_m
-                or float(size[0] * size[1]) > p.max_cluster_area_m2
-            ):
+            size = np.ptp(xy, axis=0)
+            if not self._plausible(size):
                 continue
             members.append(m)
             centroids.append(xy.mean(axis=0))
+            extents.append(float(np.hypot(*size)))
         centroids = np.array(centroids).reshape(-1, 2)
         result.clusters = len(members)
-        assigned = self.tracker.update(stamp, centroids)
-        dynamic = [t for t in self.tracker.tracks if t.dynamic]
-        result.tracks = len(self.tracker.tracks)
+        assigned = tracks + self.tracker.update(stamp, centroids, extents)
+        centroids = np.vstack(
+            [*(world[m, :2].mean(axis=0) for m in members[:vehicle_count]), centroids]
+        )
+        everything = self.tracker.tracks + self.vehicles.tracks
+        dynamic = [t for t in everything if t.dynamic]
+        result.tracks = len(everything)
         result.dynamic_tracks = len(dynamic)
         result.dynamic_positions = np.array([t.x[:2] for t in dynamic]).reshape(-1, 2)
         chosen = []  # (confidence, cluster)
@@ -576,6 +793,42 @@ class DynamicObjectFilter:
             removed += len(group)
         result.removed = removed
         return result
+
+    def _plausible(self, size: np.ndarray) -> bool:
+        """Whether SIZE (extents in x, y) can be a person's to a bus's."""
+        p = self.params
+        return (
+            float(np.hypot(*size)) <= p.max_cluster_extent_m
+            and float(size[0] * size[1]) <= p.max_cluster_area_m2
+        )
+
+    def _vehicles(self, stamp: float, world: np.ndarray):
+        """The clusters (point indices) that move like a vehicle, and their tracks. Its
+        cells are coarser: a car 25 m away is a few dozen points over 4 m."""
+        p = self.params
+        labels = cluster_cells(world[:, :2], p.vehicle_cell_m)
+        members, centroids, extents = [], [], []
+        order = np.argsort(labels, kind="stable")
+        count = int(labels.max()) + 1 if len(labels) else 0
+        bounds = np.searchsorted(labels[order], np.arange(count + 1))
+        for k in range(count):
+            m = order[bounds[k] : bounds[k + 1]]
+            if len(m) < p.min_cluster_points:
+                continue
+            size = np.ptp(world[m, :2], axis=0)
+            extent = float(np.hypot(*size))
+            if extent >= p.vehicle_extent_m and self._plausible(size):
+                members.append(m)
+                centroids.append(world[m, :2].mean(axis=0))
+                extents.append(extent)
+        # Ids of one series for people and vehicles.
+        self.vehicles.next_id = self.tracker.next_id
+        tracks = self.vehicles.update(
+            stamp, np.array(centroids).reshape(-1, 2), extents
+        )
+        self.tracker.next_id = self.vehicles.next_id
+        fast = [i for i, t in enumerate(tracks) if t is not None and t.dynamic]
+        return [members[i] for i in fast], [tracks[i] for i in fast]
 
     @staticmethod
     def _detection(track: Track, world: np.ndarray, index: np.ndarray) -> Detection:

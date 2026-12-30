@@ -334,5 +334,137 @@ class ArgsTest(unittest.TestCase):
         self.assertEqual(params.min_track_scans, dof.FilterParams().min_track_scans)
 
 
+class SplitTest(unittest.TestCase):
+    PARAMS = (0.1, 0.15, 0.7)  # cell, sigma, saddle ratio: the defaults
+
+    def _groups(self, xy):
+        labels = dof.cluster_cells(xy, 0.3)
+        self.assertEqual(len(set(labels)), 1)  # one cluster before the split
+        return dof.split_clusters(xy, labels, *self.PARAMS)
+
+    def test_two_people_side_by_side_are_two(self):
+        rng = np.random.default_rng(1)
+        a = rng.normal(0.0, 0.13, (80, 2))
+        b = rng.normal(0.0, 0.13, (80, 2)) + np.array([0.7, 0.0])
+        labels = self._groups(np.vstack([a, b]))
+        main_a = np.bincount(labels[:80]).argmax()
+        main_b = np.bincount(labels[80:]).argmax()
+        self.assertNotEqual(main_a, main_b)
+        self.assertGreater((labels[:80] == main_a).mean(), 0.9)
+        self.assertGreater((labels[80:] == main_b).mean(), 0.9)
+
+    def test_one_person_stays_one(self):
+        rng = np.random.default_rng(2)
+        self.assertEqual(len(set(self._groups(rng.normal(0.0, 0.13, (80, 2))))), 1)
+
+    def test_clusters_are_never_joined_and_zero_splits_nothing(self):
+        xy = np.array([[0.0, 0.0], [0.05, 0.0], [0.35, 0.0]])
+        labels = np.array([0, 0, 1])
+        split = dof.split_clusters(xy, labels, *self.PARAMS)
+        self.assertNotEqual(split[1], split[2])
+        same = dof.split_clusters(xy, labels, 0.1, 0.15, 0.0)
+        np.testing.assert_array_equal(same, labels)
+        empty = dof.split_clusters(np.zeros((0, 2)), labels[:0], *self.PARAMS)
+        self.assertEqual(len(empty), 0)
+
+
+class SteadyMotionTest(unittest.TestCase):
+    def test_a_walk_is_steady_and_jitter_is_not(self):
+        rng = np.random.default_rng(3)
+        t = np.arange(0.0, 2.0, 0.1)
+        noise = rng.normal(0.0, 0.1, (20, 2))
+        walk = [(s, np.array([1.0 * s, 0.0]) + e) for s, e in zip(t, noise)]
+        still = list(zip(t, noise))
+        speed, ratio, span = dof.steady_motion(walk, 2.0)
+        self.assertAlmostEqual(speed, 1.0, delta=0.2)
+        self.assertGreater(ratio, 10.0)
+        self.assertAlmostEqual(span, 1.9)
+        self.assertLess(dof.steady_motion(still, 2.0)[1], 4.0)
+
+    def test_too_little_history(self):
+        self.assertEqual(
+            dof.steady_motion([(0.0, np.zeros(2)), (0.1, np.ones(2))], 2.0),
+            (0.0, 0.0, 0.0),
+        )
+
+
+class BackgroundTest(unittest.TestCase):
+    def test_structure_becomes_static_and_a_walker_does_not(self):
+        background = dof.Background(dof.FilterParams())
+        wall = np.array([[5.1, 0.1, 1.1]])
+        for k in range(40):
+            walker = np.array([[0.1 * k, 3.1, 1.1]])
+            static = background.update(0.1 * k, np.vstack([wall, walker]))
+            self.assertFalse(static[1])
+            if k == 5:
+                self.assertFalse(static[0])
+        self.assertTrue(static[0])
+
+    def test_what_left_is_forgotten(self):
+        background = dof.Background(dof.FilterParams())
+        wall = np.array([[5.1, 0.1, 1.1]])
+        for k in range(40):
+            background.update(0.1 * k, wall)
+        for k in range(40, 120):
+            background.update(0.1 * k, wall[:0])
+        self.assertFalse(background.update(12.0, wall)[0])
+        self.assertEqual(len(background.keys), 1)
+
+
+class ScenesTest(unittest.TestCase):
+    """Whole scans, the sensor 1.5 m over the origin."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.map = _ground_and_wall()
+
+    def _run(self, scene, scans=30):
+        """The detections of the last scan; SCENE(k) gives scan K's points."""
+        detector = dof.DynamicObjectFilter(self.map)
+        position = np.array([0.0, 0.0, 1.5])
+        for k in range(scans):
+            result = detector.process(0.1 * k, scene(k) - position, np.eye(3), position)
+        return result.detections
+
+    def test_two_people_walking_together_are_two_boxes(self):
+        rng = np.random.default_rng(4)
+        found = self._run(
+            lambda k: np.vstack(
+                [
+                    _person(0.1 * k, 5.0, rng, 80),
+                    _person(0.1 * k, 5.9, rng, 80),
+                ]
+            )
+        )
+        self.assertEqual(len(found), 2)
+        y = sorted(d.center[1] for d in found)
+        np.testing.assert_allclose(y, [5.0, 5.9], atol=0.15)
+
+    def test_a_fast_sparse_car_is_one_box(self):
+        rng = np.random.default_rng(5)
+
+        def car(k):
+            n = 30
+            x = 1.0 * k - 15.0 + rng.uniform(-2.2, 2.2, n)
+            return np.stack([x, np.full(n, 8.0), rng.uniform(0.4, 1.4, n)], axis=1)
+
+        found = self._run(car, 25)
+        self.assertEqual(len(found), 1)
+        self.assertGreater(found[0].size[0], 3.0)
+        self.assertAlmostEqual(found[0].speed, 10.0, delta=2.0)
+
+    def test_unmapped_structure_is_not_a_mover_but_a_walker_there_is(self):
+        rng = np.random.default_rng(6)
+
+        def scene(k):
+            n = 60  # a bush 30 m outside the map's ground
+            bush = np.array([26.0, 3.0, 1.0]) + rng.normal(0.0, 0.4, (n, 3))
+            return np.vstack([bush, _person(27.0, -8.0 + 0.1 * k, rng)])
+
+        found = self._run(scene, 40)
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0].center[1], -4.1, delta=0.4)
+
+
 if __name__ == "__main__":
     unittest.main()
