@@ -72,8 +72,7 @@ Latest release verification (`2026-12-12`):
 - Istanbul, `param/istanbul_gtsam_smoother.yaml`, three windows: `0.23`,
   `0.74-0.75` and `0.46 m` horizontal RMSE at `9.0-10 Hz` (measured for v1.16.0, two runs
   each; v1.15.0 replayed alternately: `0.22-0.25`, `0.75-0.78` and `0.46 m`). The Koide
-  and Boreas checks above were not re-run for v1.16.0; v1.16.1 did not change the localizer,
-  and v1.17.0 only its health report, not its tracking
+  and Boreas checks above were not re-run for v1.16.0; v1.16.1 did not change the localizer
 
 See [the v1.15.0 verification](koide-online-replay.md#v1150-release-verification-2026-12-12),
 [docs/benchmark.md](benchmark.md#boreas-vehicle-preset-replay) and

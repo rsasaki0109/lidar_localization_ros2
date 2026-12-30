@@ -2,16 +2,9 @@
 
 ## Unreleased
 
-## 1.17.0 - 2026-12-30
-
-**Upgrading:** recommended if a velocity command passes through the safety gate. Changed defaults:
-
-- After an automatic reset the gate stays shut until the supervisor has verified it. If the supervisor gives
-  up, set the pose by hand. `stop_on_unverified_reset:=false` gives the earlier behaviour.
-- A lost localizer counts as found after 1 s of accepted scans, not after one
-  (`health_localization_recover_sec: 0.0` for the earlier behaviour).
-- quickstart searches differently and generates its cached grids again.
-- `map_diff_object_detector.py`: `merge_gap_m` is 0 (was 0.4) and `dynamic_displacement_m` has less effect.
+**Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
+it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
+pose by hand.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
@@ -44,6 +37,7 @@
   15 % to 10-11 % of the matches; the detection latency's p95 went from 0.7-0.8 s to 0.8-1.5 s
   (docs/benchmark.md). **Changed defaults:** `merge_gap_m` is 0 (was 0.4), and
   `dynamic_displacement_m` no longer makes a track dynamic by itself (docs/perception.md).
+
 - `dynamic_obstacles.py`: natural motion for the injected people and vehicles, opt-in.
   `--people-motion smooth` turns people gradually, slows them down before structure and
   turns them back at ledges; the default (`stepped`) turns them on the spot and lifts them
@@ -60,8 +54,6 @@
   sixth has no answer near it, as in 1.16.1.
 - Registering again with the near points, on scans of standing vehicles at 34 Istanbul and 28 Boreas places,
   map-wide and near the place: the same clear answers as before, none wrong.
-- Not repeated for this release: the other 12 Istanbul places, the Boreas recovery replays, the tracking
-  comparison (tracking did not change) and quickstart on other recordings than `outdoor_kidnap_a`.
 
 ## 1.16.1 - 2026-12-30
 
