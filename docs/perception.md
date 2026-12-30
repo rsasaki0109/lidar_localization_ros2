@@ -146,11 +146,11 @@ plugin (`ros-$ROS_DISTRO-vision-msgs-rviz-plugins`) beside `dynamic_points`.
 See the [measurement in benchmark.md](benchmark.md#map-difference-object-detection-with-the-localizers-pose-2026-11-30)
 and [its update](benchmark.md#map-difference-detector-people-in-a-crowd-told-apart-2026-12-30)
 for numbers (Koide `outdoor_hard_02b`, 150 simulated people): where the localization
-is within 0.3 m the detector finds about 70% of the visible people with 83% of its
+is within 0.3 m the detector finds 64-70% of the visible people with 83% of its
 boxes right (a lower bound: a box on a person with fewer than 10 points counts as
 wrong); the boxes get worse as the pose does; track ids change often (10% of the
 matches); about half of the fast vehicles are found; and before the injected people
-start it reports 3-6 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
+start it reports 3-7 objects per scan, real or not. `vision_msgs` 4 is Humble and Jazzy; Foxy has 2.x and the node
 exits there. In short:
 
 - **It needs a map without the objects, and a pose.** A person standing in the map's
