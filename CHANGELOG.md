@@ -2,11 +2,33 @@
 
 ## Unreleased
 
+## 1.16.1 - 2026-12-30
+
+**Upgrading:** nothing to change. One fix, for those who use G2's `near_search_radius_m`, which
+`vehicle_edge.launch.py` turns on. Everything else is as in 1.16.0.
+
 - **Fewer vehicles that stay stopped at the right place.** The G2 search around the last trusted pose
   (`near_search_radius_m`; on in `vehicle_edge.launch.py`) also registers candidates apart from a
   stretch of road that looks alike and filled its list. In 1.16.0 the check of a right reset could
   miss the place that way, and the vehicle waited for an operator: 2 runs of 4 at one of 18
   Istanbul places, now 0 of 4. The search takes 15-25 % longer (docs/global_localization.md).
+
+### Validation
+
+- The 18 Istanbul places with the settings of `vehicle_edge.launch.py`, a wrong pose 10-100 m off, one
+  replay each on the same 4-vCPU machine:
+
+  | | 1.16.0 | 1.16.1 |
+  | --- | --- | --- |
+  | moved again on its own | 16 of 18 | 17 of 18 |
+  | after (median, at most) | 19.4 s, 34.4 s | 19.4 s, 34.9 s |
+  | gate shut after (median) | 1.6 s | 1.6 s |
+
+  The one left has no answer near it, in either version. At one of the 17 the reference is doubtful: the
+  reset was 4.8 m off it. In the 1.16.1 runs one vehicle lost its place again 30 s after it had moved on,
+  stopped, and recovered on its own.
+- The localizer did not change since 1.16.0, so its tracking comparison was not repeated. The Boreas
+  recovery replays were not re-run; the search itself was compared on scans of both drives.
 
 ## 1.16.0 - 2026-12-28
 
