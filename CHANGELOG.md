@@ -30,6 +30,22 @@ pose by hand.
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.
+- `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
+  People side by side get a box each, a track counts as moving only when its speed is well over
+  its standard error, places the map does not cover no longer turn into movers, and fast vehicles
+  are tracked whole. Live on Koide with 150 simulated people: recall 61-64 % to 69-70 %, id switches
+  15 % to 10-11 % of the matches; the detection latency's p95 grew from 0.7-0.8 s to 1.2 s
+  (docs/benchmark.md). **Changed defaults:** `merge_gap_m` is 0 (was 0.4), and
+  `dynamic_displacement_m` no longer makes a track dynamic by itself (docs/perception.md).
+
+- `dynamic_obstacles.py`: natural motion for the injected people and vehicles, opt-in.
+  `--people-motion smooth` turns people gradually, slows them down before structure and
+  turns them back at ledges; the default (`stepped`) turns them on the spot and lifts them
+  over steps at once. The new `--scenario traffic` is a two-way road whose vehicles keep
+  their distance, brake for the sensor and drive from one end to the other; in `crossing`
+  they may overlap and drop out of single scans. The existing scenarios and defaults give
+  the same obstacles as before, so the published benchmarks stand
+  (docs/dynamic_obstacles.md).
 
 ### Validation
 

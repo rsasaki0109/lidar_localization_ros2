@@ -97,8 +97,8 @@ later scans wait only 0.05 s, so a stalled odometry does not hold every scan bac
 
 Online, the injector knows the route only up to the current scan. So:
 
-- `pedestrians` simulates each 0.1 s step once the trajectory reaches it, and shows
-  people as they were 0.1 s before the scan.
+- `pedestrians` and `traffic` simulate each 0.1 s step once the trajectory reaches it,
+  and show it 0.1 s late.
 - `crowd` and `crossing` place each episode from the sensor's pose at its start.
 - `parked` needs the whole route and is refused. Use a TUM file (next).
 
@@ -154,18 +154,28 @@ leaf size.
 | `--scenario` | what | TF reference |
 |---|---|---|
 | `pedestrians` | `--people N` people walking around the route for the whole run: they avoid each other and the sensor, and nobody appears within 12 m | yes |
+| `traffic` | a two-way road ahead of the sensor: cars and trucks that keep their distance, brake for the sensor and drive from one end to the other | yes |
 | `crowd` | pedestrians 1.5-10 m around the sensor, re-drawn every 10 s | yes |
-| `crossing` | platoons of cars and trucks crossing 5-25 m ahead at 6-12 m/s | yes |
+| `crossing` | platoons of cars and trucks crossing 5-25 m ahead at 6-12 m/s, re-drawn every 4 s: a load test, they may overlap and come and go | yes |
 | `alongside` | trucks and cars moving with the sensor (static relative to it) | yes |
 | `startup` | cars and people fixed around the first pose (tests global localization) | yes |
 | `parked` | cars, trucks and standing people along the route, fixed in the map | file only |
 
-- **Load.** `pedestrians` shows everyone in range; the share of points follows from N
-  and the scene. The others take `--fraction F`: obstacles are added until F of the
+- **Load.** `pedestrians` and `traffic` show everything in range; the share of points
+  follows from the scene (and N). The others take `--fraction F`: obstacles are added until F of the
   points lie on them. Without it, all are shown.
 - **Timing.** `--active A:B` shows obstacles only from A to B seconds after the first
   scan that has a reference pose. For example, `--active 20:` lets the localizer
   initialize first.
+- **Natural motion.** For a video, a tracker or a detector, use `--people-motion smooth`
+  and `traffic`. With `smooth`, people turn gradually (at most 120 deg/s), slow down
+  before structure and turn back at a ledge. The default, `stepped`, turns them on the
+  spot and lifts them to the next ground height at once. It stays the default because
+  the published [benchmarks](benchmark.md) used it: the two give different crowds, so do
+  not compare their numbers. In `traffic` vehicles do not overlap. With `--map` a lane
+  is the stretch clear of structure, and vehicles appear and vanish where it ends. A
+  vehicle is left out of a scan only if the sensor itself has walked into it. If no road
+  fits near the sensor, no vehicle is shown until one does.
 - **Bodies.** `--person-shape human` makes people out of legs, torso, arms and head,
   swinging as they walk. It costs more time per scan than `box`.
 
@@ -176,7 +186,7 @@ The scan rate and the start time do not change them. The same bag, odometry and 
 give the same obstacles. Change `--seed` to get another crowd.
 
 With TF, the reference poses come from your odometry run. A dropped scan or a missed
-TF lookup can change the later steps of `pedestrians` slightly. For identical inputs
+TF lookup can change the later steps of `pedestrians` and `traffic` slightly. For identical inputs
 across runs, save the poses once (`--save-trajectory`) and replay them with `--gt`.
 
 ## Evaluating
@@ -198,7 +208,7 @@ detector: a `vision_msgs/Detection3DArray` per scan (`header.stamp` the scan's,
 least `--objects-min-points` (10) of the scan's injected points. `bbox.center` is the
 footprint's centre at half the height, with the obstacle's yaw; `bbox.size` its length,
 width and height (a `--person-shape human` is as tall as its stature); `id` is the
-person's index in the crowd (for the other scenarios, the obstacle's place in the
+person's index in the crowd, a `traffic` vehicle's own number (for the other scenarios, the obstacle's place in the
 scenario's fixed order, which is not stable across their episodes), `class_id` is
 `person`, `car` or `truck`. An empty array is published for every scan that gets no
 obstacle. `--objects-all-topic` publishes every obstacle in range, seen or not. Needs
@@ -311,8 +321,8 @@ simulator's own obstacle points) is in
   ground). Obstacles are also not kept out of walls.
 - **Odometry drift.** With `--reference-frame odom`, obstacles fixed in the world drift
   with the odometry.
-- **No look-ahead online.** With TF, `parked` is refused and `crowd`, `crossing` and
-  `pedestrians` place obstacles from the poses so far (above).
+- **No look-ahead online.** With TF, `parked` is refused and `crowd`, `crossing`,
+  `traffic` and `pedestrians` place obstacles from the poses so far (above).
 - **CPU.** The injector is Python. It took 24 ms per MID-360 scan at the median
   (69 ms at p95) with 100 people as boxes above. Expect more with
   `--person-shape human` or with 60k-point scans. A scan that is late is
