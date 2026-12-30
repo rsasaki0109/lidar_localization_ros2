@@ -722,7 +722,7 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
     tuning.add_argument(
         "--refine-global-candidates",
         action=BooleanOptionalAction,
-        default=False,
+        default=True,
         help=advanced(),
     )
     tuning.add_argument(
