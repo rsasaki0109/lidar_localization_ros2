@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- `dynamic_obstacles.py`: natural motion for the injected people and vehicles, opt-in.
+  `--people-motion smooth` turns people gradually, slows them down before structure and
+  turns them back at ledges; the default (`stepped`) turns them on the spot and lifts them
+  over steps at once. The new `--scenario traffic` is a two-way road whose vehicles keep
+  their distance, brake for the sensor and drive from one end to the other; in `crossing`
+  they may overlap and drop out of single scans. The existing scenarios and defaults give
+  the same obstacles as before, so the published benchmarks stand
+  (docs/dynamic_obstacles.md).
+
 ## 1.16.1 - 2026-12-30
 
 **Upgrading:** nothing to change. One fix, for those who use G2's `near_search_radius_m`, which
