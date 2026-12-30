@@ -104,7 +104,7 @@ public:
     // Update preintegrated measurements
     delta_p += delta_v * dt + 0.5 * acc_rotated * dt * dt;
     delta_v += acc_rotated * dt;
-    delta_R = delta_R * dR;
+    // delta_R is updated last: the Jacobians below need it as it was for acc_rotated.
 
     // --- Covariance propagation ---
     // State: [dp, dv, dtheta]
@@ -151,6 +151,8 @@ public:
     d_dv_d_bg += -delta_R * so3::skew(acc) * d_dR_d_bg * dt;
     // d_dR_d_bg (note: update AFTER using it above)
     d_dR_d_bg = dR.transpose() * d_dR_d_bg - Jr_dt * dt;
+
+    delta_R = delta_R * dR;
 
     dt_sum += dt;
   }
