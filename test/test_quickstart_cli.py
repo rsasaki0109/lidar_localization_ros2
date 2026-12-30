@@ -523,6 +523,7 @@ class TestQuickstartCli(unittest.TestCase):
             self.assertIn("g2_z_min_m:=0.0", text)
             self.assertIn("g2_z_max_m:=4.0", text)
             self.assertIn("g2_sparse_band_min_points:=512", text)
+            self.assertIn("g2_ndt_scan_retry_range:=30.0", text)
             _, text = self._dry_run(
                 root,
                 ["--no-auto-occupancy-map", "--global-sparse-band-min-points", "0"],
@@ -613,20 +614,23 @@ class TestQuickstartCli(unittest.TestCase):
 
             def ok(command, **kwargs):
                 calls.append(command)
-                yaml_path.write_text("image: abc.pgm\n", encoding="utf-8")
+                name = command[command.index("--map-name") + 1]
+                (yaml_path.parent / f"{name}.yaml").write_text("image: x.pgm\n")
                 return QUICKSTART.subprocess.CompletedProcess(command, 0, "", "")
 
             self.assertIsNone(
                 QUICKSTART.generate_occupancy_map(Path("m.pcd"), yaml_path, ok)
             )
             self.assertIn("--max-obstacle-height-m", calls[0])
-            self.assertEqual(calls[0][calls[0].index("--map-name") + 1], "abc")
+            self.assertEqual(calls[-1][calls[-1].index("--map-name") + 1], "abc")
             self.assertEqual(calls[0][calls[0].index("--inflate-radius-m") + 1], "0.6")
             yaml_path.unlink()
             QUICKSTART.generate_occupancy_map(
                 Path("m.pcd"), yaml_path, ok, inflate_radius_m=0.2
             )
-            self.assertEqual(calls[1][calls[1].index("--inflate-radius-m") + 1], "0.2")
+            self.assertEqual(
+                calls[-1][calls[-1].index("--inflate-radius-m") + 1], "0.2"
+            )
 
             def fails(command, **kwargs):
                 return QUICKSTART.subprocess.CompletedProcess(
@@ -638,6 +642,40 @@ class TestQuickstartCli(unittest.TestCase):
                 QUICKSTART.generate_occupancy_map(Path("m.pcd"), yaml_path, fails),
                 "cannot read point cloud: m.pcd",
             )
+
+    def test_a_nearly_all_occupied_grid_gives_way_to_the_band_above(self):
+        # Under trees the low band is 93 % occupied, and every scan matches anywhere.
+        for low, high, chosen in (
+            ("93 occupied, 7", "53 occupied, 47", "2.0"),
+            ("93 occupied, 7", "95 occupied, 5", "0.4"),  # indoors: the ceiling
+            ("50 occupied, 50", "10 occupied, 90", "0.4"),
+            ("0 occupied, 0", "10 occupied, 90", "0.4"),
+        ):
+            with self.subTest(low=low), tempfile.TemporaryDirectory() as directory:
+                yaml_path = Path(directory) / "abc.yaml"
+                bands = []
+
+                def run(command, high=high, low=low, bands=bands, out=yaml_path, **_):
+                    name = command[command.index("--map-name") + 1]
+                    is_high = "--obstacle-height-m" in command
+                    bands.append((name, "2.0" if is_high else "0.4"))
+                    for suffix in (".yaml", ".pgm"):
+                        (out.parent / f"{name}{suffix}").write_text("x")
+                    return QUICKSTART.subprocess.CompletedProcess(
+                        command,
+                        0,
+                        f"cells: {high if is_high else low} free, 0 unknown\n",
+                        "",
+                    )
+
+                self.assertIsNone(
+                    QUICKSTART.generate_occupancy_map(Path("m.pcd"), yaml_path, run)
+                )
+                self.assertEqual(bands[-1], ("abc", chosen))
+                self.assertEqual(
+                    sorted(p.name for p in yaml_path.parent.iterdir()),
+                    ["abc.pgm", "abc.yaml"],
+                )
 
     def test_global_candidates_are_seeded_at_the_ground_by_default(self):
         with tempfile.TemporaryDirectory() as directory:

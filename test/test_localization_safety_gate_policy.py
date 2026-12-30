@@ -172,8 +172,41 @@ class TestResetVerificationHold(unittest.TestCase):
     def verification(self, policy, now, level, node=SUPERVISOR):
         policy.update(now, f"{node}: reset verification", level, "message")
 
-    def test_ignored_unless_held(self):
+    def test_an_unverified_reset_stops_by_default(self):
+        # Koide outdoor_kidnap_a: a reset 160 m off whose scans were then accepted for
+        # 5 s. The supervisor had not verified it; the gate opened for 12.6 s.
         policy = gp.SafetyGatePolicy()
+        report(policy, 1.0)
+        self.assertTrue(
+            policy.evaluate(1.0).allowed
+        )  # no supervisor: nothing to wait for
+        self.verification(policy, 2.0, 2)
+        for now in (2.0, 4.0, 60.0):  # also when the supervisor has died since
+            report(policy, now)
+            decision = policy.evaluate(now)
+            self.assertFalse(decision.allowed)
+            self.assertIn("reset verification ERROR", decision.reason)
+        self.verification(policy, 61.0, 0)
+        report(policy, 61.0)
+        self.assertFalse(policy.evaluate(61.0).allowed)
+        report(policy, 63.0)
+        self.assertTrue(policy.evaluate(63.0).allowed)
+        # Verified once, a silent supervisor does not stop it.
+        report(policy, 90.0)
+        self.assertTrue(policy.evaluate(90.0).allowed)
+
+    def test_the_supervisor_does_not_wait_for_its_own_verification(self):
+        policy = gp.SafetyGatePolicy(
+            gp.input_health_params("cloud input,processing", 3.0, NODE)
+        )
+        report(policy, 1.0)
+        self.verification(policy, 1.0, 2)
+        self.assertTrue(policy.evaluate(1.0).allowed)
+        report(policy, 2.0, {"cloud input": 2})
+        self.assertFalse(policy.evaluate(2.0).allowed)
+
+    def test_an_unverified_reset_is_ignored_when_asked(self):
+        policy = gp.SafetyGatePolicy(gp.GateParams(stop_on_unverified_reset=False))
         report(policy, 1.0)
         self.verification(policy, 1.0, 2)
         self.assertTrue(policy.evaluate(1.0).allowed)

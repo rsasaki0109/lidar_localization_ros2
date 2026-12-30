@@ -470,18 +470,10 @@ class ReinitializationSupervisorNode(Node):
         health_topic = str(self.get_parameter("health_topic").value).strip()
         if health_topic:
             self._input_health = gate_policy.SafetyGatePolicy(
-                gate_policy.GateParams(
-                    stop_tasks=gate_policy.parse_stop_tasks(
-                        self.get_parameter("health_hold_tasks").value
-                    ),
-                    health_timeout_sec=float(
-                        self.get_parameter("health_timeout_sec").value
-                    ),
-                    resume_hold_sec=0.0,
-                    latch=False,
-                    localizer_name=str(
-                        self.get_parameter("health_localizer_name").value
-                    ),
+                gate_policy.input_health_params(
+                    self.get_parameter("health_hold_tasks").value,
+                    float(self.get_parameter("health_timeout_sec").value),
+                    str(self.get_parameter("health_localizer_name").value),
                 )
             )
 

@@ -93,6 +93,13 @@ times the alignment. Candidates whose scan, plus 10 m, fits inside one crop shar
 on the Koide outdoor maps this scored 8 candidates 2.9x and 16 candidates 3.7x
 faster, with identical fitness.
 
+**`ndt_scan_retry_range`** (default 0 = off; launch argument `g2_ndt_scan_retry_range`; quickstart 30,
+`--global-registration-retry-range`) registers the candidates again with only the scan points within
+this range when none fits clearly best with all of them, and uses that ranking if one does then
+(fitness at most 0.5 and at most half that of every place more than 5 m away). It is for a map that
+ends closer than the LiDAR sees, where the right place fits badly too; elsewhere the far points tell
+places apart and are tried first.
+
 Three settings make the scoring fast on a map the scan reaches across (launch
 arguments `g2_ndt_local_map_radius`, `g2_ndt_num_threads` and `g2_ndt_scan_max_range`;
 node parameters without the `g2_` prefix). Their defaults keep the behavior above:

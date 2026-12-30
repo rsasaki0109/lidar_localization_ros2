@@ -81,6 +81,11 @@ struct RuntimeHealthParams
   // the map, m^2) is above this, or unknown. Along a street a pose 10 m off can keep
   // most of its points near the map; its fitness still stands out. 0 = off.
   double localization_max_fitness{0.0};
+  // Once lost (ERROR for want of accepted scans), localization is found again only when
+  // scans were accepted for this long without a rejected one or a gap of
+  // kRecoverMaxGapSec between them. A few scans can pass at a wrong pose, for example
+  // while a covered LiDAR is being uncovered. 0 = the first accepted scan is enough.
+  double localization_recover_sec{1.0};
   // An alignment status at ERROR (the scan could not be prepared or registered)
   // turns localization ERROR only once consecutive ERROR statuses have lasted
   // this long; a shorter run is a WARN, so one empty or sparse scan does not
@@ -254,6 +259,9 @@ inline MissingScanEstimate estimateMissingScans(
 class RuntimeHealthMonitor
 {
 public:
+  // Accepted scans further apart do not show that a lost localizer tracks again.
+  static constexpr double kRecoverMaxGapSec = 1.0;
+
   RuntimeHealthMonitor() = default;
 
   void configure(const RuntimeHealthParams & params, const RuntimeHealthExpectations & expect)
@@ -357,6 +365,7 @@ public:
     std::lock_guard<std::mutex> lock(mutex_);
     if (lostLocked(now_sec)) {
       s_.reset_while_lost_ = true;
+      s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
       return;
     }
     s_.initial_pose_received_ = true;
@@ -395,9 +404,17 @@ public:
       !(fitness <= s_.params_.localization_max_fitness);
     if (s_.last_accepted_low_inlier_) {++s_.low_inlier_total_;}
     if (s_.last_accepted_high_fitness_) {++s_.high_fitness_total_;}
-    if (!s_.last_accepted_low_inlier_ && !s_.last_accepted_high_fitness_) {
+    const bool rejected_between = s_.statuses_since_accepted_ > 1;
+    s_.statuses_since_accepted_ = 0;
+    if (
+      !s_.last_accepted_low_inlier_ && !s_.last_accepted_high_fitness_ &&
+      foundAgainLocked(now_sec, rejected_between))
+    {
       s_.last_localized_sec_ = now_sec;
       s_.reset_while_lost_ = false;
+      s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
+    } else if (s_.last_accepted_low_inlier_ || s_.last_accepted_high_fitness_) {
+      s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
     }
     if (
       s_.params_.pose_consistency_window_sec > 0.0 && std::isfinite(correction_x_m) &&
@@ -413,6 +430,7 @@ public:
     s_.last_alignment_sec_ = now_sec;
     s_.last_alignment_level_ = level;
     s_.last_alignment_message_ = message;
+    ++s_.statuses_since_accepted_;
     if (level < 2) {
       s_.alignment_error_since_sec_ = std::numeric_limits<double>::quiet_NaN();
     } else if (!std::isfinite(s_.alignment_error_since_sec_)) {
@@ -568,6 +586,13 @@ private:
     // An initial pose arrived while localization was lost and no scan has been
     // accepted since.
     bool reset_while_lost_{false};
+    // While lost: the first and the latest of the accepted scans in a row (NaN: none).
+    double recover_since_sec_{std::numeric_limits<double>::quiet_NaN()};
+    double recover_last_sec_{std::numeric_limits<double>::quiet_NaN()};
+    // Every scan has one alignment status, so more than one since the last accepted scan
+    // means a rejected or failed one. The level does not tell: a scan accepted on a retry
+    // is a WARN as well.
+    std::uint64_t statuses_since_accepted_{0};
     double last_localized_sec_{std::numeric_limits<double>::quiet_NaN()};
     std::uint64_t accepted_total_{0};
     std::uint64_t low_inlier_total_{0};
@@ -836,6 +861,23 @@ private:
            since_localized >= s_.params_.localization_error_sec;
   }
 
+  // An accepted scan shows localization: at once while tracking; once lost only when
+  // they went on for localization_recover_sec.
+  bool foundAgainLocked(double now_sec, bool rejected_between)
+  {
+    if (!lostLocked(now_sec)) {
+      return true;
+    }
+    if (
+      rejected_between || !std::isfinite(s_.recover_since_sec_) ||
+      now_sec - s_.recover_last_sec_ > kRecoverMaxGapSec)
+    {
+      s_.recover_since_sec_ = now_sec;
+    }
+    s_.recover_last_sec_ = now_sec;
+    return now_sec - s_.recover_since_sec_ >= s_.params_.localization_recover_sec;
+  }
+
   HealthReport localizationReport(double now_sec, double since_start) const
   {
     using detail::formatHealthNumber;
@@ -899,14 +941,27 @@ private:
         since_localized >= s_.params_.localization_error_sec)
       {
         report.level = HealthLevel::kError;
+        if (
+          std::isfinite(s_.recover_since_sec_) && s_.statuses_since_accepted_ <= 1 &&
+          now_sec - s_.recover_last_sec_ <= kRecoverMaxGapSec)
+        {
+          report.message = "localization was lost for " +
+            formatHealthNumber(since_localized, 1) + " s: scans are accepted again, " +
+            "confirming for " +
+            formatHealthNumber(s_.params_.localization_recover_sec, 1) + " s";
+          return report;
+        }
         report.message = what + formatHealthNumber(since_localized, 1) +
           (s_.reset_while_lost_ ?
           " s: a pose was set since, and no scan has matched it yet" :
           " s: localization is lost or carried by odometry only");
         return report;
       }
+      // Failing scans (below) are an ERROR sooner; the WARN must not hide it.
+      const bool failing = s_.last_alignment_level_ >= 2 &&
+        alignment_error_run_sec >= s_.params_.alignment_error_sec;
       if (
-        s_.params_.localization_warn_sec > 0.0 &&
+        !failing && s_.params_.localization_warn_sec > 0.0 &&
         since_localized >= s_.params_.localization_warn_sec)
       {
         report.level = HealthLevel::kWarn;

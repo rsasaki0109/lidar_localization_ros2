@@ -9,11 +9,68 @@ from launch.actions import (
     DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, TimerAction)
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
+from launch.logging import get_logger
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 import yaml
 
+
+# More G2 and supervisor parameters: launch argument, node parameter, type, default (the
+# node's own). docs/global_localization.md describes them.
+G2_ARGUMENTS = (
+    ("g2_near_search_radius_m", "near_search_radius_m", float, "0.0"),
+    ("g2_near_search_retry_radius_m", "near_search_retry_radius_m", float, "0.0"),
+    ("g2_near_search_min_inlier_ratio", "near_search_min_inlier_ratio", float, "0.5"),
+    ("g2_max_range_m", "max_range_m", float, "0.0"),
+    ("g2_pyramid_depth", "pyramid_depth", int, "4"),
+    ("g2_bbs_num_threads", "bbs_num_threads", int, "1"),
+    ("g2_ndt_num_threads", "ndt_num_threads", int, "1"),
+    ("g2_ndt_scan_max_range", "ndt_scan_max_range", float, "0.0"),
+    ("g2_ndt_scan_retry_range", "ndt_scan_retry_range", float, "0.0"),
+    ("g2_ndt_scan_voxel_leaf_size", "ndt_scan_voxel_leaf_size", float, "1.0"),
+    ("g2_ndt_target_voxel_leaf_size", "ndt_target_voxel_leaf_size", float, "0.2"),
+    ("g2_ndt_local_map_radius", "ndt_local_map_radius", float, "150.0"),
+    ("g2_registration_restarts", "registration_restarts", bool, "false"),
+    ("g2_registration_seed_slope", "registration_seed_slope", bool, "false"),
+)
+SUPERVISOR_ARGUMENTS = (
+    ("twist_topic", "twist_topic", str, "/twist"),
+    ("supervisor_seed_refined_pose", "seed_refined_pose", bool, "false"),
+    ("supervisor_near_answer_max_fitness", "near_answer_max_fitness", float, "3.0"),
+    ("supervisor_max_walk_answer_age_sec", "max_walk_answer_age_sec", float, "0.0"),
+    ("supervisor_cross_check_mismatch_m", "cross_check_mismatch_m", float, "5.0"),
+    ("supervisor_cross_check_ambiguous_retries", "cross_check_ambiguous_retries", int, "0"),
+    ("supervisor_light_cross_check", "light_cross_check", bool, "false"),
+    ("supervisor_standdown_rearm_sec", "standdown_rearm_sec", float, "0.0"),
+    ("supervisor_max_seed_speed_mps", "max_seed_speed_mps", float, "30.0"),
+    ("supervisor_max_seed_latency_sec", "max_seed_latency_sec", float, "30.0"),
+    ("supervisor_seed_velocity_max_age_sec", "seed_velocity_max_age_sec", float, "60.0"),
+    ("supervisor_event_log_csv", "event_log_csv", str, ""),
+)
+
+
+def _parameters(arguments):
+    """The node parameters that these arguments set."""
+    return {
+        parameter: ParameterValue(LaunchConfiguration(argument), value_type=kind)
+        for argument, parameter, kind, _ in arguments
+    }
+
+
+def ignored_arguments(given, declared):
+    """The G2 and supervisor arguments that this launch file does not have."""
+    return sorted(
+        name for name in given
+        if name.startswith(("g2_", "supervisor_")) and name not in declared)
+
+
+def _warn_ignored(context, declared):
+    for name in ignored_arguments(context.launch_configurations, declared):
+        get_logger("quickstart").warning(
+            f"{name}:={context.launch_configurations[name]} has no effect: "
+            "quickstart.launch.py has no such argument")
+    return []
 
 
 def rviz_config_for(config_text, cloud_topic, pose_topic):
@@ -226,6 +283,9 @@ def generate_launch_description():
         DeclareLaunchArgument("supervisor_prefer_reset_default_z_m", default_value="false"),
         DeclareLaunchArgument(
             "supervisor_odometry_confirmation_mode", default_value="window_waiver"),
+    ] + [
+        DeclareLaunchArgument(argument, default_value=default)
+        for argument, _, _, default in G2_ARGUMENTS + SUPERVISOR_ARGUMENTS
     ]
 
     global_localization = Node(
@@ -234,7 +294,7 @@ def generate_launch_description():
         name="global_localization_node",
         output="screen",
         condition=IfCondition(global_initialization_ready),
-        parameters=[{
+        parameters=[_parameters(G2_ARGUMENTS), {
             "occupancy_yaml": LaunchConfiguration("occupancy_yaml"),
             "map_path": LaunchConfiguration("map_path"),
             "cloud_topic": LaunchConfiguration("cloud_topic"),
@@ -302,7 +362,7 @@ def generate_launch_description():
         name="reinitialization_supervisor_node",
         output="screen",
         condition=IfCondition(g3_recovery_ready),
-        parameters=[{
+        parameters=[_parameters(SUPERVISOR_ARGUMENTS), {
             "query_service": "/global_localization_node/query",
             "alignment_status_topic": "/alignment_status",
             "initialpose_topic": "/initialpose",
@@ -443,7 +503,9 @@ def generate_launch_description():
 
     return LaunchDescription(
         declarations
-        + [OpaqueFunction(function=_localization_include),
+        + [OpaqueFunction(
+            function=_warn_ignored, args=[{action.name for action in declarations}]),
+           OpaqueFunction(function=_localization_include),
            OpaqueFunction(function=_bringup_check), global_localization,
            reinitialization_supervisor, startup_initialization,
            localization_status, OpaqueFunction(function=_rviz_node)]

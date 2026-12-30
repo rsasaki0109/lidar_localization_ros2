@@ -63,6 +63,28 @@ AUTO_OCCUPANCY_MAX_OBSTACLE_HEIGHT_M = 2.0
 # few scan points are left in its height band (a low sensor, as on a Unitree Go2).
 AUTO_OCCUPANCY_INFLATE_RADIUS_M = 0.6
 
+# Under trees, bushes or on rough ground nearly every cell of that grid is occupied: any
+# scan matches anywhere. Above this share of the observed cells the band above the
+# undergrowth is tried as well, and used if it is below. On Koide outdoor_kidnap the
+# shares are 0.93 and 0.53.
+MAX_OCCUPIED_SHARE = 0.8
+HIGH_OCCUPANCY_ARGUMENTS = (
+    "--obstacle-height-m",
+    "2.0",
+    "--max-obstacle-height-m",
+    "5.0",
+    "--min-points-per-cell",
+    "1",
+    "--inflate-radius-m",
+    "0.2",
+)
+
+# When no candidate clearly fits the whole scan, only its points within this range count:
+# a scan that reaches beyond the mapped area fits badly at the right place too.
+REGISTRATION_RETRY_RANGE_M = 30.0
+# Once tracking, a search also looks within this half-width of the last trusted pose.
+NEAR_SEARCH_RADIUS_M = 100.0
+
 # Global candidates are scored at the map's ground under them plus this height
 # unless --global-seed-z fixes one map-frame z. Measured sensor heights were
 # 0.51 m (Go2), 1.33 m (handheld) and 1.66 m (car); 1.0 m initialized all three.
@@ -77,11 +99,20 @@ def cached_occupancy_map(
     """Occupancy YAML for these map contents (renaming the map keeps it)."""
     identity = model.compute_map_identity(map_path)
     suffix = (
-        ""
+        "_v2"  # before v2 the default grid was always the low band
         if inflate_radius_m == AUTO_OCCUPANCY_INFLATE_RADIUS_M
         else f"_inflate{inflate_radius_m:g}"
     )
     return cache_dir / f"{identity.sha256[:16]}{suffix}.yaml"
+
+
+def occupied_share(output: str) -> float | None:
+    """Occupied share of the observed cells, from the grid generator's output."""
+    match = re.search(r"cells: (\d+) occupied, (\d+) free", output or "")
+    if match is None:
+        return None
+    occupied, free = int(match.group(1)), int(match.group(2))
+    return occupied / (occupied + free) if occupied + free else None
 
 
 def generate_occupancy_map(
@@ -90,32 +121,61 @@ def generate_occupancy_map(
     run=subprocess.run,
     inflate_radius_m: float = AUTO_OCCUPANCY_INFLATE_RADIUS_M,
 ) -> str | None:
-    """Write yaml_path from the point cloud map; return an error, or None."""
+    """Write yaml_path from the point cloud map; return an error, or None.
+
+    With the default inflation, a grid that is nearly all occupied is replaced by one of
+    the band above the undergrowth when that one is not.
+    """
     yaml_path.parent.mkdir(parents=True, exist_ok=True)
-    command = [
-        "ros2",
-        "run",
-        "lidar_localization_ros2",
-        "generate_occupancy_map_from_pcd",
-        "--pcd",
-        str(map_path),
-        "--output-dir",
-        str(yaml_path.parent),
-        "--map-name",
-        yaml_path.stem,
+
+    def generate(name: str, arguments) -> tuple[str | None, float | None]:
+        command = [
+            "ros2",
+            "run",
+            "lidar_localization_ros2",
+            "generate_occupancy_map_from_pcd",
+            "--pcd",
+            str(map_path),
+            "--output-dir",
+            str(yaml_path.parent),
+            "--map-name",
+            name,
+            *arguments,
+        ]
+        try:
+            result = run(
+                command, check=False, capture_output=True, text=True, timeout=600
+            )
+        except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+            return str(exc), None
+        if result.returncode != 0 or not (yaml_path.parent / f"{name}.yaml").is_file():
+            lines = (result.stderr or result.stdout or "").strip().splitlines()
+            return lines[-1] if lines else f"exit code {result.returncode}", None
+        return None, occupied_share(result.stdout)
+
+    low = (
         "--max-obstacle-height-m",
         str(AUTO_OCCUPANCY_MAX_OBSTACLE_HEIGHT_M),
         "--inflate-radius-m",
         str(inflate_radius_m),
-    ]
+    )
+    if inflate_radius_m != AUTO_OCCUPANCY_INFLATE_RADIUS_M:
+        return generate(yaml_path.stem, low)[0]
+    # yaml_path marks a finished grid, so what decides about it has names of its own.
+    trial = f"{yaml_path.stem}_trial"
     try:
-        result = run(command, check=False, capture_output=True, text=True, timeout=600)
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        return str(exc)
-    if result.returncode != 0 or not yaml_path.is_file():
-        lines = (result.stderr or result.stdout or "").strip().splitlines()
-        return lines[-1] if lines else f"exit code {result.returncode}"
-    return None
+        error, share = generate(trial, low)
+        if error:
+            return error
+        arguments = low
+        if share is not None and share > MAX_OCCUPIED_SHARE:
+            error, high_share = generate(trial, HIGH_OCCUPANCY_ARGUMENTS)
+            if not error and high_share is not None and high_share < MAX_OCCUPIED_SHARE:
+                arguments = HIGH_OCCUPANCY_ARGUMENTS
+        return generate(yaml_path.stem, arguments)[0]
+    finally:
+        for suffix in (".yaml", ".pgm"):
+            (yaml_path.parent / f"{trial}{suffix}").unlink(missing_ok=True)
 
 
 CLOUD_TYPE = "sensor_msgs/msg/PointCloud2"
@@ -484,6 +544,14 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         ("--global-z-min", {"type": float, "default": 0.5}),
         ("--global-z-max", {"type": float, "default": 5.0}),
         ("--global-sparse-band-min-points", {"type": int, "default": 512}),
+        (
+            "--global-registration-retry-range",
+            {"type": float, "default": REGISTRATION_RETRY_RANGE_M},
+        ),
+        (
+            "--global-near-search-radius",
+            {"type": float, "default": NEAR_SEARCH_RADIUS_M},
+        ),
         ("--supervisor-query-timeout-sec", {"type": float, "default": 45.0}),
         ("--supervisor-max-walk-candidates", {"type": int, "default": 4}),
     ):
@@ -1031,6 +1099,11 @@ def launch_parts(args, config_args, config_path: Path, state_path: Path):
         "g2_z_min_m": args.global_z_min,
         "g2_z_max_m": args.global_z_max,
         "g2_sparse_band_min_points": args.global_sparse_band_min_points,
+        "g2_ndt_scan_retry_range": args.global_registration_retry_range,
+        # It searches the grid; a route alone has none.
+        "g2_near_search_radius_m": (
+            args.global_near_search_radius if args.occupancy_yaml else 0.0
+        ),
         "g2_route_time_radius_sec": args.route_time_radius_sec,
         "g2_route_min_spacing_m": args.route_min_spacing_m,
         "g2_route_max_poses": args.route_max_poses,
@@ -1152,6 +1225,12 @@ def _validate(args) -> str | None:
         return "--global-z-min must be below --global-z-max."
     if args.global_sparse_band_min_points < 0:
         return "--global-sparse-band-min-points must be 0 (off) or positive."
+    for flag, value in (
+        ("--global-registration-retry-range", args.global_registration_retry_range),
+        ("--global-near-search-radius", args.global_near_search_radius),
+    ):
+        if not math.isfinite(value) or value < 0.0:
+            return f"{flag} must be 0 (off) or a positive distance."
     if not math.isfinite(args.bbs3d_timeout_sec) or args.bbs3d_timeout_sec <= 0.0:
         return "--bbs3d-timeout-sec must be a finite time above 0."
     if args.bbs3d_threads < 1:

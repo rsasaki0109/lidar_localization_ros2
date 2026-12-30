@@ -13,6 +13,7 @@ void PCLLocalization::declareHealthParameters()
   declare_parameter("health_processing_stuck_sec", 5.0);
   declare_parameter("health_localization_warn_sec", 2.0);
   declare_parameter("health_localization_error_sec", 5.0);
+  declare_parameter("health_localization_recover_sec", 1.0);
   declare_parameter("health_localization_min_inlier_ratio", 0.0);
   declare_parameter("health_localization_max_fitness", 0.0);
   declare_parameter("health_alignment_error_sec", 1.0);
@@ -35,6 +36,7 @@ void PCLLocalization::loadHealthParameters()
   get_parameter("health_processing_stuck_sec", health_params_.processing_stuck_sec);
   get_parameter("health_localization_warn_sec", health_params_.localization_warn_sec);
   get_parameter("health_localization_error_sec", health_params_.localization_error_sec);
+  get_parameter("health_localization_recover_sec", health_params_.localization_recover_sec);
   get_parameter(
     "health_localization_min_inlier_ratio", health_params_.localization_min_inlier_ratio);
   get_parameter("health_localization_max_fitness", health_params_.localization_max_fitness);
@@ -65,6 +67,7 @@ void PCLLocalization::loadHealthParameters()
   non_negative(health_params_.processing_stuck_sec);
   non_negative(health_params_.localization_warn_sec);
   non_negative(health_params_.localization_error_sec);
+  non_negative(health_params_.localization_recover_sec);
   non_negative(health_params_.localization_min_inlier_ratio);
   non_negative(health_params_.localization_max_fitness);
   if (health_params_.localization_min_inlier_ratio > 1.0) {
@@ -111,6 +114,9 @@ void PCLLocalization::loadHealthParameters()
     health_params_.odom_timeout_sec, health_params_.processing_stuck_sec,
     health_params_.localization_warn_sec, health_params_.localization_error_sec,
     health_params_.alignment_error_sec, health_params_.max_scan_latency_sec);
+  RCLCPP_INFO(
+    get_logger(), "health_localization_recover_sec: %.2f (0 = the first accepted scan)",
+    health_params_.localization_recover_sec);
   RCLCPP_INFO(
     get_logger(), "health_localization_min_inlier_ratio: %.2f (0 = every accepted scan counts)",
     health_params_.localization_min_inlier_ratio);

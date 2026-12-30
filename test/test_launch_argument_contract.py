@@ -36,6 +36,9 @@ quickstart_spec.loader.exec_module(quickstart_tool)
 
 
 LAUNCH_ARG_RE = re.compile(r"DeclareLaunchArgument\(\s*['\"]([^'\"]+)['\"]")
+LAUNCH_ARG_TABLE_RE = re.compile(
+    r'^    \("(\w+)", "\w+", (?:float|int|bool|str),', re.M
+)
 
 
 def config_args(**overrides):
@@ -82,7 +85,8 @@ def config_args(**overrides):
 
 def declared_launch_arguments(launch_file: str) -> set[str]:
     text = (REPO_ROOT / "launch" / launch_file).read_text(encoding="utf-8")
-    return set(LAUNCH_ARG_RE.findall(text))
+    # quickstart.launch.py declares some of its arguments from a table.
+    return set(LAUNCH_ARG_RE.findall(text)) | set(LAUNCH_ARG_TABLE_RE.findall(text))
 
 
 def launch_file_from_command(command: str) -> str:
@@ -293,6 +297,53 @@ class TestLaunchArgumentContract(unittest.TestCase):
         self.assertEqual(supervisor["standdown_rearm_sec"], 7.0)  # as given
         gate = nodes["localization_safety_gate"]
         self.assertIs(gate["hold_until_reset_verified"], True)
+
+    def test_quickstart_launch_passes_the_search_arguments_it_is_given(self):
+        import launch_ros.utilities
+        from launch.actions import DeclareLaunchArgument
+
+        from launch import LaunchContext
+
+        path = REPO_ROOT / "launch" / "quickstart.launch.py"
+        spec = importlib.util.spec_from_file_location("quickstart_launch", path)
+        launch_file = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(launch_file)
+        launch_file.get_package_share_directory = lambda _package: str(REPO_ROOT)
+        entities = launch_file.generate_launch_description().entities
+        context = LaunchContext()
+        context.launch_configurations.update(
+            localization_param_dir="site.yaml",
+            map_path="map.ply",
+            pose_state_path="pose.json",
+            g2_near_search_radius_m="100.0",
+            g2_ndt_num_threads="4",
+            supervisor_seed_refined_pose="true",
+            supervisor_max_attempts="9",
+        )
+        declared = {a.name for a in entities if isinstance(a, DeclareLaunchArgument)}
+        self.assertEqual(
+            launch_file.ignored_arguments(context.launch_configurations, declared),
+            ["supervisor_max_attempts"],  # max_global_attempts here
+        )
+        nodes = {}
+        for entity in entities:
+            if isinstance(entity, DeclareLaunchArgument):
+                entity.execute(context)
+            elif hasattr(entity, "_Node__node_name"):
+                merged = {}
+                for source in launch_ros.utilities.evaluate_parameters(
+                    context, entity._Node__parameters
+                ):
+                    merged.update(source)
+                nodes[entity._Node__node_name] = merged
+        g2 = nodes["global_localization_node"]
+        self.assertEqual(g2["near_search_radius_m"], 100.0)
+        self.assertEqual(g2["ndt_num_threads"], 4)
+        self.assertEqual(g2["max_range_m"], 0.0)
+        supervisor = nodes["reinitialization_supervisor_node"]
+        self.assertIs(supervisor["seed_refined_pose"], True)
+        self.assertEqual(supervisor["twist_topic"], "/twist")
 
     def test_vehicle_edge_launch_receives_the_cloud_reliably_only_when_asked(self):
         key = "qos_overrides./lidar/points.subscription.reliability"

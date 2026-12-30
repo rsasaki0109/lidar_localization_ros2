@@ -110,8 +110,8 @@ void test_cloud_that_stops_is_an_error_and_recovers()
   reports = monitor.evaluate(7.0);
   assert(find(reports, "localization").level == ll::HealthLevel::kError);
 
-  feedTracking(monitor, 7.0, 8.0);
-  reports = monitor.evaluate(8.0);
+  feedTracking(monitor, 7.0, 8.5);
+  reports = monitor.evaluate(8.5);
   assert(find(reports, "cloud input").level == ll::HealthLevel::kOk);
   assert(find(reports, "localization").level == ll::HealthLevel::kOk);
 }
@@ -579,6 +579,7 @@ void test_accepted_scans_with_few_points_on_the_map_do_not_count_as_localized()
     };
   ll::RuntimeHealthParams params;
   params.localization_error_sec = 1.0;
+  params.localization_recover_sec = 0.0;  // the threshold alone
   for (const double minimum : {0.0, 0.5}) {
     params.localization_min_inlier_ratio = minimum;
     ll::RuntimeHealthMonitor monitor;
@@ -621,6 +622,7 @@ void test_accepted_scans_with_a_high_fitness_do_not_count_as_localized()
     };
   ll::RuntimeHealthParams params;
   params.localization_error_sec = 1.0;
+  params.localization_recover_sec = 0.0;  // the threshold alone
   params.localization_min_inlier_ratio = 0.5;
   for (const double maximum : {0.0, 0.5}) {
     params.localization_max_fitness = maximum;
@@ -644,6 +646,112 @@ void test_accepted_scans_with_a_high_fitness_do_not_count_as_localized()
     assert(find(monitor.evaluate(5.5), "localization").level == ll::HealthLevel::kError);
     feed(monitor, 5.5, 5.6, 0.1);
     assert(find(monitor.evaluate(5.6), "localization").level == ll::HealthLevel::kOk);
+  }
+}
+
+// One scan, accepted or not; the localizer notes the status first. `level`: a scan
+// accepted on a retry has a WARN status.
+void feedScan(
+  ll::RuntimeHealthMonitor & monitor, double t, bool accepted, std::uint8_t level = 0)
+{
+  monitor.noteCloudReceived(t, 0.05);
+  if (accepted) {
+    monitor.noteAlignmentStatus(t, level, level == 0 ? "ok" : "recovered_from_last_pose");
+    monitor.noteScanAccepted(t);
+  } else {
+    monitor.noteAlignmentStatus(t, 1, "fitness_score_over_threshold_rejected");
+  }
+}
+
+// Koide outdoor_kidnap_a: the sensor was covered and carried 25 m. As it was uncovered 4 scans
+// passed at the old pose, 52 m off, and none after. That opened the safety gate for seconds.
+void test_a_lost_localizer_is_not_found_again_by_a_few_accepted_scans()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  assert(find(monitor.evaluate(20.0), "localization").level == ll::HealthLevel::kError);
+  auto lost = [&](double t) {
+      return find(monitor.evaluate(t), "localization").level == ll::HealthLevel::kError;
+    };
+  double t = 20.0;
+  for (int i = 0; i < 4; ++i, t += 0.2) {
+    feedScan(monitor, t, true);
+    assert(lost(t));
+  }
+  assert(contains(find(monitor.evaluate(t), "localization").message, "confirm"));
+  for (int i = 0; i < 40; ++i, t += 0.1) {
+    feedScan(monitor, t, false);
+    assert(lost(t));
+  }
+  // A rejected scan starts the count again.
+  for (int i = 0; i < 9; ++i, t += 0.1) {feedScan(monitor, t, true);}
+  feedScan(monitor, t, false);
+  t += 0.1;
+  for (int i = 0; i < 9; ++i, t += 0.1) {
+    feedScan(monitor, t, true);
+    assert(lost(t));
+  }
+  // So does a gap: a scan long ago and one now do not show a second of tracking.
+  t += 3.0;
+  feedScan(monitor, t, true);
+  assert(lost(t));
+  for (int i = 0; i < 12; ++i) {
+    t += 0.1;
+    feedScan(monitor, t, true);
+  }
+  assert(find(monitor.evaluate(t), "localization").level == ll::HealthLevel::kOk);
+  // Not lost: single accepted scans between rejected ones count, as before.
+  for (int i = 0; i < 100; ++i) {
+    t += 0.1;
+    feedScan(monitor, t, i % 10 == 9);
+    assert(!lost(t));
+  }
+}
+
+void test_scans_accepted_on_a_retry_find_a_lost_localizer_again()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  for (double t = 20.0; t < 21.5; t += 0.1) {feedScan(monitor, t, true, 1);}
+  const auto report = find(monitor.evaluate(21.5), "localization");
+  assert(report.level == ll::HealthLevel::kWarn);
+  assert(contains(report.message, "recovered_from_last_pose"));
+}
+
+void test_a_lost_localizer_counts_the_first_accepted_scan_with_recovery_off()
+{
+  ll::RuntimeHealthParams params;
+  params.localization_recover_sec = 0.0;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, {}, params);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  feedScan(monitor, 20.0, true);
+  assert(find(monitor.evaluate(20.0), "localization").level == ll::HealthLevel::kOk);
+}
+
+// A covered LiDAR that keeps sending empty scans: the ERROR must not fall back to a WARN when
+// localization_warn_sec is reached, which opened the safety gate while the robot was blind.
+void test_failing_scans_stay_an_error_past_the_warning_time()
+{
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor);
+  monitor.setMapLoaded(true);
+  monitor.noteInitialPose(0.0);
+  feedTracking(monitor, 0.0, 1.0);
+  for (double t = 1.0; t < 8.0; t += 0.1) {
+    monitor.noteCloudReceived(t, 0.05);
+    monitor.noteAlignmentStatus(t, 2, "filtered_scan_empty");
+    if (t > 2.1) {
+      assert(find(monitor.evaluate(t), "localization").level == ll::HealthLevel::kError);
+    }
   }
 }
 
@@ -678,9 +786,11 @@ void test_a_pose_set_while_lost_holds_the_error_until_a_scan_matches()
   assert(contains(lost.message, "a pose was set since"));
   assert(value(lost, "reset_while_lost") == "true");
 
-  // The first accepted scan ends it.
-  feedTracking(monitor, 8.0, 9.0);
-  reports = monitor.evaluate(9.0);
+  // Accepted scans end it once they have gone on for localization_recover_sec.
+  feedTracking(monitor, 8.0, 8.5);
+  assert(find(monitor.evaluate(8.5), "localization").level == ll::HealthLevel::kError);
+  feedTracking(monitor, 8.5, 9.5);
+  reports = monitor.evaluate(9.5);
   assert(find(reports, "localization").level == ll::HealthLevel::kOk);
   assert(value(find(reports, "localization"), "reset_while_lost") == "false");
 }
@@ -827,5 +937,9 @@ int main()
   test_accepted_scans_with_a_high_fitness_do_not_count_as_localized();
   test_missing_scans_are_estimated_from_the_stamps();
   test_jitter_a_pause_and_a_rewind_are_not_missing_scans();
+  test_a_lost_localizer_is_not_found_again_by_a_few_accepted_scans();
+  test_scans_accepted_on_a_retry_find_a_lost_localizer_again();
+  test_a_lost_localizer_counts_the_first_accepted_scan_with_recovery_off();
+  test_failing_scans_stay_an_error_past_the_warning_time();
   return 0;
 }

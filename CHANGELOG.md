@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+**Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
+it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
+pose by hand.
+
+- **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
+  recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
+  several times, for up to 9 s, with the pose more than 50 m off. Three causes:
+  - A few scans can pass at a wrong pose, and one ended the `localization` ERROR. It now ends after scans
+    were accepted for 1 s without a rejected one (new `health_localization_recover_sec`; 0 = as before).
+  - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
+  - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
+    The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
+- **quickstart finds the place again on that recording.** Replayed twice with the defaults of
+  `quickstart.py`, RKO-LIO and the gate. After the first two covers the pose was right again within 12 s of
+  uncovering and the gate open after 11-21 s, both times. After the third the pose was right after 8 and
+  27 s; the gate stayed shut to the end, 35 s after uncovering: once the check had not finished, once it
+  preferred a wrong place. The gate was never open with the pose more than 2 m off. Before, the pose did
+  not come back after the second and third cover. The new defaults:
+  - The generated grid was 93 % occupied under the trees, so any scan matched anywhere. Above 80 % it is
+    now made from the points 2-5 m above the ground if fewer cells are occupied then (docs/quickstart.md).
+    Cached grids are generated again.
+  - New G2 option `ndt_scan_retry_range` (`g2_ndt_scan_retry_range`; quickstart 30 m, elsewhere off):
+    when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
+    the LiDAR sees made the right place fit badly.
+  - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
+  `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
+  about any `g2_` or `supervisor_` argument it does not have.
 - `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
   People side by side get a box each, a track counts as moving only when its speed is well over
   its standard error, places the map does not cover no longer turn into movers, and fast vehicles
@@ -18,6 +46,14 @@
   they may overlap and drop out of single scans. The existing scenarios and defaults give
   the same obstacles as before, so the published benchmarks stand
   (docs/dynamic_obstacles.md).
+
+### Validation
+
+- With the settings of `vehicle_edge.launch.py`, 6 of the 18 Istanbul places replayed once each: the gate
+  shut after 1.6 s, and 5 vehicles moved again after 16-26 s (16-32 s in 1.16.1), all at the right place. The
+  sixth has no answer near it, as in 1.16.1.
+- Registering again with the near points, on scans of standing vehicles at 34 Istanbul and 28 Boreas places,
+  map-wide and near the place: the same clear answers as before, none wrong.
 
 ## 1.16.1 - 2026-12-30
 

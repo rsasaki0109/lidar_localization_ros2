@@ -89,6 +89,8 @@
       health_processing_stuck_sec: 5.0
       health_localization_warn_sec: 2.0
       health_localization_error_sec: 5.0
+      # Once lost, scans must be accepted this long in a row; 0 = the first one is enough.
+      health_localization_recover_sec: 1.0
       # An accepted scan with a smaller inlier_ratio does not count as localized for the
       # two times above (tracking does not change). Site-specific; 0 = off.
       health_localization_min_inlier_ratio: 0.0

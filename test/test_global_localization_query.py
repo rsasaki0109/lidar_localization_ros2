@@ -10,6 +10,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import numpy as np
+import pytest
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1324,6 +1325,71 @@ def test_score_with_registration_scores_only_points_within_the_scan_max_range():
 
         np.testing.assert_array_equal(engine.registration_scorer.scans[0], points[:2])
         assert ranked[0].registration_fitness == 0.5
+
+
+def test_registration_is_repeated_on_the_near_points_when_no_candidate_is_clear():
+    # Koide outdoor_kidnap_a: with points beyond the map the right place fits badly and
+    # loses to a wrong one; with those within 30 m it fits 20 times better.
+    def run(full, near, retry=30.0):
+        """Fitness of the places at x = 0, 100, .. with all and with the near points."""
+        calls = []
+
+        class Scorer:
+            def score_candidates(self, points_xyz, poses):
+                fits = full if len(points_xyz) == 2 else near
+                calls.append(len(points_xyz))
+                return [
+                    SimpleNamespace(
+                        fitness=fits[round(x / 100.0)],
+                        converged=True,
+                        refined_x=x,
+                        refined_y=y,
+                        refined_z=z,
+                        refined_yaw=yaw,
+                    )
+                    for x, y, z, yaw in poses
+                ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            engine = glq.GlobalLocalizationEngine(
+                glq.GlobalLocalizationConfig(ndt_scan_retry_range=retry),
+                write_occupancy_map(Path(tmp)),
+            )
+        engine.registration_scorer = Scorer()
+        candidates = [
+            glq.GlobalLocalizationCandidate(
+                x_m=100.0 * i,
+                y_m=0.0,
+                z_m=0.0,
+                yaw_rad=0.0,
+                score=0.9,
+                hit_count=9,
+                point_count=10,
+                bbs_score=0.9,
+            )
+            for i in range(len(full))
+        ]
+        points = np.array([[10.0, 0.0, 1.0], [60.0, 0.0, 1.0]])
+        ranked = engine._score_with_registration(points, candidates)
+        return ranked[0].x_m, ranked[0].registration_fitness, calls
+
+    assert run([6.0, 1.8], [0.07, 2.0]) == (0.0, 0.07, [2, 1])
+    assert run([6.0, 1.8], [0.07, 2.0], retry=0.0) == (100.0, 1.8, [2])
+    # Clear with the whole scan: not asked again.
+    assert run([0.2, 1.8], [2.0, 0.07]) == (0.0, 0.2, [2])
+    # Not clear within 30 m either, or not a close fit: the first answer stays.
+    assert run([6.0, 1.8], [0.07, 0.1]) == (100.0, 1.8, [2, 1])
+    assert run([6.0, 1.8], [0.9, 5.0]) == (100.0, 1.8, [2, 1])
+
+
+def test_the_registration_retry_range_must_be_the_shorter_one():
+    with tempfile.TemporaryDirectory() as tmp, pytest.raises(ValueError):
+        glq.GlobalLocalizationEngine(
+            glq.GlobalLocalizationConfig(
+                ndt_scan_max_range=30.0, ndt_scan_retry_range=30.0
+            ),
+            write_occupancy_map(Path(tmp)),
+        )
 
 
 def test_search_runner_runs_on_the_calling_thread_without_a_nice_value():
