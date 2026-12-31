@@ -684,9 +684,37 @@ class ReinitializationSupervisorNode(Node):
         if self._last_sim_stamp_sec is None or sec > self._last_sim_stamp_sec:
             self._last_sim_stamp_sec = sec
 
+    def _forget_old_stamps(self) -> None:
+        """The scan stamps went back (a looped bag, a clock set back).
+
+        Kept, a pose of the old time would be taken for the one at a new stamp: the
+        cross-check compared a wrong reset with the first pass of a loop and confirmed it.
+        Told by the scans of /alignment_status, not by /pcl_pose, which answers a reset
+        with the stamp of an older scan.
+        """
+        self.get_logger().warning("scan stamps went back; dropping the stamped history")
+        self._last_sim_stamp_sec = None
+        self._pose_history.clear()
+        self._odom_bridge_history.clear()
+        self._odom_bridge_pose_msg = None
+        self._odometry_stamps.clear()
+        self._confirmation_anchors.clear()
+        self._bbs_shadow_gate.reset()
+        self._prev_sim_fix = None
+        self._sim_fix_velocity = rsp.SeedVelocity()
+        self._searched_scan_stamp_sec = None
+        self._unstable_since_sec = None
+        self._given_up_gap_start_sec = None
+
     def _on_alignment_status(self, msg: DiagnosticArray) -> None:
+        scan_sec = self._stamp_to_sec(msg.header.stamp)
+        if (
+            self._last_aligned_scan_sec is not None
+            and scan_sec < self._last_aligned_scan_sec - 1.0
+        ):
+            self._forget_old_stamps()
         self._update_last_sim_stamp(msg.header.stamp)
-        self._last_aligned_scan_sec = self._stamp_to_sec(msg.header.stamp)
+        self._last_aligned_scan_sec = scan_sec
         for status in msg.status:
             values = {kv.key: kv.value for kv in status.values}
             if "fitness_score" not in values:

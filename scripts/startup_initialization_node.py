@@ -300,6 +300,15 @@ class StartupInitializationNode(Node):
         self.latest_cloud_stamp_sec = (
             float(_msg.header.stamp.sec) + float(_msg.header.stamp.nanosec) * 1e-9
         )
+        if (
+            self.last_query_scan_stamp_sec is not None
+            and self.latest_cloud_stamp_sec < self.last_query_scan_stamp_sec - 1.0
+        ):
+            # The stamps went back (a looped bag): no scan would be newer than the last
+            # one searched until they have caught up with it.
+            self.last_query_scan_stamp_sec = None
+            self.first_cloud_stamp_sec = None
+            self.odom_first_stamp_sec = None
         if self.first_cloud_stamp_sec is None:
             self.first_cloud_stamp_sec = self.latest_cloud_stamp_sec
         if self.saved_pose is not None and not self.saved_pose_preverified:
