@@ -1,6 +1,8 @@
 // Generate a 2D occupancy map (PGM + YAML) from a 3D PCD/PLY point cloud map.
 // See include/lidar_localization/occupancy_map_generation.hpp for the rules.
 
+#include <pcl/PCLPointCloud2.h>
+#include <pcl/conversions.h>
 #include <pcl/io/auto_io.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
@@ -17,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "lidar_localization/float32_coordinates.hpp"
 #include "lidar_localization/occupancy_map_generation.hpp"
 
 namespace ll = lidar_localization;
@@ -115,10 +118,13 @@ int main(int argc, char ** argv)
   }
 
   try {
-    pcl::PointCloud<pcl::PointXYZ> cloud;
-    if (pcl::io::load(args["pcd"], cloud) != 0) {
+    pcl::PCLPointCloud2 raw;
+    if (pcl::io::load(args["pcd"], raw) != 0) {
       throw std::runtime_error("cannot read point cloud: " + args["pcd"]);
     }
+    ll::narrowCoordinatesToFloat32(raw);
+    pcl::PointCloud<pcl::PointXYZ> cloud;
+    pcl::fromPCLPointCloud2(raw, cloud);
     std::vector<std::array<float, 3>> points;
     points.reserve(cloud.size());
     for (const auto & point : cloud) {

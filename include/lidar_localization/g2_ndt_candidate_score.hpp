@@ -26,6 +26,7 @@
 #include <pclomp/ndt_omp_impl.hpp>
 #include <pclomp/voxel_grid_covariance_omp_impl.hpp>
 
+#include "lidar_localization/float32_coordinates.hpp"
 #include "lidar_localization/registration_fitness.hpp"
 #include "lidar_localization/registration_target_search_tree.hpp"
 #include "lidar_localization/tiled_map.hpp"
@@ -96,6 +97,7 @@ inline void load_raw_cloud(const std::string & path, pcl::PCLPointCloud2 & raw)
   if (result != 0) {
     throw std::runtime_error("failed to load point cloud: " + path);
   }
+  narrowCoordinatesToFloat32(raw);
 }
 
 inline pcl::PointCloud<pcl::PointXYZ> load_cloud_xyz(const std::string & path)

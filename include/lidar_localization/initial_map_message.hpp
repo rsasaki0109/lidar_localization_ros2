@@ -10,6 +10,7 @@
 #include <pcl/filters/voxel_grid.h>
 #include <pcl_conversions/pcl_conversions.h>
 
+#include "lidar_localization/float32_coordinates.hpp"
 #include "sensor_msgs/msg/point_cloud2.hpp"
 
 namespace lidar_localization
@@ -22,6 +23,8 @@ inline sensor_msgs::msg::PointCloud2 makeInitialMapMessage(
   double voxel_leaf_size)
 {
   sensor_msgs::msg::PointCloud2 map_msg;
+  // The voxel filter and RViz read only float32 coordinates.
+  narrowCoordinatesToFloat32(raw_map_cloud);
   if (downsample) {
     pcl::PCLPointCloud2 filtered_map_cloud;
     pcl::VoxelGrid<pcl::PCLPointCloud2> voxel_filter;

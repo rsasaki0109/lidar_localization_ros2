@@ -23,6 +23,8 @@
 #include <pclomp/ndt_omp_impl.hpp>
 #include <pclomp/voxel_grid_covariance_omp_impl.hpp>
 
+#include "lidar_localization/float32_coordinates.hpp"
+
 namespace
 {
 using Cloud = pcl::PointCloud<pcl::PointXYZI>;
@@ -182,6 +184,7 @@ CloudPtr load_cloud_xyzi(const std::string & path)
   if (result != 0) {
     throw std::runtime_error("failed to load point cloud: " + path);
   }
+  lidar_localization::narrowCoordinatesToFloat32(raw);
 
   CloudPtr cloud(new Cloud());
   if (has_field(raw.fields, "intensity")) {
