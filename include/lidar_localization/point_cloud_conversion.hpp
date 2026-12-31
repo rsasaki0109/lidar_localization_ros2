@@ -404,6 +404,19 @@ inline bool convertPclCloudToXyzi(
   const pcl::PCLPointCloud2 & input,
   pcl::PointCloud<pcl::PointXYZI> & output)
 {
+  // PCL maps only FLOAT32 onto x, y and z and leaves other types at 0 (Open3D writes
+  // float64 PLY files): read those field by field.
+  for (const auto & field : input.fields) {
+    if (
+      (field.name == "x" || field.name == "y" || field.name == "z") &&
+      field.datatype != pcl::PCLPointField::FLOAT32)
+    {
+      sensor_msgs::msg::PointCloud2 message;
+      pcl_conversions::fromPCL(input, message);
+      convertSensorCloudToXyzi(message, output);
+      return hasPointField(input.fields, "intensity");
+    }
+  }
   if (hasPointField(input.fields, "intensity")) {
     pcl::fromPCLPointCloud2(input, output);
     return true;

@@ -508,6 +508,31 @@ void test_pcl_cloud_to_xyzi_detects_or_synthesizes_intensity()
   assert(converted_xyz[0].intensity == 0.0f);
 }
 
+void test_pcl_cloud_to_xyzi_reads_float64_coordinates()
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  cloud.width = 1;
+  cloud.height = 1;
+  cloud.point_step = 24;
+  cloud.row_step = 24;
+  cloud.fields = {
+    make_field("x", 0, sensor_msgs::msg::PointField::FLOAT64),
+    make_field("y", 8, sensor_msgs::msg::PointField::FLOAT64),
+    make_field("z", 16, sensor_msgs::msg::PointField::FLOAT64)};
+  cloud.data.resize(24);
+  write_value<double>(cloud.data, 0, 2.5);
+  write_value<double>(cloud.data, 8, -3.0);
+  write_value<double>(cloud.data, 16, 4.0);
+  pcl::PCLPointCloud2 raw;
+  pcl_conversions::toPCL(cloud, raw);
+
+  pcl::PointCloud<pcl::PointXYZI> output;
+  assert(!ll::convertPclCloudToXyzi(raw, output));
+  assert(output.size() == 1);
+  assert(output[0].x == 2.5f && output[0].y == -3.0f && output[0].z == 4.0f);
+  assert(output[0].intensity == 0.0f);
+}
+
 void test_organized_cloud_row_padding()
 {
   for (const uint32_t padding : {0U, 4U, 20U}) {
@@ -562,5 +587,6 @@ int main()
   test_sensor_cloud_to_xyzi_falls_back_to_zero_intensity();
   test_sensor_cloud_to_xyzi_clears_output_when_xyz_missing();
   test_pcl_cloud_to_xyzi_detects_or_synthesizes_intensity();
+  test_pcl_cloud_to_xyzi_reads_float64_coordinates();
   return 0;
 }
