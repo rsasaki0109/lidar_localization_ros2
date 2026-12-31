@@ -28,6 +28,7 @@
 #include <pcl/point_types.h>
 
 #include "lidar_localization/bbs3d_topk_search.hpp"
+#include "lidar_localization/float32_coordinates.hpp"
 
 namespace py = pybind11;
 namespace bbs3d = lidar_localization::bbs3d;
@@ -78,6 +79,7 @@ bbs3d::Points load_map_points(const std::string & path)
     if (status != 0) {
       throw std::runtime_error("bbs3d: failed to load map: " + path);
     }
+    lidar_localization::narrowCoordinatesToFloat32(raw);
     pcl::PointCloud<pcl::PointXYZ> cloud;
     pcl::fromPCLPointCloud2(raw, cloud);
     points.reserve(cloud.size());

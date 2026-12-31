@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <string>
 
 #include <pcl/conversions.h>
@@ -73,6 +74,46 @@ void test_make_initial_map_message_can_downsample()
   assert(msg.header.frame_id == "map");
   assert(static_cast<std::size_t>(msg.width) * static_cast<std::size_t>(msg.height) > 0);
   assert(static_cast<std::size_t>(msg.width) * static_cast<std::size_t>(msg.height) <= 3);
+}
+
+void test_make_initial_map_message_reads_float64_coordinates()
+{
+  // As PCL reads a float64 PLY file, with a field after the coordinates.
+  pcl::PCLPointCloud2 raw_cloud;
+  const char * names[] = {"x", "y", "z", "stamp"};
+  for (unsigned i = 0; i < 4; ++i) {
+    pcl::PCLPointField field;
+    field.name = names[i];
+    field.offset = 8 * i;
+    field.datatype = pcl::PCLPointField::FLOAT64;
+    field.count = 1;
+    raw_cloud.fields.push_back(field);
+  }
+  const double points[2][4] = {{2.5, -3.0, 4.0, 1e9 + 0.25}, {12.5, 7.0, -1.0, 1e9 + 0.5}};
+  raw_cloud.width = 2;
+  raw_cloud.height = 1;
+  raw_cloud.point_step = 32;
+  raw_cloud.row_step = 64;
+  raw_cloud.data.resize(64);
+  std::memcpy(raw_cloud.data.data(), points, sizeof(points));
+
+  for (const bool downsample : {false, true}) {
+    pcl::PCLPointCloud2 input = raw_cloud;
+    const auto msg = ll::makeInitialMapMessage(input, "map", downsample, 1.0);
+    pcl::PointCloud<pcl::PointXYZ> output;
+    pcl::fromROSMsg(msg, output);
+    assert(output.size() == 2);
+    // The voxel filter orders the points by voxel.
+    const auto & first = output[0].x < output[1].x ? output[0] : output[1];
+    const auto & second = output[0].x < output[1].x ? output[1] : output[0];
+    assert(first.x == 2.5f && first.y == -3.0f && first.z == 4.0f);
+    assert(second.x == 12.5f && second.y == 7.0f && second.z == -1.0f);
+    if (!downsample) {
+      double stamp;
+      std::memcpy(&stamp, msg.data.data() + 24, sizeof(stamp));
+      assert(stamp == points[0][3]);
+    }
+  }
 }
 
 void test_initial_map_target_setup_plan()
@@ -166,6 +207,7 @@ int main()
   test_compute_map_bounds();
   test_make_initial_map_message_sets_frame_and_preserves_points_without_downsample();
   test_make_initial_map_message_can_downsample();
+  test_make_initial_map_message_reads_float64_coordinates();
   test_initial_map_target_setup_plan();
   test_float32_coordinate_spacing();
   test_large_map_coordinate_warning();

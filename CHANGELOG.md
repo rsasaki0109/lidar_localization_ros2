@@ -57,6 +57,10 @@ pose by hand.
   as the preintegrated position and velocity do. They used the one at its end, which is off by about
   turn rate times IMU period: 2 % at 2 rad/s and 100 Hz. Over a 0.1 s scan the effect on the pose is
   far below a millimetre.
+- **Maps with float64 coordinates work** (Open3D writes such PLY files by default). PCL reads only float32
+  ones, so every point of such a map ended up at the origin. The node reads them now, from `map_path` and
+  `/map`, and so do the published map (also with `viz_downsample`), the 3D-BBS search, the NDT scoring of
+  relocalization candidates, `lidarloc_align_batch` and `generate_occupancy_map_from_pcd`.
 
 ### Validation
 

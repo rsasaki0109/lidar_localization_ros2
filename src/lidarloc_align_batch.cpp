@@ -29,12 +29,15 @@
 #include <string>
 #include <vector>
 
+#include <pcl/PCLPointCloud2.h>
+#include <pcl/conversions.h>
 #include <pcl/io/pcd_io.h>
 #include <pcl/io/ply_io.h>
 #include <pcl/point_cloud.h>
 #include <pcl/point_types.h>
 
 #include "lidar_localization/core_c_api.h"
+#include "lidar_localization/float32_coordinates.hpp"
 
 namespace
 {
@@ -62,16 +65,19 @@ bool hasExtension(const fs::path & path, const char * extension)
 // Appends the finite x, y, z of a PCD or PLY file; false when it cannot be read.
 bool appendCloud(const fs::path & path, std::vector<float> & xyz)
 {
-  pcl::PointCloud<pcl::PointXYZ> cloud;
+  pcl::PCLPointCloud2 raw;
   int status = -1;
   if (hasExtension(path, ".pcd")) {
-    status = pcl::io::loadPCDFile(path.string(), cloud);
+    status = pcl::io::loadPCDFile(path.string(), raw);
   } else if (hasExtension(path, ".ply")) {
-    status = pcl::io::loadPLYFile(path.string(), cloud);
+    status = pcl::io::loadPLYFile(path.string(), raw);
   }
   if (status < 0) {
     return false;
   }
+  lidar_localization::narrowCoordinatesToFloat32(raw);
+  pcl::PointCloud<pcl::PointXYZ> cloud;
+  pcl::fromPCLPointCloud2(raw, cloud);
   xyz.reserve(xyz.size() + 3 * cloud.size());
   for (const auto & p : cloud) {
     if (std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)) {
