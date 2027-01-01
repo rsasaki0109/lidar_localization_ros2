@@ -68,6 +68,7 @@ namespace
 
 using Cloud = lidar_localization::RegistrationEngine::Cloud;
 
+// Without the points that are not finite: PCL's search trees end the process on one.
 Cloud::Ptr toCloud(const float * xyz, std::size_t count)
 {
   Cloud::Ptr cloud(new Cloud());
@@ -78,7 +79,9 @@ Cloud::Ptr toCloud(const float * xyz, std::size_t count)
     p.y = xyz[3 * i + 1];
     p.z = xyz[3 * i + 2];
     p.intensity = 0.0f;
-    cloud->push_back(p);
+    if (pcl::isFinite(p)) {
+      cloud->push_back(p);
+    }
   }
   return cloud;
 }
@@ -226,13 +229,17 @@ int lidarloc_set_map(lidarloc_core * core, const float * xyz, size_t count)
   }
   try {
     const auto map = toCloud(xyz, count);
+    if (map->empty()) {
+      return 1;
+    }
     core->engine.setMap(map, lidar_localization::computeMapBounds(*map));
     core->map_set = true;
     core->occupancy.reset();
     core->global.clear();
-    core->map_points.assign(count, {});
-    for (std::size_t i = 0; i < count; ++i) {
-      core->map_points[i] = {xyz[3 * i], xyz[3 * i + 1], xyz[3 * i + 2]};
+    core->map_points.clear();
+    core->map_points.reserve(map->size());
+    for (const auto & p : map->points) {
+      core->map_points.push_back({p.x, p.y, p.z});
     }
     if (core->reacquisition.enable) {
       buildOccupancy(*core);
@@ -249,7 +256,9 @@ int lidarloc_align(
   lidarloc_core * core, const float * xyz, size_t count, const double guess[16],
   lidarloc_result * result)
 {
-  if (!core || !xyz || count == 0 || !guess || !result || !core->map_set) {
+  if (!core || !xyz || count == 0 || !guess || !result || !core->map_set ||
+    !toMatrix(guess).allFinite())
+  {
     return 1;
   }
   try {
@@ -439,7 +448,7 @@ int lidarloc_set_tracking(lidarloc_core * core, const lidarloc_tracking * tracki
 
 int lidarloc_set_initial_pose(lidarloc_core * core, const double pose[16], double stamp_sec)
 {
-  if (!core || !pose) {
+  if (!core || !pose || !toMatrix(pose).allFinite()) {
     return 1;
   }
   core->current_pose = toMatrix(pose);
@@ -601,7 +610,9 @@ int lidarloc_localize(
   lidarloc_core * core, const float * xyz, size_t count, double stamp_sec,
   const double seed[16], lidarloc_update * update)
 {
-  if (!core || !xyz || count == 0 || !update || !core->map_set || !core->tracking_started) {
+  if (!core || !xyz || count == 0 || !update || !core->map_set || !core->tracking_started ||
+    (seed && !toMatrix(seed).allFinite()))
+  {
     return 1;
   }
   try {
