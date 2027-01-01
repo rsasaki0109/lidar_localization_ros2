@@ -1490,3 +1490,52 @@ def test_light_cross_check_confirms_only_a_standing_robot():
     finally:
         sup.destroy_node()
         rclpy.shutdown()
+
+
+def test_check_ignores_poses_from_before_the_stamps_went_back():
+    # A looped bag: the first pass had the right pose at the stamp of the check.
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+
+    def scan(stamp, x):
+        pose = _foreign_initialpose(stamp)
+        pose.pose.pose.position.x = x
+        sup._on_pose(pose)
+        status = DiagnosticArray()
+        status.header.stamp.sec = stamp
+        sup._on_alignment_status(status)
+
+    answer = {"candidates": [], "scan_stamp_sec": 100.0}
+    fix = {"x": 100.0, "y": 0.0, "score": 0.9}
+    try:
+        for stamp in range(90, 130):
+            scan(stamp, float(stamp))
+        for stamp in range(95, 101):
+            scan(stamp, stamp + 60.0)  # the second pass, after a wrong reset
+        assert sup._cross_check_mismatch_m(answer, fix) > 50.0
+        # The motion history of the old time is gone too, and stays monotonic.
+        assert sup._last_sim_stamp_sec == 100.0
+        assert [p[0] for p in sup._pose_history] == [96.0, 97.0, 98.0, 99.0, 100.0]
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
+def test_startup_search_goes_on_after_the_stamps_went_back(tmp_path):
+    import startup_initialization_node as startup
+    from sensor_msgs.msg import PointCloud2
+
+    map_path = tmp_path / "map.pcd"
+    map_path.write_bytes(b"map")
+    rclpy.init(args=["--ros-args", "-p", f"map_path:={map_path}"])
+    node = startup.StartupInitializationNode()
+    try:
+        node.tf_buffer = None
+        node.last_query_scan_stamp_sec = 500.0
+        cloud = PointCloud2()
+        cloud.header.stamp.sec = 100
+        node._on_cloud(cloud)
+        assert node.last_query_scan_stamp_sec is None
+    finally:
+        node.destroy_node()
+        rclpy.shutdown()
