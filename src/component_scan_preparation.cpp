@@ -475,6 +475,20 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
     const double scan_start_sec = continuous_time_cloud_stamp_reference_ == "end" ?
       scan_stamp_sec - latest_scan_time_duration_sec_ :
       scan_stamp_sec + prepared_scan.point_time_reference_sec;
+    // The gyro gives the turn only; at 20 m/s a 0.1 s sweep also moves 2 m.
+    bool twist_used = false;
+    if (continuous_time_deskew_use_twist_) {
+      std::optional<lidar_localization::TimestampedTwist> twist;
+      {
+        std::lock_guard<std::mutex> history_lock(twist_history_mutex_);
+        twist = twist_history_.atOrBefore(scan_start_sec);
+      }
+      twist_used = twist && scan_start_sec - twist->stamp_sec <= max_twist_prediction_dt_;
+      if (twist_used) {
+        lidar_localization::addConstantVelocityTranslation(
+          pose_history, twist->linear.cast<float>());
+      }
+    }
     auto deskew_result = lidar_localization::deskewPointCloudWithPoseHistory(
       *prepared_scan.cloud,
       prepared_scan.relative_times_sec,
@@ -488,6 +502,9 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
       lidar_localization::poseHistoryDeskewStatusMessage(deskew_result.status);
     if (!deskew_result.applied) {
       return false;
+    }
+    if (twist_used) {
+      latest_continuous_time_deskew_status_ = "continuous_time_deskew_pose_history_twist_applied";
     }
     prepared_scan.cloud.reset(new pcl::PointCloud<pcl::PointXYZI>(std::move(deskew_result.cloud)));
     prepared_scan.relative_times_aligned_with_cloud =

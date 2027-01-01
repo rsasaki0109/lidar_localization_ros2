@@ -165,6 +165,18 @@ inline bool interpolatePoseHistory(
   return pose->allFinite();
 }
 
+/// Gives a rotation-only pose history the translation of a constant body-frame velocity.
+inline void addConstantVelocityTranslation(
+  std::vector<TimestampedPose> & history, const Eigen::Vector3f & velocity)
+{
+  for (std::size_t i = 1; i < history.size(); ++i) {
+    const auto & previous = history[i - 1];
+    const float dt = static_cast<float>(history[i].stamp_sec - previous.stamp_sec);
+    history[i].pose.block<3, 1>(0, 3) = previous.pose.block<3, 1>(0, 3) +
+      previous.pose.block<3, 3>(0, 0) * velocity * dt;
+  }
+}
+
 struct PoseHistoryDeskewResult
 {
   pcl::PointCloud<pcl::PointXYZI> cloud;

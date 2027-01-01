@@ -33,6 +33,7 @@ void PCLLocalization::declareImuPreintegrationParameters()
   // per-point timing and a usable motion estimate are available.
   declare_parameter("use_continuous_time_deskew", true);
   declare_parameter("continuous_time_deskew_mode", "relative_motion");
+  declare_parameter("continuous_time_deskew_use_twist", false);
   declare_parameter("continuous_time_cloud_stamp_reference", "start");
   declare_parameter("continuous_time_deskew_reference_time_sec", 0.0);
   declare_parameter("continuous_time_pose_history_duration_sec", 2.0);
@@ -75,6 +76,7 @@ void PCLLocalization::loadImuPreintegrationParameters()
   // Experimental deskew and localizability diagnostics.
   get_parameter("use_continuous_time_deskew", use_continuous_time_deskew_);
   get_parameter("continuous_time_deskew_mode", continuous_time_deskew_mode_);
+  get_parameter("continuous_time_deskew_use_twist", continuous_time_deskew_use_twist_);
   get_parameter(
     "continuous_time_cloud_stamp_reference", continuous_time_cloud_stamp_reference_);
   get_parameter(
@@ -747,6 +749,8 @@ void PCLLocalization::initializeParameters()
   RCLCPP_INFO(get_logger(), "use_continuous_time_deskew: %d", use_continuous_time_deskew_);
   RCLCPP_INFO(
     get_logger(), "continuous_time_deskew_mode: %s", continuous_time_deskew_mode_.c_str());
+  RCLCPP_INFO(
+    get_logger(), "continuous_time_deskew_use_twist: %d", continuous_time_deskew_use_twist_);
   RCLCPP_INFO(
     get_logger(), "continuous_time_cloud_stamp_reference: %s",
     continuous_time_cloud_stamp_reference_.c_str());

@@ -121,6 +121,7 @@ component that feeds itself must not be able to diverge unbounded.
 | --- | --- | --- |
 | `use_continuous_time_deskew` | `true` | Deskew the pre-voxel scan when per-point timing and a motion estimate are ready; otherwise preserve the input scan |
 | `continuous_time_deskew_mode` | `relative_motion` | Experimental motion source: `relative_motion`, `imu_pose_history`, or `lidar_constant_velocity` |
+| `continuous_time_deskew_use_twist` | `false` | With `imu_pose_history`, also shift each point by the speed on `/twist` (base frame, the sample at the sweep start). Without one newer than `max_twist_prediction_dt`, only the turn is used |
 | `continuous_time_cloud_stamp_reference` | `start` | Whether the cloud header is the scan `start` or `end`; Koide Livox uses `start` |
 | `continuous_time_deskew_reference_time_sec` | `0.0` | Scan-relative reference time for the deskewed cloud; `0.0` means earliest point |
 | `continuous_time_pose_history_duration_sec` | `2.0` | Bounded rotation-only IMU pose-history horizon used by `imu_pose_history` |
