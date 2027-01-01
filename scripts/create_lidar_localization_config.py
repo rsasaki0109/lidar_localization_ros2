@@ -9,7 +9,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from argparse_compat import BooleanOptionalAction
+from argparse_compat import BooleanOptionalAction, accept_negative_exponents
 
 PROFILE_DEFAULTS: dict[str, dict[str, object]] = {
     "standalone": {
@@ -549,6 +549,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Generate a small lidar_localization_ros2 parameter file for first bringup."
     )
+    accept_negative_exponents(parser)
     parser.add_argument(
         "--map-path",
         required=True,

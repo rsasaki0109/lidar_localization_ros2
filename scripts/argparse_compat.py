@@ -1,9 +1,17 @@
-"""argparse.BooleanOptionalAction on Python 3.8 (ROS 2 Foxy).
+"""argparse.BooleanOptionalAction on Python 3.8 (ROS 2 Foxy), and negative numbers
+with an exponent.
 
 Python 3.9 and later (Humble, Jazzy) use the standard library class unchanged.
 """
 
 import argparse
+import re
+
+
+def accept_negative_exponents(parser):
+    """Read -8.7e-05 as a value, not as an option: poses copied from a topic have them."""
+    parser._negative_number_matcher = re.compile(r"^-(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?$")
+
 
 if hasattr(argparse, "BooleanOptionalAction"):
     BooleanOptionalAction = argparse.BooleanOptionalAction

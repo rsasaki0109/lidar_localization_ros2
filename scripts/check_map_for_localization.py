@@ -34,6 +34,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+from argparse_compat import accept_negative_exponents
 
 STATUS_RANK = {"PASS": 0, "WARN": 1, "FAIL": 2}
 PERTURBATIONS = ("forward", "backward", "left", "right", "yaw_left", "yaw_right")
@@ -745,6 +746,7 @@ def parse_args(argv):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="\n".join(__doc__.splitlines()[2:]),
     )
+    accept_negative_exponents(parser)
     parser.add_argument("--map", required=True, action="append", type=Path)
     parser.add_argument("--trajectory", required=True, type=Path)
     source = parser.add_mutually_exclusive_group(required=True)

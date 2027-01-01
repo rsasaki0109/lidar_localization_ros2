@@ -64,6 +64,14 @@ def all_back(pose):
     return {name: result(pose) for name in check.PERTURBATIONS}
 
 
+class ArgumentsTest(unittest.TestCase):
+    def test_sensor_pose_takes_negative_numbers_with_an_exponent(self):
+        pose = ["0", "0", "0.2", "-8.7e-05", "0", "0", "1"]
+        files = ["--map=m.pcd", "--trajectory=t.tum", "--bag=b", "--out=o"]
+        args = check.parse_args([*files, "--sensor-pose", *pose])
+        self.assertEqual(args.sensor_pose[3], -8.7e-05)
+
+
 class TestJudging(unittest.TestCase):
     def test_a_place_that_holds_passes(self):
         sample = sample_at()
