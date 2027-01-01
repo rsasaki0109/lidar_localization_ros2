@@ -82,6 +82,35 @@ int main(int argc, char ** argv)
   assert(std::abs(at_start.cloud->front().x - 10.0f) < 1e-4f);
   assert(std::abs(at_start.cloud->front().y) < 1e-4f);
 
+  // With the twist the point also moves by the 2 m driven since the sweep start, along the
+  // arc of the turn: chord of 9 deg, half of it to the side.
+  node.continuous_time_deskew_use_twist_ = true;
+  auto twist = std::make_shared<geometry_msgs::msg::TwistWithCovarianceStamped>();
+  twist->header.stamp = rclcpp::Time(static_cast<int64_t>(10.05e9));
+  twist->twist.twist.linear.x = 20.0;
+  node.twistReceived(twist, false, node.twist_subscription_generation_);
+  auto moving = scan_with_point_at(0.1);
+  assert(node.applyContinuousTimeDeskewIfEnabled(moving, 10.1));
+  assert(
+    node.latest_continuous_time_deskew_status_ ==
+    std::string("continuous_time_deskew_pose_history_twist_applied"));
+  const double radius = 20.0 / yaw_rate;
+  // One 5 ms step of the history is integrated with the heading at its start: 1 cm at most.
+  assert(std::abs(
+      moving.cloud->front().x - (10.0 * std::cos(angle) + radius * std::sin(angle))) < 1e-2);
+  assert(std::abs(
+      moving.cloud->front().y -
+      (10.0 * std::sin(angle) + radius * (1.0 - std::cos(angle)))) < 1e-2);
+
+  // A speed older than max_twist_prediction_dt is not used: back to the turn only.
+  feed_gyro(node, 10.305, 10.9, yaw_rate);
+  auto old_speed = scan_with_point_at(0.1);
+  assert(node.applyContinuousTimeDeskewIfEnabled(old_speed, 10.7));
+  assert(
+    node.latest_continuous_time_deskew_status_ ==
+    std::string("continuous_time_deskew_pose_history_applied"));
+  assert(std::abs(old_speed.cloud->front().x - 10.0 * std::cos(angle)) < 1e-3);
+
   // relative_motion still waits for IMU preintegration.
   node.continuous_time_deskew_mode_ = "relative_motion";
   assert(!node.usesGyroPoseHistoryWithoutPreintegration());
