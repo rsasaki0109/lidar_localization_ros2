@@ -121,6 +121,7 @@ component that feeds itself must not be able to diverge unbounded.
 | --- | --- | --- |
 | `use_continuous_time_deskew` | `true` | Deskew the pre-voxel scan when per-point timing and a motion estimate are ready; otherwise preserve the input scan |
 | `continuous_time_deskew_mode` | `relative_motion` | Experimental motion source: `relative_motion`, `imu_pose_history`, or `lidar_constant_velocity` |
+| `continuous_time_deskew_use_twist` | `false` | With `imu_pose_history`, also shift each point by the speed on `/twist` (base frame, the sample at the sweep start). Without one newer than `max_twist_prediction_dt`, only the turn is used |
 | `continuous_time_cloud_stamp_reference` | `start` | Whether the cloud header is the scan `start` or `end`; Koide Livox uses `start` |
 | `continuous_time_deskew_reference_time_sec` | `0.0` | Scan-relative reference time for the deskewed cloud; `0.0` means earliest point |
 | `continuous_time_pose_history_duration_sec` | `2.0` | Bounded rotation-only IMU pose-history horizon used by `imu_pose_history` |
@@ -233,7 +234,11 @@ ros2 launch lidar_localization_ros2 lidar_localization.launch.py \
 
 When enabled, the localizer requires ready per-point timing and a time vector
 aligned with the pre-voxel cloud. `relative_motion` additionally requires the
-IMU smoother. `imu_pose_history` maps `header stamp + point time` into a bounded
+IMU smoother, and motion integrated since the last accepted scan: with
+`imu_dual_queue_enabled` (the default) there is none right after an accepted scan, so
+`relative_motion` does not deskew scans in normal tracking, only after rejected ones. The
+status is then `continuous_time_deskew_nothing_integrated`, which the doctor reports as a
+warning. Use `imu_pose_history` to deskew every scan. `imu_pose_history` maps `header stamp + point time` into a bounded
 rotation-only IMU history and applies only with full scan-interval coverage.
 
 `imu_pose_history` also runs without `use_imu_preintegration`. The IMU callback then
@@ -301,7 +306,8 @@ ros2 run lidar_localization_ros2 validate_lidar_localization_imu.py \
   --require-imu-seed-source
 ```
 
-For the experimental deskew hook:
+For the experimental deskew hook (with `relative_motion` and the dual queue it fails,
+since scans in normal tracking are not deskewed; see above):
 
 ```bash
 ros2 run lidar_localization_ros2 validate_lidar_localization_imu.py \

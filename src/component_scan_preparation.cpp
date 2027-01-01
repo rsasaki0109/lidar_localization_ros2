@@ -368,6 +368,7 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
 
   Eigen::Matrix4f scan_start_pose = Eigen::Matrix4f::Identity();
   Eigen::Matrix4f scan_end_pose = Eigen::Matrix4f::Identity();
+  double imu_motion_sec = 0.0;
   bool prediction_finite = false;
   bool imu_samples_ready_for_deskew = false;
   bool imu_smoother_initialized = false;
@@ -414,6 +415,7 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
       scan_start_pose = imu_smoother_.poseMatrix();
       scan_end_pose = imu_smoother_.predictedPoseMatrix();
       prediction_finite = scan_start_pose.allFinite() && scan_end_pose.allFinite();
+      imu_motion_sec = imu_smoother_.pendingIntegrationSec();
     }
   }
 
@@ -475,6 +477,20 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
     const double scan_start_sec = continuous_time_cloud_stamp_reference_ == "end" ?
       scan_stamp_sec - latest_scan_time_duration_sec_ :
       scan_stamp_sec + prepared_scan.point_time_reference_sec;
+    // The gyro gives the turn only; at 20 m/s a 0.1 s sweep also moves 2 m.
+    bool twist_used = false;
+    if (continuous_time_deskew_use_twist_) {
+      std::optional<lidar_localization::TimestampedTwist> twist;
+      {
+        std::lock_guard<std::mutex> history_lock(twist_history_mutex_);
+        twist = twist_history_.atOrBefore(scan_start_sec);
+      }
+      twist_used = twist && scan_start_sec - twist->stamp_sec <= max_twist_prediction_dt_;
+      if (twist_used) {
+        lidar_localization::addConstantVelocityTranslation(
+          pose_history, twist->linear.cast<float>());
+      }
+    }
     auto deskew_result = lidar_localization::deskewPointCloudWithPoseHistory(
       *prepared_scan.cloud,
       prepared_scan.relative_times_sec,
@@ -488,6 +504,9 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
       lidar_localization::poseHistoryDeskewStatusMessage(deskew_result.status);
     if (!deskew_result.applied) {
       return false;
+    }
+    if (twist_used) {
+      latest_continuous_time_deskew_status_ = "continuous_time_deskew_pose_history_twist_applied";
     }
     prepared_scan.cloud.reset(new pcl::PointCloud<pcl::PointXYZI>(std::move(deskew_result.cloud)));
     prepared_scan.relative_times_aligned_with_cloud =
@@ -504,7 +523,17 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
     return true;
   }
 
-  const Eigen::Matrix4f start_to_end_motion = scan_start_pose.inverse() * scan_end_pose;
+  // The integrated motion runs from the last accepted scan, not over this sweep: after ten
+  // rejected scans it is ten sweeps long. With the dual queue it is empty right after an
+  // accepted scan, and there is nothing to deskew with.
+  if (!(imu_motion_sec > 0.0)) {
+    latest_continuous_time_deskew_status_ =
+      lidar_localization::continuousTimeDeskewStatusMessage(
+      lidar_localization::ContinuousTimeDeskewStatus::kNothingIntegrated);
+    return false;
+  }
+  const Eigen::Matrix4f start_to_end_motion = lidar_localization::scaleRelativeMotion(
+    scan_start_pose.inverse() * scan_end_pose, latest_scan_time_duration_sec_ / imu_motion_sec);
   auto deskew_result = lidar_localization::deskewPointCloudWithRelativeMotion(
     *prepared_scan.cloud,
     prepared_scan.relative_times_sec,

@@ -329,6 +329,7 @@ public:
   double imu_accel_scale_{1.0};
   bool use_continuous_time_deskew_{true};
   std::string continuous_time_deskew_mode_{"relative_motion"};
+  bool continuous_time_deskew_use_twist_{false};
   std::string continuous_time_cloud_stamp_reference_{"start"};
   double continuous_time_deskew_reference_time_sec_{0.0};
   double continuous_time_pose_history_duration_sec_{2.0};

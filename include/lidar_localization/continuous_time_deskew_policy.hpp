@@ -26,6 +26,7 @@ enum class ContinuousTimeDeskewStatus
   kImuFallbackMode,
   kWaitingForSmoother,
   kWaitingForNewImu,
+  kNothingIntegrated,
   kPredictionNonFinite,
   kReady,
   kApplied,
@@ -84,6 +85,8 @@ inline const char * continuousTimeDeskewStatusMessage(ContinuousTimeDeskewStatus
       return "continuous_time_deskew_waiting_for_smoother";
     case ContinuousTimeDeskewStatus::kWaitingForNewImu:
       return "continuous_time_deskew_waiting_for_new_imu";
+    case ContinuousTimeDeskewStatus::kNothingIntegrated:
+      return "continuous_time_deskew_nothing_integrated";
     case ContinuousTimeDeskewStatus::kPredictionNonFinite:
       return "continuous_time_deskew_prediction_non_finite";
     case ContinuousTimeDeskewStatus::kReady:
