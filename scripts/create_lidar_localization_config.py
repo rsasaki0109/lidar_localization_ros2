@@ -144,6 +144,8 @@ def imu_mode_warnings(args: argparse.Namespace) -> list[str]:
 
 
 def use_imu_preintegration_base_frame_transform(args: argparse.Namespace) -> bool:
+    if use_gyro_deskew(args):
+        return True
     mode = effective_imu_mode(args)
     if mode != "preintegration":
         return False
@@ -161,6 +163,13 @@ def use_continuous_time_deskew(args: argparse.Namespace) -> bool:
     return effective_imu_mode(args) == "preintegration"
 
 
+def use_gyro_deskew(args: argparse.Namespace) -> bool:
+    return (
+        use_continuous_time_deskew(args)
+        and getattr(args, "continuous_time_deskew_mode", None) == "imu_pose_history"
+    )
+
+
 def continuous_time_deskew_requires_imu(args: argparse.Namespace) -> bool:
     return (
         use_continuous_time_deskew(args)
@@ -172,10 +181,15 @@ def continuous_time_deskew_requires_imu(args: argparse.Namespace) -> bool:
 def validate_args(args: argparse.Namespace) -> str | None:
     if args.imu_mode == "legacy":
         return LEGACY_IMU_ERROR
-    if continuous_time_deskew_requires_imu(args) and effective_imu_mode(args) == "off":
+    if (
+        continuous_time_deskew_requires_imu(args)
+        and not use_gyro_deskew(args)
+        and effective_imu_mode(args) == "off"
+    ):
         return (
             "--enable-continuous-time-deskew requires IMU preintegration. "
-            "Pass --imu-mode preintegration or use a profile that enables it."
+            "Pass --imu-mode preintegration, use a profile that enables it, or deskew "
+            "with the gyro alone: --continuous-time-deskew-mode imu_pose_history."
         )
     return None
 
@@ -705,6 +719,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
             "It requires per-point PointCloud2 timing and falls back safely until "
             "the required motion data is ready."
         ),
+    )
+    parser.add_argument(
+        "--continuous-time-deskew-mode",
+        choices=("relative_motion", "imu_pose_history", "lidar_constant_velocity"),
+        default="relative_motion",
+        help="Motion source of the deskew; imu_pose_history needs only the gyro.",
     )
     parser.add_argument(
         "--deskew-reference-time-sec",

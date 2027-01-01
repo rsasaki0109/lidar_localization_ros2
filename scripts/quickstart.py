@@ -255,6 +255,8 @@ def wait_for_odometry_source(
 def discover_ros_graph(
     odom_frame: str,
     cloud_topic_for=None,
+    imu_topic_for=None,
+    inputs: dict | None = None,
     timeout_sec: float = 5.0,
     listen_sec: float = 1.5,
     odometry_wait_sec: float = ODOMETRY_WAIT_SEC,
@@ -262,6 +264,8 @@ def discover_ros_graph(
 ):
     """Return live (topic, type) pairs, the (parent, child) TF edges seen, and
     the frame_id of one message on the cloud topic cloud_topic_for(topics) picks.
+    inputs receives that cloud's field names (cloud_fields) and the frame_id of one
+    message on the topic imu_topic_for(topics) picks (imu_frame).
 
     Look for an odometry node up to odometry_discovery_sec after the cloud and
     IMU appeared. When an Odometry topic is published but its odom TF has not
@@ -270,7 +274,7 @@ def discover_ros_graph(
     try:
         import rclpy
         from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
-        from sensor_msgs.msg import PointCloud2
+        from sensor_msgs.msg import Imu, PointCloud2
         from tf2_msgs.msg import TFMessage
     except ImportError:
         return [], set(), None
@@ -279,6 +283,7 @@ def discover_ros_graph(
         node = rclpy.create_node("lidar_localization_quickstart_discovery")
         edges = set()
         cloud_frames = []
+        inputs = {} if inputs is None else inputs
 
         def record(message):
             for transform in message.transforms:
@@ -288,6 +293,10 @@ def discover_ros_graph(
                         transform.child_frame_id.lstrip("/"),
                     )
                 )
+
+        def record_cloud(message):
+            cloud_frames.append(message.header.frame_id)
+            inputs["cloud_fields"] = [field.name for field in message.fields]
 
         node.create_subscription(TFMessage, "/tf", record, 100)
         node.create_subscription(
@@ -315,17 +324,31 @@ def discover_ros_graph(
             node.create_subscription(
                 PointCloud2,
                 cloud_topic,
-                lambda message: cloud_frames.append(message.header.frame_id),
+                record_cloud,
                 qos_profile_sensor_data,
             )
         else:
             cloud_topic = None
+        imu_topic = imu_topic_for(typed) if imu_topic_for else None
+        if (imu_topic, IMU_TYPE) in typed:
+            node.create_subscription(
+                Imu,
+                imu_topic,
+                lambda message: inputs.update(
+                    imu_frame=message.header.frame_id.lstrip("/")
+                ),
+                qos_profile_sensor_data,
+            )
+        else:
+            imu_topic = None
         # With TF topics, listen for the whole window: a static base -> LiDAR TF
         # that is missed would be published a second time.
         has_tf = any(name in ("/tf", "/tf_static") for name, _ in typed)
         deadline = time.monotonic() + listen_sec
         while time.monotonic() < deadline and (
-            has_tf or (cloud_topic and not cloud_frames)
+            has_tf
+            or (cloud_topic and not cloud_frames)
+            or (imu_topic and "imu_frame" not in inputs)
         ):
             spin(0.1)
         # The graph snapshot was taken as soon as a cloud and an IMU showed up;
@@ -451,6 +474,14 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         action=BooleanOptionalAction,
         default=False,
         help="publish a static base -> IMU TF",
+    )
+
+    sensors.add_argument(
+        "--gyro-deskew",
+        action=BooleanOptionalAction,
+        default=None,
+        help="turn each point back by the gyro's rotation during the sweep (default: on "
+        "when the cloud has point times and TF links the IMU to the base)",
     )
 
     session = parser.add_argument_group("session")
@@ -948,6 +979,16 @@ def _config_args(args, cloud_topic: str, imu_topic: str):
         argv.extend(str(value) for value in args.initial_pose)
     if args.use_sim_time:
         argv.append("--use-sim-time")
+    if args.gyro_deskew:
+        argv.extend(
+            [
+                "--enable-continuous-time-deskew",
+                "--continuous-time-deskew-mode",
+                "imu_pose_history",
+            ]
+        )
+    elif args.gyro_deskew is False:
+        argv.append("--no-enable-continuous-time-deskew")
     if args.odom_tf_prediction:
         argv.append("--odom-tf-prediction")
     if args.seed_correction_window_sec > 0.0:
@@ -1317,12 +1358,21 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return args.cloud_topic
             return model.select_discovered_topic(typed, CLOUD_TYPE, cloud_topic)[0]
 
+        def imu_topic_for(typed):
+            if args.imu_topic is not None:
+                return args.imu_topic
+            return model.select_discovered_topic(typed, IMU_TYPE, imu_topic)[0]
+
         odometry_decided = (
             args.odom_tf_prediction is not None and args.base_frame is not None
         )
+        decide_gyro_deskew = args.gyro_deskew is None and defaults["imu_mode"] == "off"
+        inputs = {}
         typed, tf_edges, cloud_frame = discover_ros_graph(
             args.odom_frame,
-            cloud_topic_for if args.lidar_frame is None else None,
+            cloud_topic_for if args.lidar_frame is None or decide_gyro_deskew else None,
+            imu_topic_for=imu_topic_for if decide_gyro_deskew else None,
+            inputs=inputs,
             odometry_discovery_sec=0.0 if odometry_decided else ODOMETRY_DISCOVERY_SEC,
         )
         graph_checked = True
@@ -1385,6 +1435,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         if args.lidar_frame is None and cloud_frame:
             args.lidar_frame = cloud_frame
             discovery_notes.append(f"lidar_frame={cloud_frame} (cloud header)")
+        if decide_gyro_deskew:
+            blocker = model.gyro_deskew_blocker(
+                tf_edges,
+                args.base_frame or "base_link",
+                inputs.get("imu_frame"),
+                inputs.get("cloud_fields", ()),
+            )
+            args.gyro_deskew = blocker is None
+            discovery_notes.append(
+                f"deskew=off ({blocker})" if blocker else "deskew=gyro"
+            )
     for hint in input_hints:
         print(f"Input hint:    {hint}", flush=True)
     args.use_sim_time = bool(args.use_sim_time)

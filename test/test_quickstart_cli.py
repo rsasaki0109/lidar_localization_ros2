@@ -216,6 +216,45 @@ class TestQuickstartCli(unittest.TestCase):
         finally:
             QUICKSTART.discover_ros_graph = original
 
+    def test_gyro_deskew_turns_on_only_when_the_input_allows_it(self):
+        linked = {("base_link", "imu_link")}
+        timed = ["x", "y", "z", "t"]
+        gyro = ("true", "imu_pose_history", "true")
+        off = ("false", "relative_motion", "false")
+        for edges, fields, extra, expected, note in (
+            (linked, timed, [], gyro, "deskew=gyro"),
+            (set(), timed, [], off, "deskew=off (no TF between base_link and imu_link)"),
+            (linked, ["x", "y", "z"], [], off, "deskew=off (no point times"),
+            (linked, timed, ["--no-gyro-deskew"], off, None),
+            (set(), timed, ["--gyro-deskew"], gyro, None),
+        ):
+
+            def discover(*_, inputs, edges=edges, fields=fields, **__):
+                inputs.update(imu_frame="imu_link", cloud_fields=fields)
+                return [], edges, None
+
+            with patch.object(QUICKSTART, "discover_ros_graph", discover):
+                with tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    _, text = self._dry_run(
+                        root, ["--discover-topics", "--no-auto-occupancy-map", *extra]
+                    )
+                    params = (root / "generated.yaml").read_text(encoding="utf-8")
+            for key, value in zip(
+                (
+                    "use_continuous_time_deskew",
+                    "continuous_time_deskew_mode",
+                    "imu_preintegration_use_base_frame_transform",
+                ),
+                expected,
+            ):
+                self.assertRegex(params, rf'{key}: "?{value}"?\n', (extra, note))
+            self.assertIn("use_imu_preintegration: false", params)
+            if note:
+                self.assertIn(note, text)
+            else:
+                self.assertNotIn("deskew=", text)
+
     def test_topic_hints_show_candidates_without_guessing(self):
         topics = [
             ("/cloud_b", "sensor_msgs/msg/PointCloud2"),

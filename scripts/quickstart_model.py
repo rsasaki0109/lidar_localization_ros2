@@ -311,6 +311,30 @@ def lidar_tf_needed(
     return True
 
 
+# As kPointTimeFieldNames in point_field_read.hpp.
+POINT_TIME_FIELDS = ("time", "t", "timestamp", "offset_time")
+
+
+def gyro_deskew_blocker(
+    tf_edges: Iterable[tuple[str, str]],
+    base_frame: str,
+    imu_frame: str | None,
+    cloud_fields: Iterable[str],
+) -> str | None:
+    """Why the gyro cannot deskew this input, or None when it can.
+
+    The gyro is turned into the base frame, so a guessed IMU mounting would bend the
+    scans: the frames must be the same or linked by a TF the robot already publishes.
+    """
+    if not set(cloud_fields) & set(POINT_TIME_FIELDS):
+        return "no point times in the cloud"
+    if not imu_frame:
+        return "no IMU message"
+    if lidar_tf_needed(tf_edges, base_frame, imu_frame):
+        return f"no TF between {base_frame} and {imu_frame}"
+    return None
+
+
 def detect_sim_time(typed_topics: Sequence[tuple[str, str]]) -> bool:
     """A live /clock publisher means a bag replay or simulator drives ROS time."""
     return ("/clock", "rosgraph_msgs/msg/Clock") in typed_topics

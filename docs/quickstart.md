@@ -114,7 +114,10 @@ For Hesai, replace `/ouster/points` with the driver's PointCloud2 topic. Use the
 cloud's `header.frame_id` as the LiDAR frame and provide the measured transform
 between that frame and the robot base. Use `--no-publish-lidar-tf` when the robot
 supplies that transform; an identity transform is not a substitute for calibration.
-Deskew additionally depends on the driver's per-point timing fields; see
+When that cloud has per-point times and TF links the IMU to the base, quickstart turns
+each point back by the gyro's rotation during the sweep and prints `deskew=gyro`;
+otherwise `deskew=off (reason)`. `--[no-]gyro-deskew` decides it by hand, for example to
+turn it off for a cloud that is already deskewed but still has its point times; see
 [IMU and deskew](imu_estimation.md). This configuration guidance is not a claim
 that every sensor model has been validated.
 
