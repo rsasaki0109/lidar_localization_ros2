@@ -223,7 +223,13 @@ class TestQuickstartCli(unittest.TestCase):
         off = ("false", "relative_motion", "false")
         for edges, fields, extra, expected, note in (
             (linked, timed, [], gyro, "deskew=gyro"),
-            (set(), timed, [], off, "deskew=off (no TF between base_link and imu_link)"),
+            (
+                set(),
+                timed,
+                [],
+                off,
+                "deskew=off (no TF between base_link and imu_link)",
+            ),
             (linked, ["x", "y", "z"], [], off, "deskew=off (no point times"),
             (linked, timed, ["--no-gyro-deskew"], off, None),
             (set(), timed, ["--gyro-deskew"], gyro, None),
@@ -233,13 +239,14 @@ class TestQuickstartCli(unittest.TestCase):
                 inputs.update(imu_frame="imu_link", cloud_fields=fields)
                 return [], edges, None
 
-            with patch.object(QUICKSTART, "discover_ros_graph", discover):
-                with tempfile.TemporaryDirectory() as directory:
-                    root = Path(directory)
-                    _, text = self._dry_run(
-                        root, ["--discover-topics", "--no-auto-occupancy-map", *extra]
-                    )
-                    params = (root / "generated.yaml").read_text(encoding="utf-8")
+            with patch.object(
+                QUICKSTART, "discover_ros_graph", discover
+            ), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                _, text = self._dry_run(
+                    root, ["--discover-topics", "--no-auto-occupancy-map", *extra]
+                )
+                params = (root / "generated.yaml").read_text(encoding="utf-8")
             for key, value in zip(
                 (
                     "use_continuous_time_deskew",
