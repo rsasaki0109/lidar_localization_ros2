@@ -110,13 +110,15 @@ lidarloc_config lidarloc_default_config(void);
 lidarloc_core * lidarloc_create(const lidarloc_config * config, char * error, size_t error_size);
 void lidarloc_destroy(lidarloc_core * core);
 
-/* Sets the map (count x, y, z triplets). 0 on success. */
+/* Sets the map (count x, y, z triplets). 0 on success. Here and in the scans below,
+ * points that are not finite are left out; a map without any other point is refused. */
 int lidarloc_set_map(lidarloc_core * core, const float * xyz, size_t count);
 
 /* Aligns a scan (count x, y, z triplets, sensor frame) to the map from the
  * guess: sets the target around the guess, refines the guess with the NDT
  * initializer while it runs, aligns, and fills result. 0 when the alignment
- * ran (converged or not), nonzero when it could not (no map, empty scan). */
+ * ran (converged or not), nonzero when it could not (no map, empty scan, a guess
+ * that is not finite). */
 int lidarloc_align(
   lidarloc_core * core, const float * xyz, size_t count, const double guess[16],
   lidarloc_result * result);
@@ -258,7 +260,8 @@ typedef struct lidarloc_update
 lidarloc_tracking lidarloc_default_tracking(void);
 /* Sets the tracking; 0 on success. */
 int lidarloc_set_tracking(lidarloc_core * core, const lidarloc_tracking * tracking);
-/* Starts tracking at a pose (an initial pose, a reset); 0 on success. */
+/* Starts tracking at a pose (an initial pose, a reset); 0 on success. A pose that is
+ * not finite is refused and changes nothing. */
 int lidarloc_set_initial_pose(lidarloc_core * core, const double pose[16], double stamp_sec);
 
 /* One scan through the node's per-scan flow, without the IMU: the seed (the
@@ -266,7 +269,8 @@ int lidarloc_set_initial_pose(lidarloc_core * core, const double pose[16], doubl
  * NDT initializer, the alignment, a retry from the last accepted pose, the
  * measurement gate, and the update of the tracked pose and the prediction.
  * Needs a map and an initial pose. 0 when the scan was processed (accepted or
- * not), nonzero when it could not be (no map or initial pose, empty scan). */
+ * not), nonzero when it could not be (no map or initial pose, empty scan, a
+ * seed that is not finite). */
 int lidarloc_localize(
   lidarloc_core * core, const float * xyz, size_t count, double stamp_sec,
   const double seed[16], lidarloc_update * update);
