@@ -135,12 +135,21 @@ inline std::vector<Grid> build_occupancy_pyramid(const Grid & occupancy, int dep
   return levels;
 }
 
+// Cell (y, x) of a level above 0 is at (y + 1, x + 1): a point whose coarse cell is
+// computed as -1 may fall into cell 0, so the bound needs that row and column. Without
+// them it is too low at the low edges of the map.
 inline std::vector<Grid> build_upper_bound_pyramid(const std::vector<Grid> & pyramid)
 {
   std::vector<Grid> levels;
   levels.push_back(pyramid[0]);  // level 0 is the exact occupancy (no dilation)
   for (size_t i = 1; i < pyramid.size(); ++i) {
-    levels.push_back(dilate_one_cell(pyramid[i]));
+    Grid padded(pyramid[i].height + 1, pyramid[i].width + 1);
+    for (int y = 0; y < pyramid[i].height; ++y) {
+      for (int x = 0; x < pyramid[i].width; ++x) {
+        padded.set(y + 1, x + 1, pyramid[i].at(y, x));
+      }
+    }
+    levels.push_back(dilate_one_cell(padded));
   }
   return levels;
 }
@@ -406,10 +415,11 @@ inline std::vector<BbsGridCandidate> branch_and_bound_candidates(
     }
     for (int level = 0; level < n_levels; ++level) {
       const double factor = static_cast<double>(1 << level);
+      const int first = level > 0 ? 1 : 0;  // build_upper_bound_pyramid
       std::map<std::pair<int, int>, int> dedup;  // (qy, qx) -> count
       for (int p = 0; p < n_points; ++p) {
-        const int qx = static_cast<int>(std::floor((0.5 + rx[p]) / factor));
-        const int qy = static_cast<int>(std::floor((0.5 + ry[p]) / factor));
+        const int qx = static_cast<int>(std::floor((0.5 + rx[p]) / factor)) + first;
+        const int qy = static_cast<int>(std::floor((0.5 + ry[p]) / factor)) + first;
         ++dedup[{qy, qx}];
       }
       auto & cells = offset_cache[yi][level];

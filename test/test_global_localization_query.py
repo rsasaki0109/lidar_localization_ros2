@@ -1593,3 +1593,17 @@ def test_rescore_registers_earlier_candidates_with_another_scan():
         assert [c.x_m for c in result.candidates] == [50.0, 5.0]
         assert [c.registration_fitness for c in result.candidates] == [0.2, 4.0]
         assert engine.rescore(np.zeros((8, 3)), []) is None
+
+
+def test_search_finds_a_place_whose_walls_are_on_the_map_edge():
+    # The bound of the search was too low for points in the first cells of the map.
+    grid = np.zeros((60, 70), dtype=bool)
+    grid[[0, -1], :] = grid[:, [0, -1]] = True
+    grid[13, 20] = grid[41, 9] = True
+    ys, xs = np.nonzero(grid)
+    scan = np.stack([xs - 30, ys - 25], axis=1)[::3].astype(float)
+    found = glq.bbs_engine.branch_and_bound_candidates(
+        grid, scan, 1.0, math.pi / 2, 4, 1
+    )
+    assert (found[0].tx_cell, found[0].ty_cell) == (30, 25)
+    assert found[0].hit_count == len(scan)

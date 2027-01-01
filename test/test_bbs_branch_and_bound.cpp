@@ -201,6 +201,33 @@ void test_kept_pyramid_matches_one_shot_searches(const GoldenFixture & gf)
   std::printf("  [%s] a kept pyramid matches one-shot searches\n", gf.name);
 }
 
+// A room whose walls are the first and last cells of the map: the search must find as many
+// hits as trying every pose does. The bound was too low at the low edges, which lost it.
+void test_walls_on_the_map_edge_match_an_exhaustive_search()
+{
+  std::mt19937 rng(3);
+  for (int round = 0; round < 10; ++round) {
+    const int height = 50 + static_cast<int>(rng() % 20), width = 50 + static_cast<int>(rng() % 20);
+    bbs::Grid grid(height, width);
+    for (int y = 0; y < height; ++y) {grid.set(y, 0, 1); grid.set(y, width - 1, 1);}
+    for (int x = 0; x < width; ++x) {grid.set(0, x, 1); grid.set(height - 1, x, 1);}
+    for (int i = 0; i < 12; ++i) {grid.set(rng() % height, rng() % width, 1);}
+    const int ty = 5 + static_cast<int>(rng() % (height - 10));
+    const int tx = 5 + static_cast<int>(rng() % (width - 10));
+    std::vector<std::array<double, 2>> scan;
+    for (int y = 0; y < height; ++y) {
+      for (int x = 0; x < width; ++x) {
+        if (grid.at(y, x) && rng() % 4 == 0) {
+          scan.push_back({static_cast<double>(x - tx), static_cast<double>(y - ty)});
+        }
+      }
+    }
+    const auto found = bbs::branch_and_bound_candidates(grid, scan, 1.0, M_PI / 2.0, 4, 1);
+    assert(found.size() == 1);
+    assert(found[0].hit_count == static_cast<int>(scan.size()));  // all, at (tx, ty)
+  }
+}
+
 }  // namespace
 
 int main()
@@ -216,6 +243,7 @@ int main()
   }
   std::printf("all %zu golden fixtures bit-exact\n", fixtures.size());
   test_block_gather_matches_one_cell_gathers();
+  test_walls_on_the_map_edge_match_an_exhaustive_search();
   test_more_points_than_a_packed_sum_holds(fixtures.back());
   test_yaw_window_matches_filtered_full_search(fixtures.back());  // 12 yaws
   return 0;
