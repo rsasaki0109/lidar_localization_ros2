@@ -368,6 +368,7 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
 
   Eigen::Matrix4f scan_start_pose = Eigen::Matrix4f::Identity();
   Eigen::Matrix4f scan_end_pose = Eigen::Matrix4f::Identity();
+  double imu_motion_sec = 0.0;
   bool prediction_finite = false;
   bool imu_samples_ready_for_deskew = false;
   bool imu_smoother_initialized = false;
@@ -414,6 +415,7 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
       scan_start_pose = imu_smoother_.poseMatrix();
       scan_end_pose = imu_smoother_.predictedPoseMatrix();
       prediction_finite = scan_start_pose.allFinite() && scan_end_pose.allFinite();
+      imu_motion_sec = imu_smoother_.pendingIntegrationSec();
     }
   }
 
@@ -504,7 +506,17 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
     return true;
   }
 
-  const Eigen::Matrix4f start_to_end_motion = scan_start_pose.inverse() * scan_end_pose;
+  // The integrated motion runs from the last accepted scan, not over this sweep: after ten
+  // rejected scans it is ten sweeps long. With the dual queue it is empty right after an
+  // accepted scan, and there is nothing to deskew with.
+  if (!(imu_motion_sec > 0.0)) {
+    latest_continuous_time_deskew_status_ =
+      lidar_localization::continuousTimeDeskewStatusMessage(
+      lidar_localization::ContinuousTimeDeskewStatus::kWaitingForNewImu);
+    return false;
+  }
+  const Eigen::Matrix4f start_to_end_motion = lidar_localization::scaleRelativeMotion(
+    scan_start_pose.inverse() * scan_end_pose, latest_scan_time_duration_sec_ / imu_motion_sec);
   auto deskew_result = lidar_localization::deskewPointCloudWithRelativeMotion(
     *prepared_scan.cloud,
     prepared_scan.relative_times_sec,
