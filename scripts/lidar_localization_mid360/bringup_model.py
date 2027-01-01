@@ -739,7 +739,14 @@ def _evaluate_imu_preintegration_status(
     )
 
     if imu_status == "imu_preintegration_disabled":
-        if strict_imu:
+        if (
+            status.status_values.get("continuous_time_deskew_enabled") == "true"
+            and status.status_values.get("continuous_time_deskew_mode")
+            == "imu_pose_history"
+        ):
+            # The IMU is needed for its gyro only; its topic and TF are checked above.
+            results.append(CheckResult(OK, "IMU used for the gyro deskew only"))
+        elif strict_imu:
             results.append(
                 CheckResult(
                     FAIL,
@@ -1045,6 +1052,10 @@ def _evaluate_continuous_time_deskew_status(
         results.append(CheckResult(OK, f"continuous-time deskew applied ({counts})"))
         return
 
+    # The gyro samples of a sweep's end can arrive after its cloud: normal now and then.
+    gyro_late = (
+        continuous_time_status == "continuous_time_deskew_pose_history_ends_too_early"
+    )
     # With the dual queue that is normal right after an accepted scan, not a fault.
     nothing_integrated = (
         continuous_time_status == "continuous_time_deskew_nothing_integrated"
@@ -1054,7 +1065,7 @@ def _evaluate_continuous_time_deskew_status(
     )
     results.append(
         CheckResult(
-            FAIL if strict_deskew and not nothing_integrated else WARN,
+            FAIL if strict_deskew and not (gyro_late or nothing_integrated) else WARN,
             f"continuous-time deskew was not applied: {continuous_time_status}",
             _continuous_time_deskew_hint(config, continuous_time_status),
         )
@@ -1083,6 +1094,11 @@ def _continuous_time_deskew_hint(
         return (
             f"Check IMU topic {config.imu_topic}, base/IMU TF, timestamps, initial pose, "
             "and imu_preintegration_status."
+        )
+    if continuous_time_status == "continuous_time_deskew_pose_history_ends_too_early":
+        return (
+            "The gyro did not reach the end of this sweep yet; that scan stays as it was. "
+            f"Normal now and then; if it is always so, check the rate and delay of {config.imu_topic}."
         )
     if continuous_time_status == "continuous_time_deskew_nothing_integrated":
         return (

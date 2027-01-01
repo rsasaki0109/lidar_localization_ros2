@@ -37,6 +37,9 @@ pose by hand.
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.
+- **quickstart deskews with the gyro** when the cloud has point times and TF links the IMU to the base
+  (`continuous_time_deskew_mode: imu_pose_history`; `--no-gyro-deskew` for the earlier behaviour). The
+  `mid360` profile keeps its IMU preintegration and deskew.
 - `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
   People side by side get a box each, a track counts as moving only when its speed is well over
   its standard error, places the map does not cover no longer turn into movers, and fast vehicles

@@ -544,6 +544,8 @@ class TestCreateLidarLocalizationConfig(unittest.TestCase):
         self.assertIn(
             "requires IMU preintegration", config_tool.validate_args(tool_args)
         )
+        tool_args.continuous_time_deskew_mode = "imu_pose_history"
+        self.assertIsNone(config_tool.validate_args(tool_args))
 
     def test_enable_imu_and_both_enable_only_the_preintegration(self):
         # The legacy use_imu deskew integrated gravity; it was removed in 1.8.0.

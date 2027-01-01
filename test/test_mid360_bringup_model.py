@@ -814,6 +814,41 @@ class TestMid360BringupModel(unittest.TestCase):
         self.assertIn("imu_pose_history", result.hint)
         self.assertNotIn("Check IMU topic", result.hint)
 
+    def test_gyro_only_deskew_passes_the_strict_imu_checks(self):
+        config = BringupCheckConfig(
+            require_cloud_time_field=True,
+            require_imu=True,
+            require_imu_base_tf=True,
+        )
+        cloud = marked_cloud("livox_frame", fields=("x", "y", "z", "offset_time"))
+
+        def deskew_levels(status, applied, mode="imu_pose_history"):
+            values = {
+                "imu_preintegration_status": "imu_preintegration_disabled",
+                "deskew_readiness_status": "deskew_ready",
+                "continuous_time_deskew_enabled": "true",
+                "continuous_time_deskew_mode": mode,
+                "continuous_time_deskew_status": status,
+                "continuous_time_deskew_applied": applied,
+            }
+            results = evaluate_snapshot(
+                config, snapshot(config, cloud, status=marked_status(values=values))
+            )
+            return {
+                result.level
+                for result in results
+                if "deskew" in result.message or "preintegration" in result.message
+            }
+
+        history = "continuous_time_deskew_pose_history_"
+        self.assertEqual(deskew_levels(history + "applied", "true"), {OK})
+        self.assertEqual(deskew_levels(history + "ends_too_early", "false"), {OK, WARN})
+        self.assertIn(FAIL, deskew_levels(history + "empty", "false"))
+        self.assertIn(FAIL, deskew_levels("x_applied", "true", "relative_motion"))
+        # The IMU topic itself is still required.
+        no_imu = evaluate_snapshot(config, snapshot(config, cloud, imu=None))
+        self.assertIn(FAIL, {r.level for r in no_imu if config.imu_topic in r.message})
+
     def test_topic_rate_is_deterministic(self):
         stats = marked_topic("livox_frame", count=3)
 
