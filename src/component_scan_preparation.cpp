@@ -214,7 +214,9 @@ PCLLocalization::PreparedScanCloud PCLLocalization::prepareScanForRegistration(
     const auto * intensity_field = lidar_localization::findPointField(msg->fields, "intensity");
     if (!lidar_localization::hasRequiredXyzFields(
         lidar_localization::ScanXyzFieldAvailability{
-          x_field != nullptr, y_field != nullptr, z_field != nullptr}))
+          x_field != nullptr, y_field != nullptr, z_field != nullptr}) ||
+      !lidar_localization::cloudDataHoldsFields(
+        *msg, {x_field, y_field, z_field, intensity_field}))
     {
       prepared_scan.status =
         lidar_localization::classifyPreparedScan(false, true, false);
