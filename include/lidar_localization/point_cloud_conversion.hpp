@@ -99,7 +99,7 @@ inline std::size_t pointCloudPointOffset(
 
 
 // Whether the data holds every point the message announces, with these fields inside each
-// point (null: a field the cloud does not have).
+// point (null: a field the cloud does not have). One of an unknown type is never read.
 inline bool cloudDataHoldsFields(
   const sensor_msgs::msg::PointCloud2 & input,
   std::initializer_list<const sensor_msgs::msg::PointField *> fields)
@@ -108,7 +108,10 @@ inline bool cloudDataHoldsFields(
     return true;
   }
   for (const auto * field : fields) {
-    if (field && !pointFieldFitsPointStep(*field, input.point_step)) {
+    if (
+      field && pointFieldDatatypeSize(field->datatype) > 0 &&
+      !pointFieldFitsPointStep(*field, input.point_step))
+    {
       return false;
     }
   }
@@ -212,7 +215,8 @@ inline PointRelativeTimes extractPointRelativeTimesSeconds(
 
   const std::size_t point_count =
     static_cast<std::size_t>(input.width) * static_cast<std::size_t>(input.height);
-  if (collect_relative_times) {
+  // Fewer bytes than points: the width may be anything, so reserve nothing for it.
+  if (collect_relative_times && point_count <= input.data.size()) {
     times.relative_times_sec.assign(
       point_count, std::numeric_limits<double>::quiet_NaN());
   }
