@@ -873,6 +873,12 @@ if(BUILD_TESTING)
   add_test(NAME deactivated_node_quiet COMMAND test_deactivated_node_quiet)
   set_tests_properties(deactivated_node_quiet PROPERTIES TIMEOUT 30)
 
+  add_executable(test_health_timer_shutdown test/test_health_timer_shutdown.cpp)
+  target_link_libraries(test_health_timer_shutdown
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME health_timer_shutdown COMMAND test_health_timer_shutdown)
+  set_tests_properties(health_timer_shutdown PROPERTIES TIMEOUT 60)
+
   add_executable(test_crop_failure_guard_request test/test_crop_failure_guard_request.cpp)
   target_link_libraries(test_crop_failure_guard_request
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
