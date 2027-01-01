@@ -72,8 +72,9 @@ endfunction()
 
 # The C API from a C program (test/test_core_c_api.c), the map-distance
 # prefilter (test/test_map_distance_filter.cpp), the exclusion of detected objects
-# (test/test_dynamic_object_exclusion.cpp) and the scan tracker
-# (test/test_scan_tracker.cpp), in both builds.
+# (test/test_dynamic_object_exclusion.cpp), the scan tracker
+# (test/test_scan_tracker.cpp) and a map too sparse for NDT
+# (test/test_sparse_map.cpp), in both builds.
 function(lidar_localization_add_core_c_api_test)
   add_executable(test_core_c_api test/test_core_c_api.c)
   set_target_properties(test_core_c_api PROPERTIES LINKER_LANGUAGE CXX)
@@ -96,6 +97,10 @@ function(lidar_localization_add_core_c_api_test)
   target_link_libraries(test_scan_tracker lidar_localization_core)
   add_test(NAME scan_tracker COMMAND test_scan_tracker)
   set_tests_properties(scan_tracker PROPERTIES TIMEOUT 60)
+  add_executable(test_sparse_map test/test_sparse_map.cpp)
+  target_link_libraries(test_sparse_map lidar_localization_core)
+  add_test(NAME sparse_map COMMAND test_sparse_map)
+  set_tests_properties(sparse_map PROPERTIES TIMEOUT 60)
 endfunction()
 
 # The core's headers (with 3D-BBS's, which global_localization.hpp includes) and

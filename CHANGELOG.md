@@ -73,6 +73,9 @@ pose by hand.
   ones, so every point of such a map ended up at the origin. The node reads them now, from `map_path` and
   `/map`, and so do the published map (also with `viz_downsample`), the 3D-BBS search, the NDT scoring of
   relocalization candidates, `lidarloc_align_batch` and `generate_occupancy_map_from_pcd`.
+- **A very sparse map no longer ends the process with `registration_method: NDT`** on Foxy and Humble. When
+  no NDT cell had the 6 points it needs, their PCL searched a tree it had not built. Now an error says so
+  and no scan is aligned, as on Jazzy. `NDT_OMP` was not affected.
 
 ### Validation
 
