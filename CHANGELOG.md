@@ -47,6 +47,8 @@ pose by hand.
   bringup check. Use `imu_pose_history` to deskew scans in normal tracking (docs/imu_estimation.md).
 - New `continuous_time_deskew_use_twist` (default false): `imu_pose_history` also shifts each point by the
   speed on `/twist`. Without a sample newer than `max_twist_prediction_dt` only the turn is used.
+- **Poses with a number like `-8.7e-05` work on the command line**, for example in `quickstart.py
+  --initial-pose`, as copied from a topic. They were refused ("expected 7 arguments").
 - `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
   People side by side get a box each, a track counts as moving only when its speed is well over
   its standard error, places the map does not cover no longer turn into movers, and fast vehicles

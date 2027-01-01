@@ -62,6 +62,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import check_map_for_localization as check
+from argparse_compat import accept_negative_exponents
 
 STATUS_RANK = check.STATUS_RANK
 EXIT = {"adopt": 0, "keep": 0, "review": 0, "reject": 1}
@@ -517,6 +518,7 @@ def parse_args(argv):
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="\n".join(__doc__.splitlines()[2:]),
     )
+    accept_negative_exponents(parser)
     parser.add_argument(
         "--store", required=True, type=Path, help="lidar_slam map store"
     )

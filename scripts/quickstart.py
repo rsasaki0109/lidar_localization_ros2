@@ -15,7 +15,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
-from argparse_compat import BooleanOptionalAction
+from argparse_compat import BooleanOptionalAction, accept_negative_exponents
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 
@@ -383,6 +383,7 @@ def build_arg_parser(show_all: bool = False) -> argparse.ArgumentParser:
         description="One-command lidar_localization_ros2 setup and guarded startup.",
         epilog=None if show_all else "Tuning options: --help-all.",
     )
+    accept_negative_exponents(parser)
     parser.add_argument(
         "--help-all", action="store_true", help="show the tuning options as well"
     )

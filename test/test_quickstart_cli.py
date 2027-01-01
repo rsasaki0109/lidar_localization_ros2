@@ -10,6 +10,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import yaml
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location(
@@ -156,6 +158,19 @@ class TestQuickstartCli(unittest.TestCase):
             )
         self.assertEqual(result, 0)
         return map_path, stdout.getvalue()
+
+    def test_initial_pose_takes_negative_numbers_with_an_exponent(self):
+        for qz in ("-8.7e-05", "-0.00001"):
+            with self.subTest(qz=qz), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                self._dry_run(
+                    root, ["--initial-pose", "1", "2", "-3e-07", "0", "0", qz, "1"]
+                )
+                config = yaml.safe_load((root / "generated.yaml").read_text())
+                (node,) = config.values()
+                parameters = node["ros__parameters"]
+                self.assertAlmostEqual(float(parameters["initial_pose_qz"]), float(qz))
+                self.assertAlmostEqual(float(parameters["initial_pose_z"]), -3e-07)
 
     def test_occupancy_grid_is_generated_for_a_map_without_one(self):
         with tempfile.TemporaryDirectory() as directory:
