@@ -13,6 +13,7 @@
 #include "lidar_localization/local_map_target_policy.hpp"
 #include "lidar_localization/ndt_initializer_policy.hpp"
 #include "lidar_localization/registration_target_search_tree.hpp"
+#include "lidar_localization/sparse_safe_ndt.hpp"
 
 namespace lidar_localization
 {
@@ -123,7 +124,7 @@ RegistrationEngine::RegistrationObjects RegistrationEngine::makeRegistrationObje
     objects.pcl = gicp;
   } else if (backend == RegistrationBackend::kPclNdt) {
     pcl::NormalDistributionsTransform<PointT, PointT>::Ptr ndt(
-      new pcl::NormalDistributionsTransform<PointT, PointT>());
+      new SparseSafeNdt<PointT, PointT>());
     ndt->setStepSize(config_.ndt_step_size);
     ndt->setResolution(config_.ndt_resolution);
     ndt->setTransformationEpsilon(config_.transform_epsilon);
