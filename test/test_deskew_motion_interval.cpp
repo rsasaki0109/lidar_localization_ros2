@@ -66,6 +66,11 @@ int main(int argc, char ** argv)
     // The last point of the sweep: turned by the sweep's 3 deg, or left alone and said so.
     assert(std::abs(turned_deg - (applied ? 3.0 : 0.0)) < 0.1);
     assert(applied == (scan >= 6));
+    // Right after an accepted scan that is no IMU problem, and the status says so.
+    if (scan >= 1 && scan < 6) {
+      assert(node.latest_continuous_time_deskew_status_ ==
+        "continuous_time_deskew_nothing_integrated");
+    }
 
     node.selectRegistrationSeed(stamp(sec), sec);
     if (scan < 5) {

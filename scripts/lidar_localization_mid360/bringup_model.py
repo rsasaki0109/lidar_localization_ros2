@@ -1045,12 +1045,16 @@ def _evaluate_continuous_time_deskew_status(
         results.append(CheckResult(OK, f"continuous-time deskew applied ({counts})"))
         return
 
+    # With the dual queue that is normal right after an accepted scan, not a fault.
+    nothing_integrated = (
+        continuous_time_status == "continuous_time_deskew_nothing_integrated"
+    )
     strict_deskew = config.require_cloud_time_field and (
         config.require_imu or config.require_imu_base_tf
     )
     results.append(
         CheckResult(
-            FAIL if strict_deskew else WARN,
+            FAIL if strict_deskew and not nothing_integrated else WARN,
             f"continuous-time deskew was not applied: {continuous_time_status}",
             _continuous_time_deskew_hint(config, continuous_time_status),
         )
@@ -1079,6 +1083,12 @@ def _continuous_time_deskew_hint(
         return (
             f"Check IMU topic {config.imu_topic}, base/IMU TF, timestamps, initial pose, "
             "and imu_preintegration_status."
+        )
+    if continuous_time_status == "continuous_time_deskew_nothing_integrated":
+        return (
+            "Normal with relative_motion and imu_dual_queue_enabled: right after an accepted "
+            "scan there is no integrated motion, so scans are not deskewed while tracking. "
+            "Use continuous_time_deskew_mode:=imu_pose_history to deskew them."
         )
     if continuous_time_status == "continuous_time_deskew_prediction_non_finite":
         return "Inspect IMU values, timestamp order, units, noise parameters, and recent fallback warnings."

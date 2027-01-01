@@ -512,7 +512,7 @@ bool PCLLocalization::applyContinuousTimeDeskewIfEnabled(
   if (!(imu_motion_sec > 0.0)) {
     latest_continuous_time_deskew_status_ =
       lidar_localization::continuousTimeDeskewStatusMessage(
-      lidar_localization::ContinuousTimeDeskewStatus::kWaitingForNewImu);
+      lidar_localization::ContinuousTimeDeskewStatus::kNothingIntegrated);
     return false;
   }
   const Eigen::Matrix4f start_to_end_motion = lidar_localization::scaleRelativeMotion(
