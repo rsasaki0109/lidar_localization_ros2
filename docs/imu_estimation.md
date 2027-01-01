@@ -234,7 +234,11 @@ ros2 launch lidar_localization_ros2 lidar_localization.launch.py \
 
 When enabled, the localizer requires ready per-point timing and a time vector
 aligned with the pre-voxel cloud. `relative_motion` additionally requires the
-IMU smoother. `imu_pose_history` maps `header stamp + point time` into a bounded
+IMU smoother, and motion integrated since the last accepted scan: with
+`imu_dual_queue_enabled` (the default) there is none right after an accepted scan, so
+`relative_motion` does not deskew scans in normal tracking, only after rejected ones. The
+status is then `continuous_time_deskew_nothing_integrated`, which the doctor reports as a
+warning. Use `imu_pose_history` to deskew every scan. `imu_pose_history` maps `header stamp + point time` into a bounded
 rotation-only IMU history and applies only with full scan-interval coverage.
 
 `imu_pose_history` also runs without `use_imu_preintegration`. The IMU callback then
@@ -302,7 +306,8 @@ ros2 run lidar_localization_ros2 validate_lidar_localization_imu.py \
   --require-imu-seed-source
 ```
 
-For the experimental deskew hook:
+For the experimental deskew hook (with `relative_motion` and the dual queue it fails,
+since scans in normal tracking are not deskewed; see above):
 
 ```bash
 ros2 run lidar_localization_ros2 validate_lidar_localization_imu.py \

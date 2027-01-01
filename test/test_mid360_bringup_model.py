@@ -791,6 +791,29 @@ class TestMid360BringupModel(unittest.TestCase):
         self.assertEqual(deskew_results[0].level, FAIL)
         self.assertIn("imu_preintegration_status", deskew_results[0].hint)
 
+    def test_nothing_integrated_after_an_accepted_scan_is_not_a_failure(self):
+        config = BringupCheckConfig(
+            require_cloud_time_field=True,
+            require_imu=True,
+            require_imu_base_tf=True,
+        )
+        cloud = marked_cloud("livox_frame", fields=("x", "y", "z", "offset_time"))
+        status = marked_status(
+            values={
+                "continuous_time_deskew_status": "continuous_time_deskew_nothing_integrated",
+                "continuous_time_deskew_applied": "false",
+            }
+        )
+
+        results = evaluate_snapshot(config, snapshot(config, cloud, status=status))
+
+        (result,) = (
+            result for result in results if "nothing_integrated" in result.message
+        )
+        self.assertEqual(result.level, WARN)
+        self.assertIn("imu_pose_history", result.hint)
+        self.assertNotIn("Check IMU topic", result.hint)
+
     def test_topic_rate_is_deterministic(self):
         stats = marked_topic("livox_frame", count=3)
 
