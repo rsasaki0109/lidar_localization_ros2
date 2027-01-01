@@ -533,6 +533,27 @@ void test_pcl_cloud_to_xyzi_reads_float64_coordinates()
   assert(output[0].intensity == 0.0f);
 }
 
+void test_cloud_with_less_data_than_announced_is_empty()
+{
+  auto short_data = make_sensor_cloud();
+  short_data.data.pop_back();
+  auto huge_width = make_sensor_cloud();
+  huge_width.width = 4000000000U;
+  auto field_outside_point = make_sensor_cloud();
+  field_outside_point.fields[2].offset = field_outside_point.point_step;
+  auto short_rows = make_sensor_cloud();
+  short_rows.height = 2;
+  short_rows.width = 1;
+  short_rows.row_step = short_rows.point_step - 1;
+  for (const auto & cloud : {short_data, huge_width, field_outside_point, short_rows}) {
+    pcl::PointCloud<pcl::PointXYZI> output;
+    output.push_back(pcl::PointXYZI{});
+    ll::convertSensorCloudToXyzi(cloud, output);
+    assert(output.empty());
+    assert(ll::convertSensorCloudToTimedXyzi(cloud, {}).cloud.empty());
+  }
+}
+
 void test_organized_cloud_row_padding()
 {
   for (const uint32_t padding : {0U, 4U, 20U}) {
@@ -568,6 +589,7 @@ void test_organized_cloud_row_padding()
 
 int main()
 {
+  test_cloud_with_less_data_than_announced_is_empty();
   test_organized_cloud_row_padding();
   test_point_time_field_t_float_is_seconds();
   test_field_lookup_and_numeric_conversion();

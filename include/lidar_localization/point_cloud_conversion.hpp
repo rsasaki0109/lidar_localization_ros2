@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <vector>
@@ -96,6 +97,27 @@ inline std::size_t pointCloudPointOffset(
          (point_idx % input.width) * static_cast<std::size_t>(input.point_step);
 }
 
+
+// Whether the data holds every point the message announces, with these fields inside each
+// point (null: a field the cloud does not have).
+inline bool cloudDataHoldsFields(
+  const sensor_msgs::msg::PointCloud2 & input,
+  std::initializer_list<const sensor_msgs::msg::PointField *> fields)
+{
+  if (input.width == 0 || input.height == 0) {
+    return true;
+  }
+  for (const auto * field : fields) {
+    if (field && !pointFieldFitsPointStep(*field, input.point_step)) {
+      return false;
+    }
+  }
+  const std::size_t row = static_cast<std::size_t>(input.width) * input.point_step;
+  if (row == 0 || row > input.data.size() || (input.height > 1 && input.row_step < row)) {
+    return false;
+  }
+  return static_cast<std::size_t>(input.height - 1) * input.row_step <= input.data.size() - row;
+}
 
 // Called only after validating the field and full cloud layout.
 inline double cloudPointTimeScaleToSeconds(
@@ -324,7 +346,10 @@ inline TimedXyziCloud convertSensorCloudToTimedXyzi(
   const auto * z_field = findPointField(input.fields, "z");
   const auto * intensity_field = findPointField(input.fields, "intensity");
   pcl_conversions::toPCL(input.header, output.cloud.header);
-  if (!x_field || !y_field || !z_field) {
+  if (
+    !x_field || !y_field || !z_field ||
+    !cloudDataHoldsFields(input, {x_field, y_field, z_field, intensity_field}))
+  {
     output.cloud.clear();
     output.cloud.width = 0;
     output.cloud.height = 1;
@@ -366,7 +391,10 @@ inline void convertSensorCloudToXyzi(
   const auto * y_field = findPointField(input.fields, "y");
   const auto * z_field = findPointField(input.fields, "z");
   const auto * intensity_field = findPointField(input.fields, "intensity");
-  if (!x_field || !y_field || !z_field) {
+  if (
+    !x_field || !y_field || !z_field ||
+    !cloudDataHoldsFields(input, {x_field, y_field, z_field, intensity_field}))
+  {
     output.clear();
     output.width = 0;
     output.height = 1;
