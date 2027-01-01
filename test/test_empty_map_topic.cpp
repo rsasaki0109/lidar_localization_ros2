@@ -19,10 +19,11 @@ int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
   pcl::PointCloud<pcl::PointXYZI> map, empty, not_finite;
+  // NDT needs 6 points per cell; PCL 1.12 crashes on a map without any usable cell.
   for (int i = 0; i < 1600; ++i) {
     pcl::PointXYZI point;
-    point.x = 0.5f * (i % 40);
-    point.y = 0.5f * (i / 40);
+    point.x = 0.25f * (i % 40);
+    point.y = 0.25f * (i / 40);
     point.z = (i % 5 == 0) ? 1.0f : 0.0f;
     map.push_back(point);
   }
