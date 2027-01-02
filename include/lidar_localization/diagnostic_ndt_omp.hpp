@@ -8,15 +8,17 @@
 #include <pcl/common/transforms.h>
 #include <pclomp/ndt_omp.h>
 
+#include "lidar_localization/sparse_safe_ndt.hpp"
+
 namespace lidar_localization
 {
 
 template<typename PointSource, typename PointTarget>
 class DiagnosticNdtOmp
-  : public pclomp::NormalDistributionsTransform<PointSource, PointTarget>
+  : public SparseSafeNdt<pclomp::NormalDistributionsTransform<PointSource, PointTarget>>
 {
 public:
-  using Base = pclomp::NormalDistributionsTransform<PointSource, PointTarget>;
+  using Base = SparseSafeNdt<pclomp::NormalDistributionsTransform<PointSource, PointTarget>>;
   using PointCloudSource = typename Base::PointCloudSource;
 
   bool evaluateFinalScoreHessian(
@@ -42,6 +44,16 @@ public:
     const int count = this->last_correspondence_count_.load();
     correspondence_count = count > 0 ? static_cast<std::size_t>(count) : 0;
     return hessian.allFinite() && correspondence_count > 0;
+  }
+
+protected:
+  using Base::computeTransformation;
+
+  void computeTransformation(PointCloudSource & output, const Eigen::Matrix4f & guess) override
+  {
+    // Not the last scan's, if there is no cell to align to.
+    this->trans_probability_ = 0.0;
+    Base::computeTransformation(output, guess);
   }
 };
 

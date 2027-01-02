@@ -80,7 +80,8 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
   relocalization candidates, `lidarloc_align_batch` and `generate_occupancy_map_from_pcd`.
 - **A very sparse map no longer ends the process with `registration_method: NDT`** on Foxy and Humble. When
   no NDT cell had the 6 points it needs, their PCL searched a tree it had not built. Now an error says so
-  and no scan is aligned, as on Jazzy. `NDT_OMP` was not affected.
+  and no scan is aligned, as on Jazzy. `NDT_OMP` did not crash on such a map, but reported every initial
+  guess as converged; it now does the same as `NDT`.
 - **An empty cloud on the `map` topic no longer replaces the map.** It is ignored with a warning, also when
   none of its points is finite. Before, the map was given up while the node still reported it as loaded.
 - **The 2D global search no longer misses the best place when walls lie at the low x or y edge of the grid**,
