@@ -10,12 +10,19 @@ must be reliable, as RViz, Nav2 and the default QoS are.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
-  several times, for up to 9 s, with the pose more than 50 m off. Three causes:
+  several times, for up to 9 s, with the pose more than 50 m off. Four causes:
   - A few scans can pass at a wrong pose, and one ended the `localization` ERROR. It now ends after scans
     were accepted for 1 s without a rejected one (new `health_localization_recover_sec`; 0 = as before).
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
+  - After an odometry dropout the localizer could match scans at a wrong place before the supervisor had
+    published any reset, and nothing checked that. The supervisor now checks it like a reset. It also
+    searches again when the sensor is covered right after a confirmed recovery; it used to wait.
+- **A distant look-alike no longer wins because the right place is missing from the G2 answer.** With
+  `near_search_radius_m`, a map-wide answer outside the area around the last trusted pose is compared
+  with what fits there. In one Boreas replay a place 1.3 km off had been used although the right one,
+  near the trusted pose, fitted better.
 - **quickstart finds the place again on that recording.** Three replays with the defaults of `quickstart.py`,
   RKO-LIO and the gate: two recovered from all three covers, with the gate open again 17-26 s after
   uncovering. The third recovered from the first cover, was right again 27 s after the second, too late for

@@ -219,6 +219,8 @@ class SupervisorState:
     alias_confirmed: bool = False
     # True from a reset of this episode until a check confirms it or someone else
     # resets the localizer; unlike last_reset_sec it never dates from an earlier one.
+    # Also from the start of an episode after odometry dropped out: the localizer can
+    # then match scans at a wrong place on its own, as after a wrong reset.
     reset_unverified: bool = False
     # Verify queries repeated for the reset under check (cross_check_ambiguous_retries).
     cross_check_retries: int = 0
@@ -272,6 +274,10 @@ class SupervisorObservation:
     # True when that reply only registered the earlier candidates again (the node's
     # light_cross_check). It can confirm the reset; anything else needs a search.
     cross_check_light: bool = False
+    # True when odometry dropped out recently, and after the last confirmed recovery:
+    # nothing carried the pose over the gap, so a localizer that recovers on its own is
+    # checked like one that was reset.
+    odometry_dropped_out: bool = False
     # True when the node currently has a usable odom-bridge candidate (a fresh
     # TF lookup of global_frame_id -> base_frame_id composed from the frozen
     # map -> odom offset and the live external odom -> base_link). The policy
@@ -495,6 +501,16 @@ def decide(
     state = replace(state, request_since_sec=request_since)
 
     name = state.name
+    if (
+        obs.odometry_dropped_out
+        and params.enable_confirm_cross_check
+        and name in (STATE_AWAIT_QUERY, STATE_AWAIT_CANDIDATES, STATE_COOLDOWN)
+    ):
+        state = replace(state, reset_unverified=True)
+    # A localizer that recovers on its own gets the cross-check after either.
+    check_self_clear = params.enable_confirm_cross_check and (
+        state.last_reset_sec is not None or state.reset_unverified
+    )
 
     if obs.external_reset and name in _EPISODE_STATES:
         # Someone else reset the localizer: end the episode as if the request had
@@ -596,21 +612,29 @@ def decide(
                 replace(state, name=STATE_AWAIT_QUERY, query_issued_sec=None),
             )
         reply_scores = _resolve_candidate_scores(obs)
-        if reply_scores is not None and not requested and not state.alias_confirmed:
+        names_a_place = bool(
+            reply_scores and reply_scores[0] >= params.min_candidate_score
+        )
+        # After an odometry dropout the localizer's own recovery is no better founded
+        # than this answer, which passed every gate: use it, as if still requested.
+        use_anyway = state.alias_confirmed or (
+            names_a_place and obs.odometry_dropped_out and state.reset_unverified
+        )
+        if reply_scores is not None and not requested and not use_anyway:
             # The localizer recovered while the query was in flight: the reply is
             # no longer needed, so neither publish it over a tracking localizer
-            # nor charge it to the attempt budget. After a reset of this episode,
-            # the cooldown still runs the self-clear cross-check.
+            # nor charge it to the attempt budget. After a reset of this episode or
+            # an odometry dropout, the cooldown still runs the self-clear cross-check.
             cleared = replace(
                 state, query_issued_sec=None, candidate_scores=(), candidate_index=0
             )
-            if params.enable_confirm_cross_check and state.last_reset_sec is not None:
+            if check_self_clear:
                 return _cooldown(cleared, now, "request_cleared_during_query")
             return SupervisorDecision(
                 ACTION_NONE, "request_cleared", _reset_to_idle(cleared)
             )
         if reply_scores is not None:
-            if reply_scores and reply_scores[0] >= params.min_candidate_score:
+            if names_a_place:
                 # Publish the best candidate and start walking the ranked list.
                 return SupervisorDecision(
                     ACTION_PUBLISH_RESET,
@@ -897,7 +921,7 @@ def decide(
         # episode ends (back to idle) instead of giving up on a problem that is
         # already gone.
         if not requested and not state.alias_confirmed:
-            if params.enable_confirm_cross_check and state.last_reset_sec is not None:
+            if check_self_clear:
                 return SupervisorDecision(
                     ACTION_QUERY,
                     "self_clear_cross_check_query",
@@ -929,6 +953,12 @@ def decide(
                 ACTION_NONE,
                 "standdown_cleared",
                 _reset_to_idle(state, request_since_sec=None),
+            )
+        if obs.odometry_dropped_out:
+            # Not the confirmed recovery going bad, but a new problem (the sensor was
+            # covered again before the request cleared): a new episode.
+            return SupervisorDecision(
+                ACTION_NONE, "standdown_odometry_dropout", _reset_to_idle(state)
             )
         if obs.external_reset:
             # A pose from someone else: give it the full time, and a clean slate.
@@ -1000,10 +1030,15 @@ def reset_verification(state: SupervisorState) -> tuple[bool, str]:
     someone else resets the localizer; with the cross-check off also until the
     request clears. A
     reset can put the localizer on a pose a few metres off along a road that it
-    then tracks with good fitness; only the cross-check tells it apart.
+    then tracks with good fitness; only the cross-check tells it apart. An episode
+    after an odometry dropout counts from its start, reset or not.
     """
     in_episode = state.name in _EPISODE_STATES or state.name == STATE_EXHAUSTED
-    if in_episode and (state.last_reset_sec is not None or state.alias_confirmed):
+    if in_episode and (
+        state.last_reset_sec is not None
+        or state.alias_confirmed
+        or state.reset_unverified
+    ):
         return False, f"reset not verified yet ({state.name})"
     return True, "no unverified reset"
 

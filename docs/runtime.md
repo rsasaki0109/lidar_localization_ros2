@@ -574,7 +574,8 @@ ros2 launch lidar_localization_ros2 global_localization_recovery.launch.py ... \
   with a higher fitness (reason `high_fitness_reinit_requested`); set it whenever
   `health_localization_max_fitness` is set, or the robot stops and nothing asks for a search.
 - `g2_near_search_radius_m`: G2 also searches around the last trusted pose when the map-wide
-  answer names no place, and finer around a map-wide answer that registers poorly
+  answer names no place or a place outside that area, and finer around a map-wide answer that
+  registers poorly
   ([details](global_localization.md#g2-on-demand-relocalization-service)).
   `g2_near_search_retry_radius_m` (default 0, off) searches once more, closer to that pose, when
   the near answer names no place either
