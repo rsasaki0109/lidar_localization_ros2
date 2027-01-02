@@ -84,9 +84,14 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
 
 ### Validation
 
-- With the settings of `vehicle_edge.launch.py`, 6 of the 18 Istanbul places replayed once each: the gate
-  shut after 1.6 s, and 5 vehicles moved again after 16-26 s (16-32 s in 1.16.1), all at the right place. The
-  sixth has no answer near it, as in 1.16.1.
+- With the settings of `vehicle_edge.launch.py`, a wrong pose 6-100 m off, one replay per place:
+  - 18 Istanbul places: the gate shut after 1.6 s (median), and 17 vehicles moved again after 16.8 s (median;
+    at most 25.9 s), all at the right place. In 1.16.1 it was 17 after 19.4 s, at most 34.9 s. The one left has
+    no answer near it, as in 1.16.1.
+  - 40 Boreas places: the wrong pose arrived at 36. One vehicle slid back to the right pose within a second,
+    the other 35 stopped and moved again after 35.5 s (median; at most 58.1 s), all at the right place.
+  - The Istanbul reset 4.8 m off its reference, called doubtful in 1.16.1, was right: the reference leaves the
+    map there (docs/edge_vehicle.md).
 - Registering again with the near points, on scans of standing vehicles at 34 Istanbul and 28 Boreas places,
   map-wide and near the place: the same clear answers as before, none wrong.
 
