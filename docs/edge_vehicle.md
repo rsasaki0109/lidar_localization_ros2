@@ -159,6 +159,9 @@ below and on 10 new ones in Boreas and 8 in Istanbul:
 | moved again after (median, at most) | 47.5 s, 71.5 s | 42.2 s, 69.1 s | 23.9 s, 65.0 s |
 | resets to a wrong place | 0 | 0 | 0 |
 
+- **Not every Boreas vehicle had got the wrong pose**, which was only noticed later: in 3 of the 40 replays
+  with 10 deg and 4 of those with 5 deg the localizer never received it, as `/initialpose` was subscribed
+  to with best effort then. Without them 32 of 37 and 35 of 36 were moving at the end.
 - **5 deg steps** put the right place first in 27 of 35 map-wide answers on Boreas, instead of 16 of 40.
   With 10 deg steps one vehicle's right answer (fitness 0.07) was refused because the next one was too
   close (0.13); with 5 deg steps the next one was at 0.81. The others that were not moving had the right

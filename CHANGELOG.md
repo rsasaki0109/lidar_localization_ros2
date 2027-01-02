@@ -4,7 +4,7 @@
 
 **Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
 it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
-pose by hand.
+pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and the default QoS are.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
@@ -28,6 +28,11 @@ pose by hand.
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
   - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
+  system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
+  by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
+  CPU 13 of 25 poses got lost before and 0 of 50 after; a resent one took up to 3 s. In recorded Boreas
+  replays 23 of 373 wrong poses had not arrived; docs/edge_vehicle.md corrects the counts of 1.16.0.
 - **quickstart starts at a wrong place less often.** The global search answers with the pose NDT registered
   instead of the raw search cell, which can be 1-2 m off (`--no-refine-global-candidates` for the earlier
   behaviour). Computed from every scan with the ground truth as odometry, starts more than 1 m off fell from

@@ -41,7 +41,8 @@ void PCLLocalization::initializePubSub()
     create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
   initial_pose_subscription_options.callback_group = initial_pose_callback_group_;
   initial_pose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
-    "initialpose", rclcpp::SystemDefaultsQoS(),
+    // Not SystemDefaultsQoS: Fast DDS makes that best effort, and a lost pose is never resent.
+    "initialpose", rclcpp::QoS(rclcpp::KeepLast(1)).reliable(),
     std::bind(&PCLLocalization::initialPoseReceived, this, std::placeholders::_1),
     initial_pose_subscription_options);
   RCLCPP_INFO(

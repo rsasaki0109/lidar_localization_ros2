@@ -215,6 +215,7 @@ Default frames are `map`, `odom` and `base_link`.
 | Outputs | `/pcl_pose`, `/path`, `/alignment_status`, `/reinitialization_requested` |
 | Status (quickstart) | `/localization_status/status` (JSON), `/localization_status/marker` (RViz label) |
 
+- `/initialpose` is subscribed to with reliable QoS, so its publisher must be reliable too (the default).
 - Standalone mode publishes `map -> base_link`.
 - Nav2 mode publishes `map -> odom` and needs an external `odom -> base_link`.
 - `use_odom: true` reads `/odom`; it does not publish odometry TF.
