@@ -4,7 +4,7 @@
 
 **Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
 it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
-pose by hand.
+pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and the default QoS are.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
@@ -14,6 +14,11 @@ pose by hand.
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
+- **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
+  system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
+  by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
+  CPU 13 of 25 poses got lost before and 0 of 50 after; a resent one took up to 3 s. In recorded Boreas
+  replays 23 of 373 wrong poses had not arrived; docs/edge_vehicle.md corrects the counts of 1.16.0.
 - **quickstart finds the place again on that recording.** Three replays with the defaults of `quickstart.py`,
   RKO-LIO and the gate: two recovered from all three covers, with the gate open again 17-26 s after
   uncovering. The third recovered from the first cover, was right again 27 s after the second, too late for

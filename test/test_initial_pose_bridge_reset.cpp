@@ -55,9 +55,21 @@ void exercise(bool early_tf, int invalid)
   node.cleanup();
 }
 
+// A pose is sent once: with best effort, a burst of cloud packets can lose it for good.
+void expectReliableSubscription()
+{
+  PCLLocalization node{rclcpp::NodeOptions{}};
+  node.configure();
+  assert(
+    node.initial_pose_sub_->get_actual_qos().get_rmw_qos_profile().reliability ==
+    RMW_QOS_POLICY_RELIABILITY_RELIABLE);
+  node.cleanup();
+}
+
 int main(int argc, char ** argv)
 {
   rclcpp::init(argc, argv);
+  expectReliableSubscription();
   for (int invalid : {0, 1, 2}) {
     exercise(true, invalid);
     exercise(false, invalid);

@@ -66,6 +66,7 @@ Work through these in order:
 2. **Initial pose set**
    - publish `/initialpose` with `header.frame_id = map`
    - RViz **2D Pose Estimate** is the usual path; see [frame_contract.md](frame_contract.md)
+   - publish it with reliable QoS (the default of publishers): a best-effort one does not reach the node
 3. **LiDAR cloud arriving**
    - `ros2 topic hz <cloud_topic>` shows a steady rate
    - point cloud has `x`, `y`, `z` fields (`PointCloud2`)
