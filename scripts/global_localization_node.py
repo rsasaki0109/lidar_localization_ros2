@@ -471,8 +471,8 @@ class GlobalLocalizationNode(Node):
         # `ros2 topic echo ~/status`. Volatile: late joiners use ~/candidates.
         self.status_pub = self.create_publisher(String, "~/status", 10)
         self._query_seq = 0
-        # Whether the last search fitted better near the trusted pose than at the place
-        # the map-wide answer names.
+        # Whether the last search also fitted near the trusted pose, so that the place
+        # the map-wide answer names does not stand alone.
         self._near_decides = False
         self._warned_search_priority = False
         self.search_runner = SearchRunner(int(self.get_parameter("search_nice").value))
@@ -586,14 +586,16 @@ class GlobalLocalizationNode(Node):
             self._retry_closer(points_xyz, near, ranked, roll, pitch)
             return near
         top = ranked[0]
-        if top["registration_fitness"] <= self.near_search_sharpen_fitness:
-            return None
-        prior = (scan_stamp_sec, top["x"], top["y"])
-        wide = self._query_near(
-            points_xyz, scan_stamp_sec, prior, roll, pitch, around="map_wide_answer"
-        )
-        # A poor fit can stand alone because the right place is missing from the answer.
-        # Look where the robot was last, unless the search above covered that.
+        wide = None
+        wide_fitness = top["registration_fitness"]
+        if wide_fitness > self.near_search_sharpen_fitness:
+            prior = (scan_stamp_sec, top["x"], top["y"])
+            wide = self._query_near(
+                points_xyz, scan_stamp_sec, prior, roll, pitch, around="map_wide_answer"
+            )
+            wide_fitness = min(wide_fitness, self._best_fitness(wide.get("candidates")))
+        # A place far from where the robot was last can stand alone because the right
+        # one is missing from the answer: look there as well.
         radius_m = self.engine.config.near_search_radius_m
         if trusted is None or (
             abs(top["x"] - trusted[1]) <= radius_m
@@ -601,10 +603,8 @@ class GlobalLocalizationNode(Node):
         ):
             return wide
         near = self._query_near(points_xyz, scan_stamp_sec, trusted, roll, pitch)
-        wide_fitness = min(
-            top["registration_fitness"], self._best_fitness(wide.get("candidates"))
-        )
-        if self._best_fitness(near.get("candidates")) >= wide_fitness:
+        ratio = self._distinctiveness()[0].max_registration_fitness_ratio
+        if wide_fitness <= ratio * self._best_fitness(near.get("candidates")):
             self._near_searched = None
             return wide
         near["map_wide_fitness"] = wide_fitness

@@ -962,6 +962,10 @@ class ReinitializationSupervisorNode(Node):
             stable_tracking=stable_tracking,
             cross_check_mismatch_m=cross_check_mismatch_m,
             cross_check_light=cross_check_light,
+            odometry_dropped_out=(
+                self._last_sim_stamp_sec is not None
+                and self._last_odometry_gap_start(self._last_sim_stamp_sec) is not None
+            ),
             odom_bridge_available=odom_bridge_pose is not None,
             external_reset=self._external_reset_pending,
             inputs_healthy=self._inputs_healthy(),
