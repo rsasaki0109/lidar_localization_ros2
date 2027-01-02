@@ -81,6 +81,13 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
 - **A very sparse map no longer ends the process with `registration_method: NDT`** on Foxy and Humble. When
   no NDT cell had the 6 points it needs, their PCL searched a tree it had not built. Now an error says so
   and no scan is aligned, as on Jazzy. `NDT_OMP` was not affected.
+- **An empty cloud on the `map` topic no longer replaces the map.** It is ignored with a warning, also when
+  none of its points is finite. Before, the map was given up while the node still reported it as loaded.
+- **The 2D global search no longer misses the best place when walls lie at the low x or y edge of the grid**,
+  within `2^pyramid_depth` cells (16 by default). Grids with the generator's default padding were not affected.
+- C API: points that are not finite are left out of maps and scans, and a guess, pose or seed that is not
+  finite is refused. One such point ended the process with `NDT`, `GICP` and `GICP_OMP`.
+- Shutting the node down while it published a health report could crash it; it now waits for the report.
 
 ### Validation
 
