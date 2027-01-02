@@ -56,6 +56,40 @@ class TestSafetyGatePolicy(unittest.TestCase):
         self.assertEqual(decision.scale, 1.0)
         self.assertEqual(decision.state, gp.STATE_RUNNING)
 
+    def test_stopped_until_scans_matched_the_map_once(self):
+        def localization(policy, now, confirmed, level=0):
+            policy.update(
+                now,
+                f"{NODE}: localization",
+                level,
+                "waiting for an initial pose",
+                {"confirmed_since_start": confirmed},
+            )
+
+        policy = gp.SafetyGatePolicy()
+        report(policy, 0.0)
+        # WARN without an initial pose, then OK with one no scan has matched yet.
+        for now, level in ((0.0, 1), (1.0, 0)):
+            localization(policy, now, "false", level)
+            decision = policy.evaluate(now)
+            self.assertFalse(decision.allowed)
+            self.assertEqual(decision.state, gp.STATE_WAITING)
+            self.assertIn("no scans matched the map", decision.reason)
+        localization(policy, 2.0, "true")
+        self.assertTrue(policy.evaluate(2.0).allowed)
+        # The localizer restarted.
+        localization(policy, 3.0, "false")
+        self.assertFalse(policy.evaluate(3.0).allowed)
+        for params in (
+            gp.GateParams(stop_until_localized=False),
+            # Without the localization task only the inputs stop the robot.
+            gp.GateParams(stop_tasks=("cloud input",)),
+            gp.input_health_params("cloud input, localization", 3.0, NODE),
+        ):
+            policy = gp.SafetyGatePolicy(params)
+            localization(policy, 0.0, "false", 1)
+            self.assertTrue(policy.evaluate(0.0).allowed)
+
     def test_error_on_a_stop_task_stops_and_resumes_after_the_hold(self):
         policy = gp.SafetyGatePolicy(gp.GateParams(resume_hold_sec=2.0))
         self.assertTrue(run(policy, 0.0, 3.0).allowed)

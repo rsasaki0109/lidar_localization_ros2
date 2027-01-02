@@ -3,8 +3,10 @@
 ## Unreleased
 
 **Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
-it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
-pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and the default QoS are.
+it, and after a start until scans matched the map for 1 s. `stop_on_unverified_reset:=false` and
+`stop_until_localized:=false` give the earlier behaviour; a robot that must drive through the gate to get
+localized needs the second. If the supervisor gives up, set the pose by hand. A publisher of `/initialpose`
+must be reliable, as RViz, Nav2 and the default QoS are.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
@@ -28,6 +30,11 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
   - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **The safety gate waits for the first match with the map.** It opened right after the start although
+  no scan had matched yet: with no initial pose at all, and for 1.5 s with one 3.5 m off (Istanbul, with
+  `vehicle_edge.yaml`; up to 5 s with the default times). It now stays shut until scans matched the map for
+  `health_localization_recover_sec` (1 s) once (new gate parameter `stop_until_localized`, default true). The
+  localizer reports it as `confirmed_since_start` in its `localization` diagnostics.
 - **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
   system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
   by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy

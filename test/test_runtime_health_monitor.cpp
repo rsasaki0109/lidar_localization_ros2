@@ -711,6 +711,56 @@ void test_a_lost_localizer_is_not_found_again_by_a_few_accepted_scans()
   }
 }
 
+std::string confirmed(ll::RuntimeHealthMonitor & monitor, double t)
+{
+  const auto report = find(monitor.evaluate(t), "localization");
+  for (const auto & value : report.values) {
+    if (value.first == "confirmed_since_start") {return value.second;}
+  }
+  return "<missing>";
+}
+
+// Istanbul, 2600 s: started 3.5 m off the map, no scan matched it, and the gate opened for
+// 1.5 s because localization was OK until the ERROR was due.
+void test_a_start_is_confirmed_by_matching_scans_only()
+{
+  ll::RuntimeHealthParams params;
+  params.localization_min_inlier_ratio = 0.5;
+  ll::RuntimeHealthMonitor monitor;
+  setup(monitor, {}, params);
+  monitor.setMapLoaded(true);
+  assert(confirmed(monitor, 0.0) == "false");
+  monitor.noteInitialPose(0.0);
+  assert(confirmed(monitor, 0.0) == "false");
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  auto scan = [&](double t, double inlier_ratio) {
+      monitor.noteCloudReceived(t, 0.05);
+      monitor.noteAlignmentStatus(t, 0, "ok");
+      monitor.noteScanAccepted(t, nan, nan, nan, inlier_ratio);
+    };
+  double t = 0.1;
+  for (int i = 0; i < 20; ++i, t += 0.1) {
+    scan(t, 0.2);
+    assert(confirmed(monitor, t) == "false");
+  }
+  // A few matching scans do not do, as after a loss.
+  for (int i = 0; i < 5; ++i, t += 0.1) {scan(t, 0.9);}
+  scan(t, 0.2);
+  t += 0.1;
+  for (int i = 0; i < 9; ++i, t += 0.1) {
+    scan(t, 0.9);
+    assert(confirmed(monitor, t) == "false");
+  }
+  for (int i = 0; i < 3; ++i, t += 0.1) {scan(t, 0.9);}
+  assert(confirmed(monitor, t) == "true");
+  // From here on the ERROR tells when localization is lost.
+  for (int i = 0; i < 100; ++i, t += 0.1) {scan(t, 0.2);}
+  assert(confirmed(monitor, t) == "true");
+  assert(find(monitor.evaluate(t), "localization").level == ll::HealthLevel::kError);
+  monitor.start(t);
+  assert(confirmed(monitor, t) == "false");
+}
+
 void test_scans_accepted_on_a_retry_find_a_lost_localizer_again()
 {
   ll::RuntimeHealthMonitor monitor;
@@ -938,6 +988,7 @@ int main()
   test_missing_scans_are_estimated_from_the_stamps();
   test_jitter_a_pause_and_a_rewind_are_not_missing_scans();
   test_a_lost_localizer_is_not_found_again_by_a_few_accepted_scans();
+  test_a_start_is_confirmed_by_matching_scans_only();
   test_scans_accepted_on_a_retry_find_a_lost_localizer_again();
   test_a_lost_localizer_counts_the_first_accepted_scan_with_recovery_off();
   test_failing_scans_stay_an_error_past_the_warning_time();

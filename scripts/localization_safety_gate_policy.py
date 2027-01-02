@@ -13,6 +13,8 @@ Fail-safe: the robot is stopped
 * before the first watchdog status arrives (the localizer is not up yet);
 * when no watchdog status arrived for ``health_timeout_sec`` (the localizer died,
   hangs as a whole, or its watchdog is off);
+* until scans matched the map once since the localizer started (``stop_until_localized``):
+  before that the pose is missing or only what was given;
 * while a task of ``stop_tasks`` is at ``stop_level`` or worse (ERROR by default:
   lost, LiDAR stopped, a stuck scan callback, a clock rewind).
 
@@ -34,8 +36,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+LOCALIZATION_TASK = "localization"
+# Its value that turns "true" once scans matched the map (runtime_health_monitor.hpp).
+CONFIRMED_KEY = "confirmed_since_start"
 # The watchdog tasks that mean the pose may be wrong or stale.
-DEFAULT_STOP_TASKS = ("localization", "cloud input", "processing", "time")
+DEFAULT_STOP_TASKS = (LOCALIZATION_TASK, "cloud input", "processing", "time")
 LEVEL_NAMES = {0: "OK", 1: "WARN", 2: "ERROR", 3: "STALE"}
 
 STATE_WAITING = "waiting"
@@ -58,6 +63,9 @@ class GateParams:
     # gives the localizer. "" takes any node's tasks of the watchdog's names, so
     # another node's "<name>: localization" status would stop the robot too.
     localizer_name: str = "lidar_localization"
+    # Stop until the localizer reports that scans matched the map since its start. Needs
+    # "localization" in stop_tasks; a localizer that does not report it is not waited for.
+    stop_until_localized: bool = True
     # Stop while the supervisor reports a reset it has not verified (see the module doc).
     stop_on_unverified_reset: bool = True
     # The same, and also when the supervisor's report is missing or old.
@@ -77,6 +85,7 @@ class GateDecision:
 class _Task:
     level: int
     message: str
+    values: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -92,7 +101,14 @@ class SafetyGatePolicy:
     verification: _Task | None = None
     last_verification_sec: float | None = None
 
-    def update(self, now: float, status_name: str, level: int, message: str) -> None:
+    def update(
+        self,
+        now: float,
+        status_name: str,
+        level: int,
+        message: str,
+        values: dict | None = None,
+    ) -> None:
         """One DiagnosticStatus from /diagnostics; other publishers are ignored."""
         node, sep, task = str(status_name).rpartition(": ")
         if sep and task == RESET_VERIFICATION_TASK:
@@ -106,7 +122,7 @@ class SafetyGatePolicy:
         wanted = self.params.localizer_name.strip().lstrip("/")
         if wanted and node.lstrip("/") != wanted:
             return
-        self.tasks[task] = _Task(int(level), str(message))
+        self.tasks[task] = _Task(int(level), str(message), dict(values or {}))
         self.last_health_sec = now
 
     def reset(self, now: float) -> tuple[bool, str]:
@@ -136,6 +152,17 @@ class SafetyGatePolicy:
             if state is not None and state.level >= p.stop_level:
                 name = LEVEL_NAMES.get(state.level, str(state.level))
                 return f"{task} {name}: {state.message}"
+        localization = self.tasks.get(LOCALIZATION_TASK)
+        if (
+            p.stop_until_localized
+            and LOCALIZATION_TASK in p.stop_tasks
+            and localization is not None
+            and localization.values.get(CONFIRMED_KEY) == "false"
+        ):
+            return (
+                "no scans matched the map since the localizer started "
+                f"({localization.message})"
+            )
         if p.hold_until_reset_verified:
             if self.last_verification_sec is None:
                 return "waiting for the supervisor's reset verification on /diagnostics"
@@ -238,12 +265,14 @@ def input_health_params(
 ) -> GateParams:
     """For the supervisor, which holds its searches while the localizer's inputs fail.
 
-    Its own unverified reset is no such fault: holding for it, it never verified it.
+    Its own unverified reset is no such fault: holding for it, it never verified it. Nor
+    is a localizer that was never localized: that is what it searches for.
     """
     return GateParams(
         stop_tasks=parse_stop_tasks(tasks),
         health_timeout_sec=health_timeout_sec,
         resume_hold_sec=0.0,
         localizer_name=localizer_name,
+        stop_until_localized=False,
         stop_on_unverified_reset=False,
     )

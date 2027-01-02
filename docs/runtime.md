@@ -216,6 +216,7 @@ It stops the robot:
 | --- | --- |
 | before the localizer's first watchdog status (the localizer is not up or not active) | `waiting for the localizer's health on /diagnostics` |
 | no watchdog status for `health_timeout_sec` (3 s): the localizer died or hangs as a whole, or its watchdog is off | `no localizer health for 3.1 s` |
+| until scans matched the map for `health_localization_recover_sec` (1 s) once since the localizer started (`stop_until_localized`, default `true`): before that there is no pose, or only the one that was given | `no scans matched the map since the localizer started (waiting for an initial pose ...)` |
 | a task of `stop_tasks` at `stop_level` (ERROR) or worse: `localization` (lost: no accepted scan for 5 s, no map), `cloud input` (LiDAR stopped), `processing` (a stuck scan callback), `time` (clock or stamps jumped back) | `cloud input ERROR: point cloud stopped: none for 1.0 s` |
 
 A single failed scan does not stop it: `localization` reports one empty or sparse
@@ -233,7 +234,9 @@ the odometry is trusted to bridge such stretches, either raise
 `health_localization_error_sec` on the localizer (it still reports the WARN after
 `health_localization_warn_sec`), or leave `localization` out of the gate's tasks and
 stop only on input faults, e.g. `stop_tasks:="cloud input, processing, time"`, or
-creep on WARN with `warn_speed_scale`.
+creep on WARN with `warn_speed_scale`. Without `localization` in the tasks the gate does not
+wait for the first match either. If the robot has to drive through the gate to get localized at
+all, set `stop_until_localized:=false`.
 
 It resumes once every stop task stayed below `stop_level` for `resume_hold_sec` (2 s),
 or with `latch:=true` only after `ros2 service call /localization_safety_gate/reset

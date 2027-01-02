@@ -78,6 +78,9 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
             declare("warn_speed_scale", defaults.warn_speed_scale).value
         ),
         localizer_name=str(declare("localizer_name", defaults.localizer_name).value),
+        stop_until_localized=bool(
+            declare("stop_until_localized", defaults.stop_until_localized).value
+        ),
         stop_on_unverified_reset=bool(
             declare("stop_on_unverified_reset", defaults.stop_on_unverified_reset).value
         ),
@@ -173,7 +176,11 @@ def main(argv=None) -> int:  # pragma: no cover - needs a ROS graph
         now = time.monotonic()
         for status in msg.status:
             policy.update(
-                now, status.name, diagnostic_level(status.level), status.message
+                now,
+                status.name,
+                diagnostic_level(status.level),
+                status.message,
+                {item.key: item.value for item in status.values},
             )
 
     def on_cmd(msg):
