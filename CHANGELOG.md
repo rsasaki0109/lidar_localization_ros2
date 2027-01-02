@@ -17,7 +17,8 @@ must be reliable, as RViz, Nav2 and the default QoS are.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
   - After an odometry dropout the localizer could match scans at a wrong place before the supervisor had
-    published any reset, and nothing checked that. The supervisor now checks it like a reset.
+    published any reset, and nothing checked that. The supervisor now checks it like a reset. It also
+    searches again when the sensor is covered right after a confirmed recovery; it used to wait.
 - **A distant look-alike no longer wins because the right place is missing from the G2 answer.** With
   `near_search_radius_m`, a map-wide answer outside the area around the last trusted pose is compared
   with what fits there. In one Boreas replay a place 1.3 km off had been used although the right one,

@@ -2083,7 +2083,7 @@ def test_reply_after_the_request_cleared_keeps_the_cross_check_after_a_reset():
     "name, reply",
     [
         (rsp.STATE_AWAIT_QUERY, None),
-        (rsp.STATE_AWAIT_CANDIDATES, (0.95,)),
+        (rsp.STATE_AWAIT_CANDIDATES, (0.0,)),
         (rsp.STATE_COOLDOWN, None),
     ],
 )
@@ -2125,6 +2125,50 @@ def test_a_recovery_after_an_odometry_dropout_is_checked_without_a_reset(name, r
         candidate_scores=reply,
     )
     assert off.reason == "request_cleared" and rsp.reset_verification(off.state)[0]
+
+
+def test_an_answer_after_an_odometry_dropout_is_used_though_the_request_cleared():
+    """Koide outdoor_kidnap_a: scans matched 62 m off as the right answer arrived."""
+    dec = rsp.decide(
+        rsp.SupervisorParams(enable_confirm_cross_check=True),
+        rsp.SupervisorState(name=rsp.STATE_AWAIT_CANDIDATES, query_issued_sec=8.0),
+        rsp.SupervisorObservation(
+            now_sec=9.0,
+            reinitialization_requested=False,
+            candidate_scores=(0.95,),
+            odometry_dropped_out=True,
+        ),
+    )
+    assert dec.action == rsp.ACTION_PUBLISH_RESET
+    assert dec.state.name == rsp.STATE_SETTLING
+
+
+def test_an_odometry_dropout_during_standdown_starts_a_new_episode():
+    """Covered again right after a confirmed recovery, the request never clears."""
+    params = rsp.SupervisorParams(enable_confirm_cross_check=True)
+    state = rsp.SupervisorState(
+        name=rsp.STATE_STANDDOWN, request_since_sec=1.0, confirmed_attempts=3
+    )
+
+    def tick(state, now, dropped):
+        return rsp.decide(
+            params,
+            state,
+            rsp.SupervisorObservation(
+                now_sec=now,
+                reinitialization_requested=True,
+                odometry_dropped_out=dropped,
+            ),
+        )
+
+    assert tick(state, 9.0, False).state.name == rsp.STATE_STANDDOWN
+    names = []
+    for now in (9.0, 9.5, 10.0):
+        dec = tick(state, now, True)
+        state = dec.state
+        names.append(state.name)
+    assert dec.reason == "query_issued", names
+    assert state.attempts == 0 and not rsp.reset_verification(state)[0]
 
 
 def test_reply_while_an_alias_is_confirmed_is_still_used():

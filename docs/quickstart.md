@@ -265,7 +265,8 @@ robot carried meanwhile keeps a pose that is metres off. For
   up, the dropout requests no more queries, and the localizer's request takes over;
 - checks a localizer that recovers on its own in such an episode with another G2 query, as it
   does after a reset. Until the check agrees it reports `reset verification` as ERROR, which
-  keeps the safety gate shut.
+  keeps the safety gate shut. An answer that arrives just as the localizer recovers on its own
+  is used all the same, and a dropout right after a confirmed recovery starts a new episode.
 
 On the Koide `outdoor_kidnap_b` replay (sensor covered and carried several times), this
 raised the share of time within 3 m after the first carry from 0.11-0.34 to 0.57-0.62,

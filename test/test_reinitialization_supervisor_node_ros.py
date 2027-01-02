@@ -404,6 +404,27 @@ def test_odometry_confirmation_needs_a_second_agreeing_answer():
         rclpy.shutdown()
 
 
+def test_only_an_odometry_dropout_after_the_confirming_scan_counts():
+    rclpy.init()
+    sup = rsn.ReinitializationSupervisorNode()
+    try:
+        dropped = sup._odometry_dropped_out_since_confirmation
+        assert not dropped()
+        sup._odometry_stamps.extend(0.1 * step for step in range(0, 100))
+        sup._last_sim_stamp_sec = 9.9
+        assert not dropped()
+        sup._odometry_stamps.extend(30.0 + 0.1 * step for step in range(0, 100))
+        sup._last_sim_stamp_sec = 39.9
+        assert dropped()
+        sup._confirmed_scan_sec = 35.0
+        assert not dropped()
+        sup._confirmed_scan_sec = 5.0  # Covered while the check still ran.
+        assert dropped()
+    finally:
+        sup.destroy_node()
+        rclpy.shutdown()
+
+
 def test_odometry_dropout_waives_confirmation():
     # Koide outdoor_kidnap_b: the LIO front end stops for 14-34 s while the sensor is
     # covered, so bridged motion across the gap cannot confirm the next answer.

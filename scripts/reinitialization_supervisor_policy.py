@@ -274,8 +274,9 @@ class SupervisorObservation:
     # True when that reply only registered the earlier candidates again (the node's
     # light_cross_check). It can confirm the reset; anything else needs a search.
     cross_check_light: bool = False
-    # True when odometry dropped out recently: nothing carried the pose over the gap,
-    # so a localizer that recovers on its own is checked like one that was reset.
+    # True when odometry dropped out recently, and after the last confirmed recovery:
+    # nothing carried the pose over the gap, so a localizer that recovers on its own is
+    # checked like one that was reset.
     odometry_dropped_out: bool = False
     # True when the node currently has a usable odom-bridge candidate (a fresh
     # TF lookup of global_frame_id -> base_frame_id composed from the frozen
@@ -611,7 +612,15 @@ def decide(
                 replace(state, name=STATE_AWAIT_QUERY, query_issued_sec=None),
             )
         reply_scores = _resolve_candidate_scores(obs)
-        if reply_scores is not None and not requested and not state.alias_confirmed:
+        names_a_place = bool(
+            reply_scores and reply_scores[0] >= params.min_candidate_score
+        )
+        # After an odometry dropout the localizer's own recovery is no better founded
+        # than this answer, which passed every gate: use it, as if still requested.
+        use_anyway = state.alias_confirmed or (
+            names_a_place and obs.odometry_dropped_out and state.reset_unverified
+        )
+        if reply_scores is not None and not requested and not use_anyway:
             # The localizer recovered while the query was in flight: the reply is
             # no longer needed, so neither publish it over a tracking localizer
             # nor charge it to the attempt budget. After a reset of this episode or
@@ -625,7 +634,7 @@ def decide(
                 ACTION_NONE, "request_cleared", _reset_to_idle(cleared)
             )
         if reply_scores is not None:
-            if reply_scores and reply_scores[0] >= params.min_candidate_score:
+            if names_a_place:
                 # Publish the best candidate and start walking the ranked list.
                 return SupervisorDecision(
                     ACTION_PUBLISH_RESET,
@@ -944,6 +953,12 @@ def decide(
                 ACTION_NONE,
                 "standdown_cleared",
                 _reset_to_idle(state, request_since_sec=None),
+            )
+        if obs.odometry_dropped_out:
+            # Not the confirmed recovery going bad, but a new problem (the sensor was
+            # covered again before the request cleared): a new episode.
+            return SupervisorDecision(
+                ACTION_NONE, "standdown_odometry_dropout", _reset_to_idle(state)
             )
         if obs.external_reset:
             # A pose from someone else: give it the full time, and a clean slate.

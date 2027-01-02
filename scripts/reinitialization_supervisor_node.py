@@ -449,6 +449,9 @@ class ReinitializationSupervisorNode(Node):
         # of the last search and how far the robot drove.
         self._pending_reply_light = False
         self._searched_scan_stamp_sec = None
+        # The scan of the last answer, and the one whose answer confirmed a recovery.
+        self._answered_scan_sec = None
+        self._confirmed_scan_sec = None
         self._travel = rsp.TravelLog()
         self.light_cross_check = bool(self.get_parameter("light_cross_check").value)
         self.light_cross_check_max_travel = float(
@@ -703,6 +706,7 @@ class ReinitializationSupervisorNode(Node):
         self._prev_sim_fix = None
         self._sim_fix_velocity = rsp.SeedVelocity()
         self._searched_scan_stamp_sec = None
+        self._confirmed_scan_sec = None
         self._unstable_since_sec = None
         self._given_up_gap_start_sec = None
 
@@ -962,10 +966,7 @@ class ReinitializationSupervisorNode(Node):
             stable_tracking=stable_tracking,
             cross_check_mismatch_m=cross_check_mismatch_m,
             cross_check_light=cross_check_light,
-            odometry_dropped_out=(
-                self._last_sim_stamp_sec is not None
-                and self._last_odometry_gap_start(self._last_sim_stamp_sec) is not None
-            ),
+            odometry_dropped_out=self._odometry_dropped_out_since_confirmation(),
             odom_bridge_available=odom_bridge_pose is not None,
             external_reset=self._external_reset_pending,
             inputs_healthy=self._inputs_healthy(),
@@ -1002,6 +1003,7 @@ class ReinitializationSupervisorNode(Node):
             self._clear_wall_seed_motion_history()
 
         if decision.reason == "recovery_confirmed":
+            self._confirmed_scan_sec = self._answered_scan_sec
             self._awaiting_stable_window = True
             self._stable_window_count = 0
             self._stable_window_logged = False
@@ -1206,6 +1208,7 @@ class ReinitializationSupervisorNode(Node):
             self.get_logger().warn(f"could not parse query reply: {exc}")
             self._reset_failed_query_state()
             return
+        self._answered_scan_sec = scan_stamp_sec
         if self.enable_bbs_shadow_motion_gate:
             scores = self._apply_bbs_shadow_motion_gate(summary, candidates, scores)
         # A verify reply reseeds and walks on a mismatch, so it is gated the same way.
@@ -1431,6 +1434,17 @@ class ReinitializationSupervisorNode(Node):
             if later - earlier > self.odometry_max_gap_sec:
                 return earlier
         return None
+
+    def _odometry_dropped_out_since_confirmation(self) -> bool:
+        """Whether a dropout in the window ended after the scan that confirmed a reset."""
+        if self._last_sim_stamp_sec is None:
+            return False
+        start = self._last_odometry_gap_start(self._last_sim_stamp_sec)
+        confirmed = self._confirmed_scan_sec
+        if start is None or confirmed is None:
+            return start is not None
+        # The confirming scan can precede the dropout by little or a lot.
+        return start + self.odometry_max_gap_sec > confirmed
 
     def _odometry_continuous(self, stamp_sec: float) -> bool:
         """True when odom TF arrived without dropouts over the confirmation window."""
