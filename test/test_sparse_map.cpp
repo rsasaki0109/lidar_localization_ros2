@@ -1,5 +1,6 @@
 // A map too sparse for the NDT grid: no 1 m cell has the 6 points NDT needs. PCL before
-// 1.14 (Foxy, Humble) then searched a tree it had not built, which ended the process.
+// 1.14 (Foxy, Humble) then searched a tree it had not built, which ended the process, and
+// NDT_OMP reported the guess as converged.
 #undef NDEBUG
 #include "lidar_localization/registration_engine.hpp"
 #include <cassert>
@@ -28,12 +29,13 @@ Cloud::Ptr makeFloor(float spacing)
   return map;
 }
 
-void check(const std::string & method, bool crop)
+void check(const std::string & method, bool crop, const std::string & search = "DIRECT7")
 {
   ll::RegistrationEngineConfig config;
   config.registration_method = method;
   config.ndt_resolution = 1.0;
   config.ndt_num_threads = 1;
+  config.ndt_neighbor_search_method = search;
   config.enable_local_map_crop = crop;
   ll::RegistrationEngine engine;
   assert(engine.configure(config));
@@ -45,7 +47,11 @@ void check(const std::string & method, bool crop)
   const auto converged = [&]() {
       assert(engine.setTargetForPose(guess));
       engine.setSource(dense);
-      return engine.align(guess).has_converged;
+      const auto result = engine.align(guess);
+      if (!result.has_converged && method == "NDT_OMP") {
+        assert(result.transform_probability == 0.0);
+      }
+      return result.has_converged;
     };
   // From a file and from the topic, each replaced by a dense map, which works again.
   engine.setMap(sparse, ll::computeMapBounds(*sparse));
@@ -64,5 +70,8 @@ int main()
 {
   for (const bool crop : {false, true}) {
     check("NDT", crop);
+    for (const std::string search : {"KDTREE", "DIRECT26", "DIRECT7", "DIRECT1"}) {
+      check("NDT_OMP", crop, search);
+    }
   }
 }

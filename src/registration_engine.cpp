@@ -124,7 +124,7 @@ RegistrationEngine::RegistrationObjects RegistrationEngine::makeRegistrationObje
     objects.pcl = gicp;
   } else if (backend == RegistrationBackend::kPclNdt) {
     pcl::NormalDistributionsTransform<PointT, PointT>::Ptr ndt(
-      new SparseSafeNdt<PointT, PointT>());
+      new SparseSafeNdt<pcl::NormalDistributionsTransform<PointT, PointT>>());
     ndt->setStepSize(config_.ndt_step_size);
     ndt->setResolution(config_.ndt_resolution);
     ndt->setTransformationEpsilon(config_.transform_epsilon);
