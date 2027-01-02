@@ -14,11 +14,6 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
   - While every scan failed, the ERROR turned into a WARN after `health_localization_warn_sec`. It stays.
   - A reset the supervisor had not verified opened the gate unless `hold_until_reset_verified` was set.
     The new `stop_on_unverified_reset` (default true) stops the robot whenever a supervisor reports one.
-- **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
-  system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
-  by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
-  CPU 13 of 25 poses got lost before and 0 of 50 after; a resent one took up to 3 s. In recorded Boreas
-  replays 23 of 373 wrong poses had not arrived; docs/edge_vehicle.md corrects the counts of 1.16.0.
 - **quickstart finds the place again on that recording.** Three replays with the defaults of `quickstart.py`,
   RKO-LIO and the gate: two recovered from all three covers, with the gate open again 17-26 s after
   uncovering. The third recovered from the first cover, was right again 27 s after the second, too late for
@@ -33,6 +28,11 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
   - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
+  system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
+  by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
+  CPU 13 of 25 poses got lost before and 0 of 50 after; a resent one took up to 3 s. In recorded Boreas
+  replays 23 of 373 wrong poses had not arrived; docs/edge_vehicle.md corrects the counts of 1.16.0.
 - **quickstart starts at a wrong place less often.** The global search answers with the pose NDT registered
   instead of the raw search cell, which can be 1-2 m off (`--no-refine-global-candidates` for the earlier
   behaviour). Computed from every scan with the ground truth as odometry, starts more than 1 m off fell from
