@@ -35,6 +35,7 @@ must be reliable, as RViz, Nav2 and the default QoS are.
   `vehicle_edge.yaml`; up to 5 s with the default times). It now stays shut until scans matched the map for
   `health_localization_recover_sec` (1 s) once (new gate parameter `stop_until_localized`, default true). The
   localizer reports it as `confirmed_since_start` in its `localization` diagnostics.
+  Replayed once each, it opened 2.1 s after the first scan at three places started right (0.1-0.3 s before).
 - **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
   system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
   by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
