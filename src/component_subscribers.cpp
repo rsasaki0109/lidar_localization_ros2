@@ -371,6 +371,10 @@ void PCLLocalization::mapReceived(const sensor_msgs::msg::PointCloud2::SharedPtr
   }
 
   lidar_localization::convertSensorCloudToXyzi(*msg, *map_cloud_ptr);
+  if (std::none_of(map_cloud_ptr->begin(), map_cloud_ptr->end(), pcl::isFinite<pcl::PointXYZI>)) {
+    RCLCPP_WARN(get_logger(), "ignoring a map without points");
+    return;
+  }
   if (const auto warning = lidar_localization::largeMapCoordinateWarning(
       lidar_localization::computeMapBounds(*map_cloud_ptr)))
   {

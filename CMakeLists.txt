@@ -908,6 +908,12 @@ if(BUILD_TESTING)
   add_test(NAME twist_subscription_lifecycle COMMAND test_twist_subscription_lifecycle)
   set_tests_properties(twist_subscription_lifecycle PROPERTIES TIMEOUT 30)
 
+  add_executable(test_empty_map_topic test/test_empty_map_topic.cpp)
+  target_link_libraries(test_empty_map_topic
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME empty_map_topic COMMAND test_empty_map_topic)
+  set_tests_properties(empty_map_topic PROPERTIES TIMEOUT 60)
+
   add_executable(test_imu_callback_group test/test_imu_callback_group.cpp)
   target_link_libraries(test_imu_callback_group
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
