@@ -329,6 +329,7 @@ public:
   double imu_accel_scale_{1.0};
   bool use_continuous_time_deskew_{true};
   std::string continuous_time_deskew_mode_{"relative_motion"};
+  bool continuous_time_deskew_use_twist_{false};
   std::string continuous_time_cloud_stamp_reference_{"start"};
   double continuous_time_deskew_reference_time_sec_{0.0};
   double continuous_time_pose_history_duration_sec_{2.0};
@@ -636,6 +637,9 @@ public:
   // callback group and published on health_diagnostics_topic (default /diagnostics).
   lidar_localization::RuntimeHealthMonitor health_monitor_;
   rclcpp::TimerBase::SharedPtr health_timer_;
+  // Held by the timer callback and by stopRuntimeHealthMonitor(), so teardown waits for
+  // a report being published before health_pub_ goes away.
+  std::mutex health_timer_mutex_;
   rclcpp::CallbackGroup::SharedPtr health_callback_group_;
   rclcpp_lifecycle::LifecyclePublisher<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr
     health_pub_;

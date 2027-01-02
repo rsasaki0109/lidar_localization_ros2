@@ -121,11 +121,17 @@ def build_occupancy_pyramid(occupancy: np.ndarray, depth: int) -> list[np.ndarra
 def build_upper_bound_pyramid(
     occupancy_pyramid: Sequence[np.ndarray],
 ) -> list[np.ndarray]:
+    """Level 0 is the exact occupancy; cell (y, x) of a coarser level is at (y + 1, x + 1).
+
+    A point whose coarse cell is computed as -1 may fall into cell 0, so the bound needs
+    that row and column: without them it is too low at the low edges of the map.
+    """
     if not occupancy_pyramid:
         raise ValueError("occupancy pyramid must not be empty")
     levels = [occupancy_pyramid[0].astype(bool, copy=True)]
     for level in occupancy_pyramid[1:]:
-        levels.append(_dilate_one_cell(level.astype(bool, copy=False)))
+        padded = np.pad(level.astype(bool, copy=False), ((1, 0), (1, 0)))
+        levels.append(_dilate_one_cell(padded))
     return levels
 
 
@@ -179,8 +185,9 @@ def branch_and_bound_candidates(
         per_level = []
         for level in range(len(upper_bound_pyramid)):
             factor = float(1 << level)
-            qx = np.floor((0.5 + rx) / factor).astype(np.int64)
-            qy = np.floor((0.5 + ry) / factor).astype(np.int64)
+            first = 1 if level > 0 else 0  # build_upper_bound_pyramid
+            qx = np.floor((0.5 + rx) / factor).astype(np.int64) + first
+            qy = np.floor((0.5 + ry) / factor).astype(np.int64) + first
             unique_cells, cell_counts = np.unique(
                 np.stack([qy, qx], axis=1), axis=0, return_counts=True
             )

@@ -42,6 +42,18 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
 - **`quickstart.launch.py` takes the search settings it silently ignored**, such as `g2_near_search_radius_m`,
   `g2_max_range_m`, `g2_ndt_scan_max_range`, the thread counts and `supervisor_seed_refined_pose`, and warns
   about any `g2_` or `supervisor_` argument it does not have.
+- **quickstart deskews with the gyro** when the cloud has point times and TF links the IMU to the base
+  (`continuous_time_deskew_mode: imu_pose_history`; `--no-gyro-deskew` for the earlier behaviour). The
+  `mid360` profile keeps its IMU preintegration and deskew.
+- **`relative_motion` deskew uses the motion of one sweep.** It applied everything the IMU had integrated
+  since the last accepted scan, so after rejected scans a sweep was bent by several sweeps of motion. Right
+  after an accepted scan, the dual queue (the default) has nothing integrated: the scan was left as it was
+  but reported as deskewed. The status is now `continuous_time_deskew_nothing_integrated`, a warning in the
+  bringup check. Use `imu_pose_history` to deskew scans in normal tracking (docs/imu_estimation.md).
+- New `continuous_time_deskew_use_twist` (default false): `imu_pose_history` also shifts each point by the
+  speed on `/twist`. Without a sample newer than `max_twist_prediction_dt` only the turn is used.
+- **Poses with a number like `-8.7e-05` work on the command line**, for example in `quickstart.py
+  --initial-pose`, as copied from a topic. They were refused ("expected 7 arguments").
 - `map_diff_object_detector.py` finds more people in a crowd and reports fewer false movers.
   People side by side get a box each, a track counts as moving only when its speed is well over
   its standard error, places the map does not cover no longer turn into movers, and fast vehicles
@@ -58,6 +70,17 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
   they may overlap and drop out of single scans. The existing scenarios and defaults give
   the same obstacles as before, so the published benchmarks stand
   (docs/dynamic_obstacles.md).
+- **IMU preintegration: bias Jacobians and covariance use the rotation at the start of each step**,
+  as the preintegrated position and velocity do. They used the one at its end, which is off by about
+  turn rate times IMU period: 2 % at 2 rad/s and 100 Hz. Over a 0.1 s scan the effect on the pose is
+  far below a millimetre.
+- **Maps with float64 coordinates work** (Open3D writes such PLY files by default). PCL reads only float32
+  ones, so every point of such a map ended up at the origin. The node reads them now, from `map_path` and
+  `/map`, and so do the published map (also with `viz_downsample`), the 3D-BBS search, the NDT scoring of
+  relocalization candidates, `lidarloc_align_batch` and `generate_occupancy_map_from_pcd`.
+- **A very sparse map no longer ends the process with `registration_method: NDT`** on Foxy and Humble. When
+  no NDT cell had the 6 points it needs, their PCL searched a tree it had not built. Now an error says so
+  and no scan is aligned, as on Jazzy. `NDT_OMP` was not affected.
 
 ### Validation
 

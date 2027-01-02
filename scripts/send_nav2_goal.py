@@ -8,6 +8,7 @@ import time
 
 import rclpy
 from action_msgs.msg import GoalStatus
+from argparse_compat import accept_negative_exponents
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from lifecycle_msgs.srv import GetState
 from nav2_msgs.action import NavigateToPose
@@ -238,6 +239,7 @@ class NavigateToPoseClient(Node):
 
 def parse_args():
     parser = argparse.ArgumentParser()
+    accept_negative_exponents(parser)
     parser.add_argument("--action-name", default="/navigate_to_pose")
     parser.add_argument("--frame-id", default="map")
     parser.add_argument("--goal-x", type=float)

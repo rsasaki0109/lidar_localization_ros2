@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <limits>
 #include <string>
 #include <vector>
@@ -96,6 +97,30 @@ inline std::size_t pointCloudPointOffset(
          (point_idx % input.width) * static_cast<std::size_t>(input.point_step);
 }
 
+
+// Whether the data holds every point the message announces, with these fields inside each
+// point (null: a field the cloud does not have). One of an unknown type is never read.
+inline bool cloudDataHoldsFields(
+  const sensor_msgs::msg::PointCloud2 & input,
+  std::initializer_list<const sensor_msgs::msg::PointField *> fields)
+{
+  if (input.width == 0 || input.height == 0) {
+    return true;
+  }
+  for (const auto * field : fields) {
+    if (
+      field && pointFieldDatatypeSize(field->datatype) > 0 &&
+      !pointFieldFitsPointStep(*field, input.point_step))
+    {
+      return false;
+    }
+  }
+  const std::size_t row = static_cast<std::size_t>(input.width) * input.point_step;
+  if (row == 0 || row > input.data.size() || (input.height > 1 && input.row_step < row)) {
+    return false;
+  }
+  return static_cast<std::size_t>(input.height - 1) * input.row_step <= input.data.size() - row;
+}
 
 // Called only after validating the field and full cloud layout.
 inline double cloudPointTimeScaleToSeconds(
@@ -190,7 +215,8 @@ inline PointRelativeTimes extractPointRelativeTimesSeconds(
 
   const std::size_t point_count =
     static_cast<std::size_t>(input.width) * static_cast<std::size_t>(input.height);
-  if (collect_relative_times) {
+  // Fewer bytes than points: the width may be anything, so reserve nothing for it.
+  if (collect_relative_times && point_count <= input.data.size()) {
     times.relative_times_sec.assign(
       point_count, std::numeric_limits<double>::quiet_NaN());
   }
@@ -324,7 +350,10 @@ inline TimedXyziCloud convertSensorCloudToTimedXyzi(
   const auto * z_field = findPointField(input.fields, "z");
   const auto * intensity_field = findPointField(input.fields, "intensity");
   pcl_conversions::toPCL(input.header, output.cloud.header);
-  if (!x_field || !y_field || !z_field) {
+  if (
+    !x_field || !y_field || !z_field ||
+    !cloudDataHoldsFields(input, {x_field, y_field, z_field, intensity_field}))
+  {
     output.cloud.clear();
     output.cloud.width = 0;
     output.cloud.height = 1;
@@ -366,7 +395,10 @@ inline void convertSensorCloudToXyzi(
   const auto * y_field = findPointField(input.fields, "y");
   const auto * z_field = findPointField(input.fields, "z");
   const auto * intensity_field = findPointField(input.fields, "intensity");
-  if (!x_field || !y_field || !z_field) {
+  if (
+    !x_field || !y_field || !z_field ||
+    !cloudDataHoldsFields(input, {x_field, y_field, z_field, intensity_field}))
+  {
     output.clear();
     output.width = 0;
     output.height = 1;
@@ -404,6 +436,19 @@ inline bool convertPclCloudToXyzi(
   const pcl::PCLPointCloud2 & input,
   pcl::PointCloud<pcl::PointXYZI> & output)
 {
+  // PCL maps only FLOAT32 onto x, y and z and leaves other types at 0 (Open3D writes
+  // float64 PLY files): read those field by field.
+  for (const auto & field : input.fields) {
+    if (
+      (field.name == "x" || field.name == "y" || field.name == "z") &&
+      field.datatype != pcl::PCLPointField::FLOAT32)
+    {
+      sensor_msgs::msg::PointCloud2 message;
+      pcl_conversions::fromPCL(input, message);
+      convertSensorCloudToXyzi(message, output);
+      return hasPointField(input.fields, "intensity");
+    }
+  }
   if (hasPointField(input.fields, "intensity")) {
     pcl::fromPCLPointCloud2(input, output);
     return true;

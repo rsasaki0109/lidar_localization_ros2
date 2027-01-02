@@ -370,7 +370,7 @@ void PCLLocalization::mapReceived(const sensor_msgs::msg::PointCloud2::SharedPtr
     return;
   }
 
-  pcl::fromROSMsg(*msg, *map_cloud_ptr);
+  lidar_localization::convertSensorCloudToXyzi(*msg, *map_cloud_ptr);
   if (const auto warning = lidar_localization::largeMapCoordinateWarning(
       lidar_localization::computeMapBounds(*map_cloud_ptr)))
   {

@@ -177,6 +177,7 @@ void PCLLocalization::startRuntimeHealthMonitor()
 
 void PCLLocalization::stopRuntimeHealthMonitor()
 {
+  std::lock_guard<std::mutex> lock(health_timer_mutex_);
   if (health_timer_) {
     health_timer_->cancel();
     health_timer_.reset();
@@ -188,6 +189,7 @@ void PCLLocalization::stopRuntimeHealthMonitor()
 
 void PCLLocalization::onRuntimeHealthTimer()
 {
+  std::lock_guard<std::mutex> lock(health_timer_mutex_);
   if (shutting_down_.load(std::memory_order_acquire) || !health_pub_) {
     return;
   }

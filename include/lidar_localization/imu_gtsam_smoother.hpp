@@ -249,6 +249,9 @@ public:
     return T.cast<float>();
   }
 
+  /// The time predictedPoseMatrix() is ahead of poseMatrix().
+  double pendingIntegrationSec() const {return current_preint_.dt_sum;}
+
   /// Get dead-reckoned predicted pose (for GICP/NDT init_guess)
   Eigen::Matrix4f predictedPoseMatrix() const
   {

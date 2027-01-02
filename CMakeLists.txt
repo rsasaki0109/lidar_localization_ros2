@@ -72,8 +72,9 @@ endfunction()
 
 # The C API from a C program (test/test_core_c_api.c), the map-distance
 # prefilter (test/test_map_distance_filter.cpp), the exclusion of detected objects
-# (test/test_dynamic_object_exclusion.cpp) and the scan tracker
-# (test/test_scan_tracker.cpp), in both builds.
+# (test/test_dynamic_object_exclusion.cpp), the scan tracker
+# (test/test_scan_tracker.cpp) and a map too sparse for NDT
+# (test/test_sparse_map.cpp), in both builds.
 function(lidar_localization_add_core_c_api_test)
   add_executable(test_core_c_api test/test_core_c_api.c)
   set_target_properties(test_core_c_api PROPERTIES LINKER_LANGUAGE CXX)
@@ -96,6 +97,10 @@ function(lidar_localization_add_core_c_api_test)
   target_link_libraries(test_scan_tracker lidar_localization_core)
   add_test(NAME scan_tracker COMMAND test_scan_tracker)
   set_tests_properties(scan_tracker PROPERTIES TIMEOUT 60)
+  add_executable(test_sparse_map test/test_sparse_map.cpp)
+  target_link_libraries(test_sparse_map lidar_localization_core)
+  add_test(NAME sparse_map COMMAND test_sparse_map)
+  set_tests_properties(sparse_map PROPERTIES TIMEOUT 60)
 endfunction()
 
 # The core's headers (with 3D-BBS's, which global_localization.hpp includes) and
@@ -873,6 +878,12 @@ if(BUILD_TESTING)
   add_test(NAME deactivated_node_quiet COMMAND test_deactivated_node_quiet)
   set_tests_properties(deactivated_node_quiet PROPERTIES TIMEOUT 30)
 
+  add_executable(test_health_timer_shutdown test/test_health_timer_shutdown.cpp)
+  target_link_libraries(test_health_timer_shutdown
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME health_timer_shutdown COMMAND test_health_timer_shutdown)
+  set_tests_properties(health_timer_shutdown PROPERTIES TIMEOUT 60)
+
   add_executable(test_crop_failure_guard_request test/test_crop_failure_guard_request.cpp)
   target_link_libraries(test_crop_failure_guard_request
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
@@ -1007,6 +1018,12 @@ if(BUILD_TESTING)
     lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
   add_test(NAME gyro_pose_history_deskew COMMAND test_gyro_pose_history_deskew)
   set_tests_properties(gyro_pose_history_deskew PROPERTIES TIMEOUT 30)
+
+  add_executable(test_deskew_motion_interval test/test_deskew_motion_interval.cpp)
+  target_link_libraries(test_deskew_motion_interval
+    lidar_localization_component ${PCL_LIBRARIES} ${rclcpp_lifecycle_LIBRARIES})
+  add_test(NAME deskew_motion_interval COMMAND test_deskew_motion_interval)
+  set_tests_properties(deskew_motion_interval PROPERTIES TIMEOUT 30)
 
   add_executable(test_previous_delta_after_reset test/test_previous_delta_after_reset.cpp)
   target_link_libraries(test_previous_delta_after_reset

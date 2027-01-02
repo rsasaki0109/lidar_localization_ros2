@@ -508,6 +508,80 @@ void test_pcl_cloud_to_xyzi_detects_or_synthesizes_intensity()
   assert(converted_xyz[0].intensity == 0.0f);
 }
 
+void test_pcl_cloud_to_xyzi_reads_float64_coordinates()
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  cloud.width = 1;
+  cloud.height = 1;
+  cloud.point_step = 24;
+  cloud.row_step = 24;
+  cloud.fields = {
+    make_field("x", 0, sensor_msgs::msg::PointField::FLOAT64),
+    make_field("y", 8, sensor_msgs::msg::PointField::FLOAT64),
+    make_field("z", 16, sensor_msgs::msg::PointField::FLOAT64)};
+  cloud.data.resize(24);
+  write_value<double>(cloud.data, 0, 2.5);
+  write_value<double>(cloud.data, 8, -3.0);
+  write_value<double>(cloud.data, 16, 4.0);
+  pcl::PCLPointCloud2 raw;
+  pcl_conversions::toPCL(cloud, raw);
+
+  pcl::PointCloud<pcl::PointXYZI> output;
+  assert(!ll::convertPclCloudToXyzi(raw, output));
+  assert(output.size() == 1);
+  assert(output[0].x == 2.5f && output[0].y == -3.0f && output[0].z == 4.0f);
+  assert(output[0].intensity == 0.0f);
+}
+
+void test_cloud_with_less_data_than_announced_is_empty()
+{
+  auto short_data = make_sensor_cloud();
+  short_data.data.pop_back();
+  auto huge_width = make_sensor_cloud();
+  huge_width.width = 4000000000U;
+  auto field_outside_point = make_sensor_cloud();
+  field_outside_point.fields[2].offset = field_outside_point.point_step;
+  auto short_rows = make_sensor_cloud();
+  short_rows.height = 2;
+  short_rows.width = 1;
+  short_rows.row_step = short_rows.point_step - 1;
+  for (const auto & cloud : {short_data, huge_width, field_outside_point, short_rows}) {
+    pcl::PointCloud<pcl::PointXYZI> output;
+    output.push_back(pcl::PointXYZI{});
+    ll::convertSensorCloudToXyzi(cloud, output);
+    assert(output.empty());
+    assert(ll::convertSensorCloudToTimedXyzi(cloud, {}).cloud.empty());
+  }
+}
+
+void test_times_of_a_cloud_with_less_data_take_no_memory()
+{
+  sensor_msgs::msg::PointCloud2 cloud;
+  cloud.height = 1;
+  cloud.width = 4000000000U;
+  cloud.point_step = 16;
+  cloud.fields = {make_field("time", 12, sensor_msgs::msg::PointField::FLOAT32)};
+  cloud.data.resize(100);
+  const auto times = ll::extractPointRelativeTimesSeconds(cloud);
+  assert(times.has_time_field);
+  assert(!times.valid);
+  assert(times.relative_times_sec.empty());
+  assert(times.invalid_point_count == cloud.width);
+}
+
+void test_intensity_of_unknown_type_keeps_the_points()
+{
+  auto cloud = make_sensor_cloud();
+  const auto point_count = static_cast<std::size_t>(cloud.width) * cloud.height;
+  for (auto & field : cloud.fields) {
+    if (field.name == "intensity") {field.datatype = 0;}
+  }
+  pcl::PointCloud<pcl::PointXYZI> output;
+  ll::convertSensorCloudToXyzi(cloud, output);
+  assert(output.size() == point_count);
+  assert(output[0].intensity == 0.0f);
+}
+
 void test_organized_cloud_row_padding()
 {
   for (const uint32_t padding : {0U, 4U, 20U}) {
@@ -543,6 +617,9 @@ void test_organized_cloud_row_padding()
 
 int main()
 {
+  test_cloud_with_less_data_than_announced_is_empty();
+  test_times_of_a_cloud_with_less_data_take_no_memory();
+  test_intensity_of_unknown_type_keeps_the_points();
   test_organized_cloud_row_padding();
   test_point_time_field_t_float_is_seconds();
   test_field_lookup_and_numeric_conversion();
@@ -562,5 +639,6 @@ int main()
   test_sensor_cloud_to_xyzi_falls_back_to_zero_intensity();
   test_sensor_cloud_to_xyzi_clears_output_when_xyz_missing();
   test_pcl_cloud_to_xyzi_detects_or_synthesizes_intensity();
+  test_pcl_cloud_to_xyzi_reads_float64_coordinates();
   return 0;
 }

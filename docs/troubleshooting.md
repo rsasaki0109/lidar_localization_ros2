@@ -180,7 +180,7 @@ default registration path remains scan-to-map NDT/GICP.
 | `deskew_ready` | `true` only when scan timing and IMU preintegration are both ready for a future deskew stage |
 | `deskew_readiness_status` | first blocker for continuous-time deskew inputs, such as `deskew_scan_time_field_missing`, `deskew_imu_transform_unavailable`, or `deskew_ready` |
 | `continuous_time_deskew_enabled` / `continuous_time_deskew_applied` | whether the experimental runtime hook is enabled and used on the latest scan |
-| `continuous_time_deskew_status` | applied/skip reason, such as `continuous_time_deskew_applied`, `continuous_time_deskew_scan_time_not_ready`, or `continuous_time_deskew_waiting_for_new_imu` |
+| `continuous_time_deskew_status` | applied/skip reason, such as `continuous_time_deskew_applied`, `continuous_time_deskew_scan_time_not_ready`, `continuous_time_deskew_waiting_for_new_imu`, or `continuous_time_deskew_nothing_integrated` (normal right after an accepted scan, see [IMU and deskew](imu_estimation.md)) |
 | `continuous_time_deskew_point_count` | points deskewed before optional voxel filtering |
 | `continuous_time_deskew_skipped_invalid_time_count` / `continuous_time_deskew_clamped_time_count` | invalid or out-of-range per-point times kept safe by the hook |
 

@@ -516,6 +516,57 @@ static void check_bare_ground(void)
   free(map);
 }
 
+/* Points that are not finite change nothing (PCL's search trees ended the process on
+ * one), and poses that are not finite are refused. */
+static void check_non_finite(
+  const char * method, const float * map, const float * scan, size_t n, const double guess[16])
+{
+  const float bad[9] = {NAN, 0.0f, 0.0f, 0.0f, INFINITY, 0.0f, NAN, NAN, NAN};
+  float * bad_map = malloc(3 * (n + 3) * sizeof(float));
+  float * bad_scan = malloc(3 * (n + 3) * sizeof(float));
+  memcpy(bad_map, bad, sizeof bad);
+  memcpy(bad_map + 9, map, 3 * n * sizeof(float));
+  memcpy(bad_scan, scan, 3 * n * sizeof(float));
+  memcpy(bad_scan + 3 * n, bad, sizeof bad);
+
+  lidarloc_config config = lidarloc_default_config();
+  config.registration_method = method;
+  config.ndt_num_threads = 2;
+  lidarloc_result clean, result;
+  lidarloc_update update;
+  char error[256];
+  for (int filter = 0; filter < 2; ++filter) {
+    config.filter_scan = filter;
+    lidarloc_core * core = lidarloc_create(&config, error, sizeof error);
+    assert(core);
+    assert(lidarloc_set_map(core, bad, 3) != 0);
+    assert(lidarloc_align(core, scan, n, guess, &result) != 0);  /* still no map */
+    assert(lidarloc_set_map(core, map, n) == 0);
+    assert(lidarloc_align(core, scan, n, guess, &clean) == 0);
+    assert(lidarloc_set_map(core, bad_map, n + 3) == 0);
+    assert(lidarloc_align(core, bad_scan, n + 3, guess, &result) == 0);
+    assert(result.source_points == clean.source_points);
+    for (int k = 0; k < 16; ++k) {
+      assert(fabs(result.pose[k] - clean.pose[k]) < 1e-4);
+    }
+    assert(lidarloc_align(core, bad, 3, guess, &result) != 0);
+
+    double bad_pose[16];
+    memcpy(bad_pose, guess, sizeof bad_pose);
+    bad_pose[3] = NAN;
+    assert(lidarloc_align(core, scan, n, bad_pose, &result) != 0);
+    assert(lidarloc_set_initial_pose(core, bad_pose, 0.0) != 0);
+    assert(lidarloc_localize(core, scan, n, 0.0, NULL, &update) != 0);  /* still no pose */
+    assert(lidarloc_set_initial_pose(core, guess, 0.0) == 0);
+    assert(lidarloc_localize(core, scan, n, 0.1, bad_pose, &update) != 0);
+    assert(lidarloc_localize(core, bad_scan, n + 3, 0.1, guess, &update) == 0);
+    assert(update.accepted);
+    lidarloc_destroy(core);
+  }
+  free(bad_map);
+  free(bad_scan);
+}
+
 int main(void)
 {
   const size_t n = room(NULL);
@@ -539,6 +590,9 @@ int main(void)
    * 0.2 m samples, and it stops a few centimetres off. */
   check("GICP_OMP", map, scan, n, truth, guess, 0.02, 0.005);
   check("NDT_OMP", map, scan, n, truth, guess, 0.1, 0.02);
+  check_non_finite("NDT", map, scan, n, guess);
+  check_non_finite("GICP_OMP", map, scan, n, guess);
+  check_non_finite("NDT_OMP", map, scan, n, guess);
   check_tracking(map, n, 0, 0);
   check_tracking(map, n, 1, 0);
   check_tracking(map, n, 0, 2);
