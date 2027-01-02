@@ -100,8 +100,12 @@ threads for G2's registration, the fitness limit
 
 - With `scan_max_range:=60.0` only 13 of 18 moved again: this map reaches farther, and the
   distant points tell similar places apart.
-- The 18th place, left out of the last row, has a doubtful reference: the pose was 4.9 m off it
-  before the kidnap already.
+- The 18th place, left out of the last row, has a wrong reference. From about 2580 to 2650 s of the bag
+  the GNSS reference leaves the map, by up to 4.9 m (and 2 m in height). Registered from every 1.5 m
+  around the reference, each scan fits the map at one place only, 0.5-0.6 of its points within 0.3 m (at most
+  0.2 near the reference), and that place moves away and back again smoothly; outside the stretch
+  it is within 0.5 m of the reference. Against the corrected reference, in replays of 1.16.1 and after it, the
+  pose was within 0.5 m once recovered and the gate was open at a wrong one for 1.6 s only.
 - One vehicle stood until the end in all three: no search found its place.
 - The last column is slower because of the finer search and a slower machine. With 10 deg steps the
   same vehicles moved again after 17.4 s (median; at most 26.5 s).
@@ -240,7 +244,7 @@ map (`..._min_inlier_ratio: 0.5`) alone did not stop these vehicles in time.
 | Istanbul, 6, 10 or 15 m, places not used to choose the value | 8 | not run | 1.6 s, 1.6 s |
 
 - With the limit, over these and the random wrong poses above, the gate shut within 1.7 s at 63 of
-  64 places, after at most 36 m. The 64th is the Istanbul place with the doubtful reference.
+  64 places, after at most 36 m. The 64th is the Istanbul place with the wrong reference.
 - 17 of the 18 Boreas vehicles stopped and moved again after 37 s (median; at most 55 s); one slid
   back to the right pose within a second. On Istanbul 15 of 16 moved again, after 18 s (at most
   30 s), and 14 were moving at the end. The one that did not got its pose back, 0.4 m off, but its
@@ -252,7 +256,7 @@ map (`..._min_inlier_ratio: 0.5`) alone did not stop these vehicles in time.
   arrived for a second. With reliable clouds none did (see [If poses are missing](#if-poses-are-missing)).
 - With the finer search and reliable clouds the gate shut within 2.2 s and 22 m at all 40 Boreas places,
   and within 1.7 s and 36 m at 39 of the 41 in Istanbul. The other two drove through the stretch with
-  the doubtful reference.
+  the wrong reference ([above](#istanbul)).
 - The limit depends on the map and the sensor. At the right pose 99.9 % of the Boreas scans were
   below 0.19 and 95 % of the Istanbul ones below 0.45; wrong ones had a median of 1.65 on Boreas.
   Check `registration_fitness_score` on `/alignment_status` on your own drive.

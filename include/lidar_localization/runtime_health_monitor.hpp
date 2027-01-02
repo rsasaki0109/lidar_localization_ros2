@@ -377,6 +377,8 @@ public:
   {
     std::lock_guard<std::mutex> lock(mutex_);
     s_.initial_pose_received_ = false;
+    s_.confirmed_since_start_ = false;
+    s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
     s_.reset_while_lost_ = false;
     s_.last_localized_sec_ = std::numeric_limits<double>::quiet_NaN();
   }
@@ -406,15 +408,22 @@ public:
     if (s_.last_accepted_high_fitness_) {++s_.high_fitness_total_;}
     const bool rejected_between = s_.statuses_since_accepted_ > 1;
     s_.statuses_since_accepted_ = 0;
-    if (
-      !s_.last_accepted_low_inlier_ && !s_.last_accepted_high_fitness_ &&
-      foundAgainLocked(now_sec, rejected_between))
-    {
-      s_.last_localized_sec_ = now_sec;
-      s_.reset_while_lost_ = false;
+    if (s_.last_accepted_low_inlier_ || s_.last_accepted_high_fitness_) {
       s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
-    } else if (s_.last_accepted_low_inlier_ || s_.last_accepted_high_fitness_) {
-      s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
+    } else {
+      // A scan that matches shows localization at once while tracking; once lost, and
+      // for the first confirmation, only when they go on for localization_recover_sec.
+      const bool lost = lostLocked(now_sec);
+      const bool shown =
+        (!lost && s_.confirmed_since_start_) || matchingLongEnoughLocked(now_sec, rejected_between);
+      if (shown) {
+        s_.confirmed_since_start_ = true;
+        s_.recover_since_sec_ = std::numeric_limits<double>::quiet_NaN();
+      }
+      if (shown || !lost) {
+        s_.last_localized_sec_ = now_sec;
+        s_.reset_while_lost_ = false;
+      }
     }
     if (
       s_.params_.pose_consistency_window_sec > 0.0 && std::isfinite(correction_x_m) &&
@@ -586,7 +595,11 @@ private:
     // An initial pose arrived while localization was lost and no scan has been
     // accepted since.
     bool reset_while_lost_{false};
-    // While lost: the first and the latest of the accepted scans in a row (NaN: none).
+    // Scans matched the map for localization_recover_sec at least once since the start.
+    // Until then the pose is only what was given; the safety gate waits for this.
+    bool confirmed_since_start_{false};
+    // While lost or not confirmed yet: the first and the latest of the accepted scans in
+    // a row (NaN: none).
     double recover_since_sec_{std::numeric_limits<double>::quiet_NaN()};
     double recover_last_sec_{std::numeric_limits<double>::quiet_NaN()};
     // Every scan has one alignment status, so more than one since the last accepted scan
@@ -861,13 +874,10 @@ private:
            since_localized >= s_.params_.localization_error_sec;
   }
 
-  // An accepted scan shows localization: at once while tracking; once lost only when
-  // they went on for localization_recover_sec.
-  bool foundAgainLocked(double now_sec, bool rejected_between)
+  // Whether scans were accepted for localization_recover_sec, without a rejected one or
+  // a gap between them. Called for each accepted one.
+  bool matchingLongEnoughLocked(double now_sec, bool rejected_between)
   {
-    if (!lostLocked(now_sec)) {
-      return true;
-    }
     if (
       rejected_between || !std::isfinite(s_.recover_since_sec_) ||
       now_sec - s_.recover_last_sec_ > kRecoverMaxGapSec)
@@ -889,6 +899,8 @@ private:
     report.values.emplace_back("map_loaded", s_.map_loaded_ ? "true" : "false");
     report.values.emplace_back(
       "initial_pose_received", s_.initial_pose_received_ ? "true" : "false");
+    report.values.emplace_back(
+      "confirmed_since_start", s_.confirmed_since_start_ ? "true" : "false");
     report.values.emplace_back("accepted_scan_count", std::to_string(s_.accepted_total_));
     report.values.emplace_back("low_inlier_scan_count", std::to_string(s_.low_inlier_total_));
     report.values.emplace_back(

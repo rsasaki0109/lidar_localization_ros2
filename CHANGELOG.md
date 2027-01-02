@@ -3,8 +3,10 @@
 ## Unreleased
 
 **Upgrading:** with an automatic reset, the safety gate now stays shut until the supervisor has verified
-it; `stop_on_unverified_reset:=false` gives the earlier behaviour. If the supervisor gives up, set the
-pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and the default QoS are.
+it, and after a start until scans matched the map for 1 s. `stop_on_unverified_reset:=false` and
+`stop_until_localized:=false` give the earlier behaviour; a robot that must drive through the gate to get
+localized needs the second. If the supervisor gives up, set the pose by hand. A publisher of `/initialpose`
+must be reliable, as RViz, Nav2 and the default QoS are.
 
 - **The safety gate no longer opens at a wrong pose after the LiDAR was covered.** On the public Koide
   recording `outdoor_kidnap_a` (a handheld LiDAR covered three times and carried on) the gate opened
@@ -28,6 +30,12 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
     when no candidate fits clearly best, only the scan points within this range count. A map that ends closer than
     the LiDAR sees made the right place fit badly.
   - The search also looks within 100 m of the last trusted pose (`g2_near_search_radius_m`).
+- **The safety gate waits for the first match with the map.** It opened right after the start although
+  no scan had matched yet: with no initial pose at all, and for 1.5 s with one 3.5 m off (Istanbul, with
+  `vehicle_edge.yaml`; up to 5 s with the default times). It now stays shut until scans matched the map for
+  `health_localization_recover_sec` (1 s) once (new gate parameter `stop_until_localized`, default true). The
+  localizer reports it as `confirmed_since_start` in its `localization` diagnostics.
+  Replayed once each, it opened 2.1 s after the first scan at three places started right (0.1-0.3 s before).
 - **An initial pose no longer gets lost on the way.** The localizer subscribed to `/initialpose` with the
   system default QoS, which is best effort in Fast DDS, so next to large clouds on a busy machine a pose set
   by RViz or an operator could vanish without a message. It is reliable now. With 1.3 MB clouds and a busy
@@ -92,9 +100,14 @@ pose by hand. A publisher of `/initialpose` must be reliable, as RViz, Nav2 and 
 
 ### Validation
 
-- With the settings of `vehicle_edge.launch.py`, 6 of the 18 Istanbul places replayed once each: the gate
-  shut after 1.6 s, and 5 vehicles moved again after 16-26 s (16-32 s in 1.16.1), all at the right place. The
-  sixth has no answer near it, as in 1.16.1.
+- With the settings of `vehicle_edge.launch.py`, a wrong pose 6-100 m off, one replay per place:
+  - 18 Istanbul places: the gate shut after 1.6 s (median), and 17 vehicles moved again after 16.8 s (median;
+    at most 25.9 s), all at the right place. In 1.16.1 it was 17 after 19.4 s, at most 34.9 s. The one left has
+    no answer near it, as in 1.16.1.
+  - 40 Boreas places: the wrong pose arrived at 36. One vehicle slid back to the right pose within a second,
+    the other 35 stopped and moved again after 35.5 s (median; at most 58.1 s), all at the right place.
+  - The Istanbul reset 4.8 m off its reference, called doubtful in 1.16.1, was right: the reference leaves the
+    map there (docs/edge_vehicle.md).
 - Registering again with the near points, on scans of standing vehicles at 34 Istanbul and 28 Boreas places,
   map-wide and near the place: the same clear answers as before, none wrong.
 
