@@ -11,6 +11,7 @@ Run: source scripts/setup_local_env.sh && python3 -m pytest \
         test/test_reinitialization_supervisor_node_ros.py -q
 """
 
+import dataclasses
 import json
 import math
 import sys
@@ -640,7 +641,22 @@ def test_near_answer_is_used_only_when_the_map_wide_one_names_no_place():
             [_candidate(501.0, 1.0, 1.6)],  # no better
             [_candidate(510.0, 0.0, 0.2)],  # another place
         ):
-            assert answer(sup, rough, block(useless))[1] == 500.0
+            again = {**block(useless), "around": "map_wide_answer"}
+            assert answer(sup, rough, again)[1] == 500.0
+        # Koide outdoor_kidnap_a, 167 and 180 s: the map-wide answer stood alone among
+        # poor fits, 147-161 m off. What fits near the last trusted pose decides.
+        usual = sup.params
+        sup.params = dataclasses.replace(usual, min_candidate_score=0.4)
+        poor = [_candidate(500.0, 0.0, 2.6), _candidate(0.0, 0.0, 8.9)]
+        score, x = answer(sup, poor, block([_candidate(10.0, 0.0, 0.06)]))
+        assert score > 0.9 and x == 10.0
+        assert answer(sup, poor, block([_candidate(10.0, 0.0, 2.7)]))[0] == 0.0
+        assert answer(sup, poor, block([_candidate(10.0, 0.0, 6.0)]))[1] == 500.0
+        assert answer(sup, poor, block([]))[1] == 500.0
+        # The finer search around the map-wide answer counts for it as well.
+        close = {**block([_candidate(10.0, 0.0, 0.3)]), "map_wide_fitness": 0.44}
+        assert answer(sup, poor, close)[0] == 0.0
+        sup.params = usual
         # The check of a reset compares the localizer with the near answer, too.
         sup.state = rsn.rsp.SupervisorState(name=rsn.rsp.STATE_VERIFYING)
         sup._pose_history.append((100.0, 11.0, 0.0))

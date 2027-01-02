@@ -49,3 +49,45 @@ def test_an_unverified_reset_holds_the_trusted_pose():
     # Without a readable time it stays where it is.
     hear(name, DiagnosticStatus.ERROR, verified="false", last_scan_before_reset_sec="?")
     assert track(6.0, 504.0) == 503.0
+
+
+def test_a_poor_map_wide_answer_is_compared_with_the_trusted_place():
+    """Koide outdoor_kidnap_a, 180 s: 2.6 was alone on the map, 161 m off."""
+    node = gln.GlobalLocalizationNode.__new__(gln.GlobalLocalizationNode)
+    node.near_search_sharpen_fitness = 0.5
+    node.trusted_pose = SimpleNamespace(pose=(10.0, 0.0, 0.0))
+    node.engine = SimpleNamespace(config=SimpleNamespace(near_search_radius_m=100.0))
+    node._names_a_place = lambda ranked: True
+    fitness = {}
+    searched = []
+
+    def query_near(points, stamp, prior, roll, pitch, around="trusted_pose"):
+        searched.append((around, prior))
+        found = fitness[around]
+        return {
+            "around": around,
+            "candidates": []
+            if found is None
+            else [{"x": prior[1], "y": prior[2], "registration_fitness": found}],
+        }
+
+    node._query_near = query_near
+
+    def look(x, top, trusted, wide):
+        searched.clear()
+        fitness.update(trusted_pose=trusted, map_wide_answer=wide)
+        ranked = [{"x": x, "y": 0.0, "registration_fitness": top}]
+        near = node._second_look(None, 20.0, ranked, 0.0, 0.0)
+        return near, [around for around, _ in searched]
+
+    near, areas = look(500.0, 2.6, 0.06, 0.44)
+    assert near["around"] == "trusted_pose" and near["map_wide_fitness"] == 0.44
+    assert sorted(areas) == ["map_wide_answer", "trusted_pose"]
+    # The map-wide place fits better after all, or nothing was found near the robot.
+    assert look(500.0, 2.6, 0.6, 0.44)[0]["around"] == "map_wide_answer"
+    assert look(500.0, 2.6, None, 0.44)[0]["around"] == "map_wide_answer"
+    # Inside the trusted area one search is enough; a good fit needs none.
+    assert look(50.0, 2.6, 0.06, 0.44)[1] == ["map_wide_answer"]
+    assert look(500.0, 0.4, 0.06, 0.3) == (None, [])
+    node.trusted_pose.pose = None
+    assert look(500.0, 2.6, 0.06, 0.44)[1] == ["map_wide_answer"]

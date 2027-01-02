@@ -1285,9 +1285,36 @@ class ReinitializationSupervisorNode(Node):
         """Use the finer G2 search around a place, where the map-wide answer falls short.
 
         If the map-wide answer names no place, the one near the last trusted pose
-        stands in for it. If it names one, a better fit at that place goes first.
+        stands in for it, and also if it fits clearly better than the named place. If
+        neither fits clearly better, the answer is withheld. A better fit from the
+        search around the named place goes first.
         """
         near = summary.get("near") or {}
+        named = any(score >= self.params.min_candidate_score for score in scores)
+        if (
+            named
+            and self.near_answer_max_fitness > 0.0
+            and near.get("around", "trusted_pose") == "trusted_pose"
+            and self._near_answer_competes(near, candidates[0])
+        ):
+            near_top = near["candidates"][0]
+            if not self._named_near_answer(near, candidates):
+                self.get_logger().info(
+                    "G2 answer withheld: registration fitness "
+                    f"{float(candidates[0]['registration_fitness']):.3f} at the "
+                    "map-wide place, "
+                    f"{float(near_top['registration_fitness']):.3f} near the last "
+                    "trusted pose: neither is clearly better"
+                )
+                return candidates, tuple(0.0 for _ in scores)
+            self.get_logger().info(
+                "the G2 answer near the last trusted pose fits clearly better than the "
+                f"map-wide one: ({float(near_top['x']):.2f}, "
+                f"{float(near_top['y']):.2f}) registration fitness "
+                f"{float(near_top['registration_fitness']):.3f} instead of "
+                f"{float(candidates[0]['registration_fitness']):.3f}"
+            )
+            return [near_top], (float(near_top["score"]),)
         top = quickstart_model.distinct_near_answer(
             near.get("candidates") or [],
             self.registration_params,
@@ -1300,7 +1327,7 @@ class ReinitializationSupervisorNode(Node):
             f"({float(top['x']):.2f}, {float(top['y']):.2f}) registration fitness "
             f"{fitness:.3f}"
         )
-        if any(score >= self.params.min_candidate_score for score in scores):
+        if named:
             wide = candidates[0]
             apart = math.hypot(
                 float(top["x"]) - float(wide["x"]), float(top["y"]) - float(wide["y"])
@@ -1326,6 +1353,37 @@ class ReinitializationSupervisorNode(Node):
             f"{float(near.get('radius_m', 0.0)):.0f} m of the last trusted pose: {found}"
         )
         return [top], (float(top["score"]),)
+
+    def _near_answer_competes(self, near, wide) -> bool:
+        """Whether another place near the trusted pose fits about as well as WIDE."""
+        fitness = wide.get("registration_fitness")
+        found = near.get("candidates") or []
+        if fitness is None:
+            return False
+        alternative = quickstart_model.alternative_registration_fitness(
+            [wide, *found],
+            self.registration_params.registration_alternative_min_separation_m,
+        )
+        return quickstart_model.registration_ambiguous(
+            self.registration_params, float(fitness), alternative
+        )
+
+    def _named_near_answer(self, near, candidates) -> bool:
+        """Whether the top near the trusted pose fits clearly better than all others."""
+        top = quickstart_model.distinct_near_answer(
+            [*near["candidates"], *candidates],
+            self.registration_params,
+            self.near_answer_max_fitness,
+        )
+        if top is None or float(top["score"]) < self.params.min_candidate_score:
+            return False
+        # The finer search around the map-wide place, if G2 made one.
+        wide_fitness = near.get("map_wide_fitness")
+        return wide_fitness is None or not quickstart_model.registration_ambiguous(
+            self.registration_params,
+            float(top["registration_fitness"]),
+            float(wide_fitness),
+        )
 
     def _answer_is_aliased(self, candidates) -> bool:
         """Whether the top does not register clearly better than another place."""

@@ -471,6 +471,9 @@ class GlobalLocalizationNode(Node):
         # `ros2 topic echo ~/status`. Volatile: late joiners use ~/candidates.
         self.status_pub = self.create_publisher(String, "~/status", 10)
         self._query_seq = 0
+        # Whether the last search fitted better near the trusted pose than at the place
+        # the map-wide answer names.
+        self._near_decides = False
         self._warned_search_priority = False
         self.search_runner = SearchRunner(int(self.get_parameter("search_nice").value))
         if self.search_runner.nice > 0:
@@ -574,6 +577,44 @@ class GlobalLocalizationNode(Node):
             if around == "trusted_pose":
                 self._near_searched = (result.candidates, near["radius_m"])
         return near
+
+    def _second_look(self, points_xyz, scan_stamp_sec, ranked, roll, pitch):
+        """The finer search to go with the map-wide answer RANKED, or None."""
+        trusted = self.trusted_pose.pose
+        if not self._names_a_place(ranked):
+            near = self._query_near(points_xyz, scan_stamp_sec, trusted, roll, pitch)
+            self._retry_closer(points_xyz, near, ranked, roll, pitch)
+            return near
+        top = ranked[0]
+        if top["registration_fitness"] <= self.near_search_sharpen_fitness:
+            return None
+        prior = (scan_stamp_sec, top["x"], top["y"])
+        wide = self._query_near(
+            points_xyz, scan_stamp_sec, prior, roll, pitch, around="map_wide_answer"
+        )
+        # A poor fit can stand alone because the right place is missing from the answer.
+        # Look where the robot was last, unless the search above covered that.
+        radius_m = self.engine.config.near_search_radius_m
+        if trusted is None or (
+            abs(top["x"] - trusted[1]) <= radius_m
+            and abs(top["y"] - trusted[2]) <= radius_m
+        ):
+            return wide
+        near = self._query_near(points_xyz, scan_stamp_sec, trusted, roll, pitch)
+        wide_fitness = min(
+            top["registration_fitness"], self._best_fitness(wide.get("candidates"))
+        )
+        if self._best_fitness(near.get("candidates")) >= wide_fitness:
+            self._near_searched = None
+            return wide
+        near["map_wide_fitness"] = wide_fitness
+        self._near_decides = True
+        return near
+
+    @staticmethod
+    def _best_fitness(ranked):
+        fitness = ranked[0]["registration_fitness"] if ranked else None
+        return math.inf if fitness is None else fitness
 
     def _retry_closer(self, points_xyz, near, ranked, roll, pitch) -> None:
         """Search closer to the trusted pose if NEAR names no place, and add it there."""
@@ -727,7 +768,9 @@ class GlobalLocalizationNode(Node):
             "candidates": ranked,
             "top": ranked[0],
         }
-        if self._near_searched is not None and not self._names_a_place(ranked):
+        if self._near_searched is not None and (
+            self._near_decides or not self._names_a_place(ranked)
+        ):
             summary["near"] = self._recheck_near(points_xyz, ranked, roll, pitch)
         summary["runtime_sec"] = round(time.monotonic() - started, 3)
         response.success = True
@@ -794,23 +837,10 @@ class GlobalLocalizationNode(Node):
         ranked = self._ranked_entries(result, roll, pitch)
         self._searched = (scan_stamp_sec, result.candidates)
         self._near_searched = None
+        self._near_decides = False
         near = None
         if self.trusted_pose is not None:
-            if not self._names_a_place(ranked):
-                near = self._query_near(
-                    points_xyz, scan_stamp_sec, self.trusted_pose.pose, roll, pitch
-                )
-                self._retry_closer(points_xyz, near, ranked, roll, pitch)
-            elif ranked[0]["registration_fitness"] > self.near_search_sharpen_fitness:
-                top = result.candidates[0]
-                near = self._query_near(
-                    points_xyz,
-                    scan_stamp_sec,
-                    (scan_stamp_sec, top.x_m, top.y_m),
-                    roll,
-                    pitch,
-                    around="map_wide_answer",
-                )
+            near = self._second_look(points_xyz, scan_stamp_sec, ranked, roll, pitch)
         publish_progress("done")
         runtime_sec = time.monotonic() - started
         query_end_ros_sec = _stamp_to_sec(self.get_clock().now().to_msg())
